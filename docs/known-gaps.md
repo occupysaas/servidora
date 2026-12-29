@@ -75,3 +75,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S7 | The buttons to take a task and pass it on are there even if the person may not do that, for example for the group of a change that is planned already. | The server refuses it and says why. |
 | S3 | Service level targets don't send emails or run flows when warning or breach is reached. | Check the "At warning" and "Breached targets" lists on `task_sla`, or wire flows in W1. |
 | S3 | Contracts are out of scope; targets match tasks by encoded-query conditions on the task table family. | Filter on task fields such as priority, category, or assignment group. |
+| P1 | Scheduled reports and emailed dashboard digests are out of scope. | Open a dashboard or export a report as CSV directly. |
+| P1 | Grouped reports return at most 100 groups and time-series buckets are grouped in UTC rather than the viewer's local time zone. | Add a filter condition to narrow the records, or open the underlying list. |

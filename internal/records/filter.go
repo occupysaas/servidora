@@ -276,7 +276,7 @@ func (b *builder) normal(col column, value string) (string, bool, error) {
 		value = b.me.ID
 	}
 	if strings.HasPrefix(value, "javascript:") {
-		t, ok := scriptTime(value, time.Now())
+		t, ok := scriptTime(value, b.currentTime())
 		if !ok || col.kind != tables.DateTime && col.kind != tables.Date {
 			return "", false, unsupported(value)
 		}

@@ -31,6 +31,8 @@ const (
 	ApprovalChanged        = "approval_changed" // of an item in the catalog
 	SLAScheduleChanged     = "sla_schedule_changed"
 	SLADefinitionChanged   = "sla_definition_changed"
+	ReportChanged          = "report_changed"
+	DashboardChanged       = "dashboard_changed"
 	Imported               = "imported"       // a part of a file
 	RecordCreated          = "record_created" // these two only where records decide who can do what
 	RecordChanged          = "record_changed"

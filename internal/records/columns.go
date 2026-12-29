@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/httpapi"
@@ -75,8 +76,17 @@ type builder struct {
 	who, me access.Person
 	// strict refuses what a query may leave out.
 	strict bool
+	// now overrides time.Now for relative date scripts when set.
+	now func() time.Time
 	// err is the first error of a rule. What it would have allowed isn't allowed.
 	err error
+}
+
+func (b *builder) currentTime() time.Time {
+	if b.now != nil {
+		return b.now()
+	}
+	return time.Now()
 }
 
 type place struct {

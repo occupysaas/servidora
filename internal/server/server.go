@@ -23,6 +23,7 @@ import (
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/records"
+	"github.com/occupysaas/servidora/internal/reports"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/sla"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -127,6 +128,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers.Routes(mux)
 	planned.Routes(mux)
 	targets.Routes(mux)
+	(&reports.Service{DB: c.DB, Tables: catalog, Auth: accounts, Now: c.Now}).Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)

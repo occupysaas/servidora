@@ -22,6 +22,7 @@ export const navigation = [
   { path: '/requests', meta: { title: 'request.mine' }, component: () => import('./requests/RequestsPage.vue') },
   { path: '/approvals', meta: { title: 'approval.title' }, component: () => import('./approvals/ApprovalsPage.vue') },
   { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
+  { path: '/reports', meta: { title: 'reports.title' }, component: () => import('./reports/ReportsPage.vue') },
   { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
   { path: '/slas', meta: { title: 'sla.title', administrator: true }, component: () => import('./sla/SlasPage.vue') },
   { path: '/imports', meta: { title: 'imports.title', administrator: true }, component: () => import('./imports/ImportPage.vue') },
