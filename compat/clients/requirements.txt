@@ -1,0 +1,4 @@
+# MIT-licensed unmodified ServiceNow Table API clients + pytest (MIT)
+pysnc==1.2.1
+pysnow==0.7.17
+pytest==8.3.5
