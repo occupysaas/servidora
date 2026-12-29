@@ -21,7 +21,9 @@ test('non-staff requester uses the self-service portal end to end with strict is
   execFileSync('../servidora', ['add-user', '-email', boEmail, '-name', 'Bo Portal'], { input: password })
 
   const origin = new URL((await page.request.get('/healthz')).url()).origin
-  const meiCtx = await browser.newContext({ baseURL: origin, storageState: { cookies: [], origins: [] } })
+  // The requester has the same window as the project, so also that of a phone.
+  const { viewport, isMobile, hasTouch, deviceScaleFactor, userAgent } = test.info().project.use
+  const meiCtx = await browser.newContext({ viewport, isMobile, hasTouch, deviceScaleFactor, userAgent, baseURL: origin, storageState: { cookies: [], origins: [] } })
   const boCtx = await browser.newContext({ baseURL: origin, storageState: { cookies: [], origins: [] } })
   try {
     // Look up Mei's ID so admin can assign an approval to her.
@@ -66,6 +68,7 @@ test('non-staff requester uses the self-service portal end to end with strict is
     await expect(meiPage.getByRole('link', { name: 'Changes' })).toHaveCount(0)
     await expect(meiPage.getByRole('link', { name: 'Tables' })).toHaveCount(0)
     await expect(meiPage.getByRole('link', { name: 'Staff workspace' })).toHaveCount(0)
+    await expect(meiPage.getByText('No tickets yet')).toBeVisible()
     await expect(meiPage.getByText(`Bo private outage ${tag}`)).toHaveCount(0)
     await checkPage(meiPage)
 
@@ -117,6 +120,12 @@ test('non-staff requester uses the self-service portal end to end with strict is
     await expect(reloaded.getByText('router-secret.txt')).toHaveCount(0)
     await expect(reloaded.getByText('Staff only')).toHaveCount(0)
     await expect(reloaded.getByText('Work notes')).toHaveCount(0)
+
+    // A comment that isn't posted yet doesn't get lost by closing.
+    await reloaded.getByLabel('Add a comment').fill('Half a thought')
+    await reloaded.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(reloaded.getByText('Discard your changes?')).toBeVisible()
+    await button(meiPage, 'Keep editing').click()
 
     // Mei posts a reply comment and attaches a file.
     await reloaded.getByLabel('Add a comment').fill('Still dropping after restart.')
