@@ -16,7 +16,7 @@ import SelectInput from '../ui/SelectInput.vue'
 import { decode, previewImport, runImport, type File as Source, type Part, type Preview } from './api'
 
 // Brings an exported file into a table: choose, match the columns, check, import.
-const largest = 9 * 2 ** 20 // the server takes 10 MiB with everything around the file
+const largest = 10 * 2 ** 20
 const { t, n } = useI18n()
 const table = ref('')
 const file = ref<File>()
@@ -42,7 +42,8 @@ const choice = () => {
   const columns = preview.value!.columns
   return {
     mapping: Object.fromEntries(columns.flatMap((c, i) => (lines[i]!.field ? [[c.name, lines[i]!.field]] : []))),
-    match: columns.filter((_, i) => lines[i]!.match).map((c) => c.name),
+    // The best one first.
+    match: columns.filter((_, i) => lines[i]!.match).map((c) => c.name).sort((a, b) => Number(/^sys_id$/i.test(b)) - Number(/^sys_id$/i.test(a))),
   }
 }
 const say = (error?: { message: string; fields?: Record<string, string> }) => {
@@ -110,14 +111,14 @@ async function run() {
   <section v-if="preview" class="mt-8" aria-labelledby="columns">
     <h2 id="columns" class="mb-2 text-xl">{{ t('imports.columns') }}</h2>
     <p class="mb-4 max-w-3xl">{{ t('imports.columnsText', { count: n(preview.rows) }) }}</p>
-    <ul class="grid gap-3">
+    <fieldset :disabled="!!busy" aria-labelledby="columns"><ul class="grid gap-3">
       <li v-for="(c, i) in preview.columns" :key="c.name" class="rounded border border-hair p-3">
         <FormRow>
           <FormField :label="c.name" :hint="c.sample.length ? t('imports.sample', { values: c.sample.slice(0, 3).join(' · ') }) : t('imports.noValues')"><SelectInput v-model="lines[i]!.field" :options="fields" @update:model-value="changed" /></FormField>
           <FormActions><CheckBox v-model="lines[i]!.match" :label="t('imports.match')" @update:model-value="changed"><span class="sr-only">{{ c.name }}: </span>{{ t('imports.match') }}</CheckBox></FormActions>
         </FormRow>
       </li>
-    </ul>
+    </ul></fieldset>
     <p v-if="missing.length" class="mt-4">{{ t('imports.missing', { fields: missing.join(', ') }) }}</p>
     <p v-if="!lines.some((l) => l.match)" class="mt-4 font-bold">{{ t('imports.always') }}</p>
     <div class="mt-4 flex flex-wrap gap-2">

@@ -77,34 +77,41 @@ func IsID(s string) bool {
 	return ok
 }
 
-// WithID returns id if a record of the topmost table top has it.
-func WithID(ctx context.Context, tx pgx.Tx, top *tables.Table, id string) ([]string, error) {
-	rows, err := tx.Query(ctx, "SELECT replace(id::text, '-', '') FROM "+top.SQL()+" WHERE id = $1::uuid", id)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[string])
+// WithID says whether a record of t, or of a table that extends it, has the ID.
+func WithID(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) (there bool, err error) {
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+source(t, "a")+" WHERE a.id = $1::uuid)", id).Scan(&there)
+	return there, err
 }
 
-// With finds up to two records of t that the person may read and that have a
-// value in a field. A value that the field can't have finds none.
-func (s *Service) With(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, f *tables.Field, value string, p access.Person) ([]string, error) {
-	if f.Type == tables.Journal || !p.Field(f, tables.Read) {
-		return nil, nil
-	}
-	if f.Name == "email" && f.Owner().Name == "sys_user" {
-		value = strings.ToLower(value)
-	}
-	value, wrong := check(f, value)
-	if wrong != "" {
-		return nil, nil
-	}
+// With finds up to two records of t that the person may read and that have the
+// values in the fields. Values are what people see. One that its field can't have
+// finds none.
+func (s *Service) With(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, fields []*tables.Field, values []string, p access.Person) ([]string, error) {
 	b := newBuilder(c, t, p)
-	sql := "SELECT replace(a.id::text, '-', '')" + b.from() + " WHERE " + fieldSQL(f, "a") + " = " + set{field: f}.sql(b.arg(value)) + " AND " + b.permit(t, "a", tables.Read) + " LIMIT 2"
+	where := []string{b.permit(t, "a", tables.Read)}
+	for i, f := range fields {
+		if f.Type == tables.Journal || !p.Field(f, tables.Read) {
+			return nil, nil
+		}
+		value, wrong, err := stored(ctx, tx, c, f, values[i], p)
+		if err != nil {
+			return nil, err
+		}
+		if f.Name == "email" && f.Owner().Name == "sys_user" {
+			value = strings.ToLower(value)
+		}
+		if wrong == "" {
+			value, wrong = check(f, value)
+		}
+		if wrong != "" {
+			return nil, nil
+		}
+		where = append(where, fieldSQL(f, "a")+" = "+set{field: f}.sql(b.arg(value)))
+	}
 	if b.err != nil {
 		return nil, b.err
 	}
-	rows, err := tx.Query(ctx, sql, b.args...)
+	rows, err := tx.Query(ctx, "SELECT replace(a.id::text, '-', '')"+b.from()+" WHERE "+strings.Join(where, " AND ")+" LIMIT 2", b.args...)
 	if err != nil {
 		return nil, err
 	}
