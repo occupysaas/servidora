@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/server"
 	"github.com/occupysaas/servidora/internal/store"
@@ -68,6 +69,8 @@ Settings, from the environment:
   SERVIDORA_SMTP_OAUTH_SCOPES         scopes to ask for, separated by spaces
   SERVIDORA_SMTP_OAUTH_REFRESH_TOKEN  refresh token, when one was got elsewhere; without it the client
                                       credentials grant is used
+  SERVIDORA_GIDORA_NETWORKS           extra networks that Servidora may reach when connecting to Gidora,
+                                      such as 10.0.0.0/8,fd00:1::/64
 `
 
 func main() {
@@ -197,6 +200,10 @@ func run(ctx context.Context, ready func(address string)) error {
 	if err != nil {
 		return err
 	}
+	gidoraNetworks, err := gidora.ReadNetworks(os.Getenv("SERVIDORA_GIDORA_NETWORKS"))
+	if err != nil {
+		return fmt.Errorf("SERVIDORA_GIDORA_NETWORKS: %w", err)
+	}
 	addr := os.Getenv("SERVIDORA_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -211,7 +218,7 @@ func run(ctx context.Context, ready func(address string)) error {
 		return err
 	}
 	defer db.Close()
-	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, Email: emails != nil})
+	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil})
 	if err != nil {
 		return err
 	}

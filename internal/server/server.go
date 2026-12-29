@@ -18,6 +18,7 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
@@ -39,6 +40,8 @@ type Config struct {
 	OIDC auth.OIDCConfig
 	// Proxies are the networks of proxies whose X-Forwarded-For is true.
 	Proxies []netip.Prefix
+	// GidoraNetworks are extra private networks allowed for outbound Gidora calls.
+	GidoraNetworks gidora.Networks
 }
 
 // New returns the handler for the whole site.
@@ -117,6 +120,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
+	(&gidora.Service{DB: c.DB, Tables: catalog, Auth: accounts, URL: c.URL, Networks: c.GidoraNetworks}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {
