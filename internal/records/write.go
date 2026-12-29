@@ -68,6 +68,9 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 			wrong[f.Name] = "Send text, a number, true or false."
 			continue
 		}
+		if isNew && s == "" && !p.Field(f, tables.Write) {
+			ok = false // leaving a field empty is a choice too, and not theirs
+		}
 		if !ok && f.Default != "" && !inactive(f, f.Default) {
 			value := f.Default
 			switch {
@@ -203,10 +206,11 @@ func reachable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ch change, p a
 		if s.field.Type != tables.Reference || s.value == nil {
 			continue
 		}
-		if id, _ := recordID(*s.value); id == me {
+		target := c.Table(s.field.Table)
+		if id, _ := recordID(*s.value); id == me && target.Chain()[0].Name == "sys_user" {
 			continue // everyone knows themselves
 		}
-		yes, err := allowed(ctx, tx, c, c.Table(s.field.Table), *s.value, p, tables.Read)
+		yes, err := allowed(ctx, tx, c, target, *s.value, p, tables.Read)
 		if err != nil {
 			return err
 		}

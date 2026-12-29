@@ -197,7 +197,8 @@ func linkedIncidents(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id strin
 	if !p.Field(t.Field("problem_id"), tables.Read) {
 		return nil
 	}
-	visible, args, err := records.Visible(c, incidentTable, p, id, maxLinked+1)
+	// An order by fields that they can't read would tell what is in them.
+	visible, args, err := records.Visible(c, incidentTable, p, id, maxLinked+1, p.Field(t.Field("active"), tables.Read), p.Field(t.Field("priority"), tables.Read))
 	if err != nil {
 		return err
 	}
@@ -205,7 +206,7 @@ func linkedIncidents(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id strin
 		'', coalesce(t.state, ''), coalesce(i.hold_reason, ''), t.active
 		FROM records.incident i JOIN records.task t ON t.id = i.id
 		WHERE i.problem_id = $1::uuid AND i.id IN (`+visible+`)
-		ORDER BY t.active DESC, t.priority NULLS LAST, i.id LIMIT $2`, args)
+		ORDER BY CASE WHEN $3 THEN t.active END DESC, CASE WHEN $4 THEN t.priority END NULLS LAST, i.id LIMIT $2`, args)
 	if err != nil || !p.Field(t.Field("state"), tables.Read) {
 		return err
 	}
@@ -228,7 +229,8 @@ func linkedIncidents(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id strin
 
 func linkedChanges(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, rfc string, p access.Person, v *view) error {
 	t := c.Table(changeTable)
-	visible, args, err := records.Visible(c, changeTable, p, id, rfc, p.Field(t.Field("problem_id"), tables.Read), maxLinked+1)
+	visible, args, err := records.Visible(c, changeTable, p, id, rfc, p.Field(t.Field("problem_id"), tables.Read), maxLinked+1,
+		p.Field(t.Field("active"), tables.Read), p.Field(t.Field("start_date"), tables.Read))
 	if err != nil {
 		return err
 	}
@@ -236,7 +238,7 @@ func linkedChanges(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, rfc st
 		'', coalesce(t.state, ''), '', t.active
 		FROM records.change_request ch JOIN records.task t ON t.id = ch.id
 		WHERE ($3::boolean AND ch.problem_id = $1::uuid OR ch.id = nullif($2, '')::uuid) AND ch.id IN (`+visible+`)
-		ORDER BY t.active DESC, ch.start_date NULLS LAST, ch.id LIMIT $4`, args)
+		ORDER BY CASE WHEN $5 THEN t.active END DESC, CASE WHEN $6 THEN ch.start_date END NULLS LAST, ch.id LIMIT $4`, args)
 	return err
 }
 

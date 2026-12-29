@@ -56,21 +56,21 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       <div><dt class="text-muted">{{ t('request.at') }}</dt><dd>{{ moment(request.openedAt) }}</dd></div>
     </dl>
     <section v-for="item in request.items" :key="item.id" class="mb-6 rounded border border-hair p-4">
-      <h3 class="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-lg font-bold wrap-anywhere"><button v-if="request.items.length > 5" type="button" class="min-h-6 cursor-pointer text-start underline hover:text-accent" :aria-expanded="shown.has(item.id)" @click="toggle(item.id)"><bdi>{{ item.name }}</bdi></button><bdi v-else>{{ item.name }}</bdi><span class="text-base font-normal text-muted"><bdi>{{ item.number }}</bdi>, <bdi>{{ item.state }}</bdi></span></h3>
+      <h3 class="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-lg font-bold wrap-anywhere"><button v-if="request.items.length > 5" type="button" class="min-h-6 cursor-pointer text-start underline hover:text-accent" :aria-expanded="shown.has(item.id)" @click="toggle(item.id)"><bdi>{{ item.name || '–' }}</bdi></button><bdi v-else>{{ item.name || '–' }}</bdi><span class="text-base font-normal text-muted"><bdi>{{ item.number }}</bdi>, <bdi>{{ item.state }}</bdi></span></h3>
       <template v-if="shown.has(item.id)">
       <dl v-if="item.answers.length" class="mb-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
         <div v-for="a in item.answers" :key="a.name" class="min-w-0"><dt class="text-muted"><bdi>{{ a.label }}</bdi></dt><dd class="wrap-anywhere whitespace-pre-wrap" dir="auto">{{ said(a) }}</dd></div>
       </dl>
       <ul v-if="item.approvals.length" class="mb-4" :aria-label="t('approval.title')">
         <li v-for="(a, i) in item.approvals" :key="i" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 wrap-anywhere">
-          <span><bdi>{{ a.name }}</bdi><span v-if="a.reason" class="block text-sm text-muted" dir="auto">{{ a.reason }}</span></span>
-          <span :class="a.state === 'cancelled' ? 'text-muted' : 'font-bold'">{{ t(stateNames[a.state]) }}</span>
+          <span><bdi>{{ a.name || '–' }}</bdi><span v-if="a.reason" class="block text-sm text-muted" dir="auto">{{ a.reason }}</span></span>
+          <span :class="a.state === 'cancelled' ? 'text-muted' : 'font-bold'">{{ a.state ? t(stateNames[a.state]) : '' }}</span>
         </li>
       </ul>
       <ol v-if="item.tasks.length || item.upcoming.length" :aria-label="t('step.title')">
         <li v-for="task in item.tasks" :key="task.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 wrap-anywhere">
-          <button v-if="request.agent && !portal" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'sc_task', task.id)"><bdi>{{ task.shortDescription }}</bdi></button>
-          <bdi v-else>{{ task.shortDescription }}</bdi>
+          <button v-if="request.agent && !portal" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'sc_task', task.id)"><bdi>{{ task.shortDescription || '–' }}</bdi></button>
+          <bdi v-else>{{ task.shortDescription || '–' }}</bdi>
           <span :class="task.active ? 'font-bold' : 'text-muted'"><bdi>{{ task.state }}</bdi></span>
         </li>
         <li v-for="(text, i) in item.upcoming" :key="i" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 text-muted wrap-anywhere"><bdi>{{ text }}</bdi><span>{{ t('request.later') }}</span></li>

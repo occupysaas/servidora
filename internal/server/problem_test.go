@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -344,6 +345,21 @@ func TestProblemsHideFields(t *testing.T) {
 	equal(t, "incidents", names(v.at("incidents"), "name"), "Seen")
 	equal(t, "open", v.at("openIncidents"), 1.0)
 	equal(t, "may add", v.at("newIncident"), true)
+
+	// The order doesn't tell a priority that Bob can't read.
+	ada.want(200, "PATCH", nowPath+"incident/"+max(seen, hidden), `{"impact":"1","urgency":"1"}`)
+	ada.rules("incident", `{"action":"read","role":"agent"},{"action":"write","role":"agent"}`)
+	equal(t, "urgent first", bob.want(200, "GET", problemsPath+"/"+prb, "").at("incidents", 0, "id"), max(seen, hidden))
+	var rules []string
+	for _, r := range ada.want(200, "GET", tablesPath+"/task/rules", "").at("rules").([]any) {
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules = append(rules, string(data))
+	}
+	ada.rules("task", strings.Join(append(rules, `{"action":"read","field":"priority","role":"other"}`), ","))
+	equal(t, "by ID", bob.want(200, "GET", problemsPath+"/"+prb, "").at("incidents", 0, "id"), min(seen, hidden))
 
 	ada.rules("incident", `{"action":"read","role":"agent"},{"action":"write","role":"agent"},{"action":"read","field":"problem_id","role":"other"}`)
 	v = bob.want(200, "GET", problemsPath+"/"+prb, "")

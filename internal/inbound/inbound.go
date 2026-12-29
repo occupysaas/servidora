@@ -180,16 +180,15 @@ func (s *Service) Ingest(ctx context.Context, raw []byte) (Result, error) {
 			reason = parseErr.Error()
 		}
 		res := Result{Action: "rejected_invalid", Reason: reason}
-		sender, rcpt, subj, msgID := "", "", "", ""
+		sender, rcpt, subj := "", "", ""
 		if msg != nil {
-			sender, rcpt, subj, msgID = msg.From, msg.To, msg.Subject, msg.MessageID
+			sender, rcpt, subj = msg.From, msg.To, msg.Subject
 		}
 		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-			return logInboundTx(ctx, tx, msgID, sender, rcpt, subj, res.Action, res.Reason, "", "", 0)
+			// Without the ID here and below: nobody confirmed the sender yet, and a
+			// forged message can't keep the real one out.
+			return logInboundTx(ctx, tx, "", sender, rcpt, subj, res.Action, res.Reason, "", "", 0)
 		})
-		if isDuplicateMsgID(err) {
-			return Result{Action: "ignored_duplicate", Reason: "Duplicate Message-ID."}, nil
-		}
 		return res, err
 	}
 
@@ -197,11 +196,8 @@ func (s *Service) Ingest(ctx context.Context, raw []byte) (Result, error) {
 	if action, reason := CheckLoop(msg, s.ownAddresses(cfg), s.siteHost()); action != "" {
 		res := Result{Action: action, Reason: reason}
 		err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
-			return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, action, reason, "", "", 0)
+			return logInboundTx(ctx, tx, "", msg.From, msg.To, msg.Subject, action, reason, "", "", 0)
 		})
-		if isDuplicateMsgID(err) {
-			return Result{Action: "ignored_duplicate", Reason: "Duplicate Message-ID."}, nil
-		}
 		return res, err
 	}
 
@@ -325,7 +321,16 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg 
 	if id, err = s.Records.Save(ctx, tx, c, incident, "", values, false, person); err != nil {
 		return err
 	}
-	saved, skipped, err := saveInboundAttachments(ctx, tx, incident, id, msg.Attachments, person)
+	writable, err := records.Writable(ctx, tx, c, incident.Name, id, person)
+	if err != nil {
+		return err
+	}
+	files := msg.Attachments
+	if !journal.CanUploadFiles(incident, writable, person) {
+		files = nil
+		res.SkippedAttachments += len(msg.Attachments)
+	}
+	saved, skipped, err := saveInboundAttachments(ctx, tx, incident, id, files, person)
 	if err != nil {
 		return err
 	}

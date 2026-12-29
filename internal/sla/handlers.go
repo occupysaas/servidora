@@ -603,6 +603,9 @@ func (s *Service) taskTargets(w http.ResponseWriter, r *http.Request, u auth.Use
 			return f == nil || !p.Field(f, tables.Read)
 		})
 	}
+	// Each of these follows from the others, so it is all or nothing.
+	status := reads("stage", "active", "has_breached", "warning_reached", "start_time", "planned_end_time", "warning_time", "pause_time", "end_time",
+		"breached_at", "business_percentage", "business_duration", "business_pause_duration", "duration", "pause_duration")
 	targets := []TaskTarget{}
 	if !reads("task") {
 		// Then nobody can tell which task a target belongs to.
@@ -616,10 +619,11 @@ func (s *Service) taskTargets(w http.ResponseWriter, r *http.Request, u auth.Use
 		if !yes {
 			return errNoTask
 		}
-		visibleSQL, args, err := records.Visible(c, taskSLATable, p, id)
+		visibleSQL, args, err := records.Visible(c, taskSLATable, p, id, status)
 		if err != nil {
 			return err
 		}
+		// An order by fields that they can't read would tell what is in them.
 		rows, err := tx.Query(ctx, `SELECT replace(s.id::text, '-', ''), coalesce(replace(s.definition_id::text, '-', ''), ''),
 			coalesce(s.target_name, ''), coalesce(s.target_type, ''), coalesce(s.timezone, 'UTC'), s.snapshot,
 			coalesce(s.stage, 'in_progress'), s.active, s.has_breached, s.warning_reached,
@@ -629,7 +633,7 @@ func (s *Service) taskTargets(w http.ResponseWriter, r *http.Request, u auth.Use
 			coalesce(s.duration, 0)::bigint, coalesce(s.pause_duration, 0)::bigint, coalesce(s.business_percentage, 0)::double precision
 			FROM records.task_sla s
 			WHERE s.task = $1::uuid AND s.id IN (`+visibleSQL+`)
-			ORDER BY s.active DESC, s.planned_end_time ASC NULLS LAST, s.start_time DESC, s.id`, args...)
+			ORDER BY CASE WHEN $2 THEN s.active END DESC, CASE WHEN $2 THEN s.planned_end_time END ASC NULLS LAST, CASE WHEN $2 THEN s.start_time END DESC, s.id`, args...)
 		if err != nil {
 			return err
 		}
@@ -670,9 +674,7 @@ func (s *Service) taskTargets(w http.ResponseWriter, r *http.Request, u auth.Use
 			if !reads("timezone") {
 				tt.Timezone, tt.ScheduleName = "", ""
 			}
-			// Each of these follows from the others, so it is all or nothing.
-			if reads("stage", "active", "has_breached", "warning_reached", "start_time", "planned_end_time", "warning_time", "pause_time", "end_time",
-				"breached_at", "business_percentage", "business_duration", "business_pause_duration", "duration", "pause_duration") {
+			if status {
 				tt.LiveStatus = &live
 			} else {
 				tt.DurationSeconds, tt.WarningPercent = 0, 0

@@ -57,7 +57,7 @@ const title = computed(() => (shown.value ? `${shown.value.number}: ${shown.valu
       <li v-for="request in found.requests" :key="request.id">
         <button type="button" class="grid w-full cursor-pointer gap-x-4 gap-y-1 rounded border border-hair px-4 py-3 text-start wrap-anywhere hover:border-rule hover:bg-tag sm:grid-cols-[8rem_1fr_10rem_12rem]" @click="change({ open: request.id })">
           <span class="text-muted"><bdi>{{ request.number }}</bdi></span>
-          <span class="font-bold"><bdi>{{ request.shortDescription }}</bdi></span>
+          <span class="font-bold"><bdi>{{ request.shortDescription || '–' }}</bdi></span>
           <span :class="{ 'text-muted': !request.active }"><bdi>{{ request.state }}</bdi></span>
           <span class="text-muted">{{ moment(request.openedAt) }}</span>
         </button>

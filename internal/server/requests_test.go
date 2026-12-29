@@ -97,6 +97,27 @@ func TestRequests(t *testing.T) {
 	equal(t, "done again", mei.tale(id), "Done; Laptop Done: Order it=Done Hand it over=Done []; Key Cancelled: []")
 }
 
+// Rules count for the list and the page of requests as for the records.
+func TestHiddenRequests(t *testing.T) {
+	t.Parallel()
+	_, ada, mei, laptop, _ := shelf(t)
+	id := mei.want(201, "POST", requestsPath, `{"items":[{"item":"`+laptop+`","answers":{"why":"Mine broke"}}]}`).at("id").(string)
+	ada.role("buyer")
+	ada.rules("task", `{"action":"read"},{"action":"read","field":"short_description","role":"buyer"},{"action":"read","field":"opened_by","role":"buyer"}`)
+	equal(t, "name in the list", mei.want(200, "GET", requestsPath, "").at("requests", 0, "shortDescription"), "")
+	a := mei.want(200, "GET", requestsPath+"/"+id, "")
+	equal(t, "name", a.at("shortDescription"), "")
+	equal(t, "sender", a.at("openedBy"), "")
+	equal(t, "for", a.at("requestedFor"), "Mei Tanaka")
+	equal(t, "item", a.at("items", 0, "name"), "")
+	equal(t, "task", a.at("items", 0, "tasks", 0, "shortDescription"), "")
+	equal(t, "tasks to come", len(a.at("items", 0, "upcoming").([]any)), 0)
+
+	ada.rules("sc_request", `{"action":"read","role":"buyer"}`)
+	mei.want(404, "GET", requestsPath+"/"+id, "")
+	equal(t, "not in the list", mei.want(200, "GET", requestsPath, "").at("total"), 0.0)
+}
+
 func TestCancelledRequests(t *testing.T) {
 	t.Parallel()
 	s, ada, mei, laptop, group := shelf(t)

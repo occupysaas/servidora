@@ -102,6 +102,15 @@ func (p Person) Records(t *tables.Table, action string) (all bool, conditions []
 	return false, nil, t
 }
 
+// Shown is value if the person may read the field of that name, or else empty.
+// Pages that put records together themselves use it for what they show.
+func (p Person) Shown(t *tables.Table, field, value string) string {
+	if f := t.Field(field); f == nil || !p.Field(f, tables.Read) {
+		return ""
+	}
+	return value
+}
+
 // Field says whether the person may read or write a field of the records that
 // they may read or write.
 func (p Person) Field(f *tables.Field, action string) bool {

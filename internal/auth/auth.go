@@ -181,7 +181,8 @@ func AddUser(ctx context.Context, db *pgxpool.Pool, u User, password string) (st
 	return id, err
 }
 
-// SetPassword replaces an account's password, and ends its sessions.
+// SetPassword replaces an account's password, and takes away everything that
+// someone with the old one could have signed in with, also API tokens.
 func SetPassword(ctx context.Context, db *pgxpool.Pool, email, password string) error {
 	if err := checkPassword(password); err != nil {
 		return err
@@ -195,8 +196,7 @@ func SetPassword(ctx context.Context, db *pgxpool.Pool, email, password string) 
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1", id)
-		return err
+		return SignOut(ctx, tx, id)
 	})
 }
 

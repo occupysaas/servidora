@@ -210,10 +210,14 @@ func TestSessionsEnd(t *testing.T) {
 	}
 	s := newSite(t)
 	c := s.signIn("mei@example.com")
+	script := &client{site: s, http: http.DefaultClient, header: http.Header{}}
+	script.header.Set("Authorization", "Bearer "+c.want(201, "POST", tokensPath, `{"name":"Script"}`).at("token").(string))
+	equal(t, "token", script.who(), "mei@example.com")
 	if err := auth.SetPassword(t.Context(), s.db, "MEI@example.com", "a new long password"); err != nil {
 		t.Fatal(err)
 	}
 	equal(t, "new password", c.who(), "")
+	script.want(401, "GET", sessionPath, "")
 	c.want(401, "POST", sessionPath, details("mei@example.com", password))
 	c.want(200, "POST", sessionPath, details("mei@example.com", "a new long password"))
 }

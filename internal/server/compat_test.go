@@ -414,6 +414,12 @@ func TestCompatServiceCatalog(t *testing.T) {
 		{"shortDescription":"Ship to employee"}
 	]}`)
 
+	// A category that has nothing for her is as good as not there.
+	secretCat := ada.want(201, "POST", "/api/now/table/sc_category", `{"name":"Datacenter","active":true}`).at("result", "sys_id").(string)
+	ada.want(201, "POST", "/api/now/table/sc_cat_item", fmt.Sprintf(`{"name":"Cage key","category":%q,"role":%q,"active":true}`, secretCat, agentRoleID))
+	mei.want(404, "GET", "/api/sn_sc/servicecatalog/categories/"+secretCat, "")
+	ada.want(200, "GET", "/api/sn_sc/servicecatalog/categories/"+secretCat, "")
+
 	// 1. Catalogs & categories.
 	cats := mei.want(200, "GET", "/api/sn_sc/v1/servicecatalog/catalogs", "")
 	equal(t, "catalog count", len(cats.at("result").([]any)), 1)
