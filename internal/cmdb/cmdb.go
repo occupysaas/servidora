@@ -3,6 +3,7 @@
 package cmdb
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
@@ -25,6 +26,7 @@ const (
 	usualDepth = 3
 	maxDepth   = 5
 	maxNodes   = 200
+	maxEdges   = 1000
 )
 
 // Service answers with maps.
@@ -97,48 +99,33 @@ func (s *Service) graph(w http.ResponseWriter, r *http.Request, u auth.User) err
 		levels := map[string]int{id: 0}
 		g := graph{Nodes: []node{}, Edges: []edge{}}
 		if may(relationTable, "parent", "child") {
-			for _, way := range []struct {
-				from, to string
-				step     int
-			}{{"parent", "child", 1}, {"child", "parent", -1}} {
-				front, followed := []string{id}, map[string]bool{id: true} // in this direction
-				for hop := 1; hop <= depth && len(front) > 0; hop++ {
-					args := []any{front, maxNodes + 1}
-					items, args, err := records.Visible(c, itemTable, p, args...)
+			ways := []*way{{from: "parent", to: "child", step: 1}, {from: "child", to: "parent", step: -1}}
+			for _, w := range ways {
+				w.front, w.followed = []string{id}, []string{id}
+			}
+			// Both ways step by step, so that what is near comes first.
+			for hop := 1; hop <= depth; hop++ {
+				for _, w := range ways {
+					found, err := w.next(ctx, tx, c, p)
 					if err != nil {
 						return err
 					}
-					relations, args, err := records.Visible(c, relationTable, p, args...)
-					if err != nil {
-						return err
-					}
-					rows, err := tx.Query(ctx, "SELECT DISTINCT replace(r."+way.to+"::text, '-', '') AS id FROM records.cmdb_rel_ci r WHERE r."+way.from+
-						" = ANY($1::text[]::uuid[]) AND r.id IN ("+relations+") AND r."+way.to+" IN ("+items+") ORDER BY id LIMIT $2", args...)
-					if err != nil {
-						return err
-					}
-					found, err := pgx.CollectRows(rows, pgx.RowTo[string])
-					if err != nil {
-						return err
-					}
-					front = nil
 					if len(found) > maxNodes {
 						g.More = true
+						found = found[:maxNodes]
 					}
+					w.front = nil
 					for _, next := range found {
-						if followed[next] {
-							continue
-						}
 						if _, seen := levels[next]; !seen {
-							if len(levels) >= maxNodes {
+							if len(levels) == maxNodes {
 								g.More = true
-								break
+								continue
 							}
-							levels[next] = hop * way.step
+							levels[next] = hop * w.step
 						}
-						followed[next] = true
-						front = append(front, next)
+						w.front = append(w.front, next)
 					}
+					w.followed = append(w.followed, w.front...)
 				}
 			}
 		}
@@ -155,6 +142,9 @@ func (s *Service) graph(w http.ResponseWriter, r *http.Request, u auth.User) err
 		var class int
 		if _, err := pgx.ForEachRow(rows, []any{&n.ID, &class, &n.Name}, func() error {
 			t := c.OfID(class)
+			if t == nil {
+				return httpapi.Fail(http.StatusConflict, "The tables have just changed. Try again.")
+			}
 			n.Class, n.Label, n.Level = t.Name, t.Label, levels[n.ID]
 			g.Nodes = append(g.Nodes, n)
 			return nil
@@ -162,7 +152,11 @@ func (s *Service) graph(w http.ResponseWriter, r *http.Request, u auth.User) err
 			return err
 		}
 		if len(ids) > 1 {
-			relations, args, err := records.Visible(c, relationTable, p, ids, may(relationTable, "type") && may(typeTable, "name"), 5*maxNodes)
+			steps := make([]int, len(ids))
+			for i, one := range ids {
+				steps[i] = levels[one]
+			}
+			relations, args, err := records.Visible(c, relationTable, p, ids, may(relationTable, "type") && may(typeTable, "name"), maxEdges+1, steps)
 			if err != nil {
 				return err
 			}
@@ -170,18 +164,51 @@ func (s *Service) graph(w http.ResponseWriter, r *http.Request, u auth.User) err
 			if err != nil {
 				return err
 			}
-			rows, err := tx.Query(ctx, `SELECT replace(r.id::text, '-', ''), replace(r.parent::text, '-', ''), replace(r.child::text, '-', ''), coalesce(CASE WHEN $2 THEN k.name END, '')
-				FROM records.cmdb_rel_ci r LEFT JOIN records.cmdb_rel_type k ON k.id = r.type AND k.id IN (`+types+`)
-				WHERE r.parent = ANY($1::text[]::uuid[]) AND r.child = ANY($1::text[]::uuid[]) AND r.id IN (`+relations+`) ORDER BY r.id LIMIT $3`, args...)
+			// Those between two steps first, because they hold the map together.
+			rows, err := tx.Query(ctx, `WITH l AS (SELECT * FROM unnest($1::text[]::uuid[], $4::int[]) l (id, step))
+				SELECT replace(r.id::text, '-', ''), replace(r.parent::text, '-', ''), replace(r.child::text, '-', ''), coalesce(CASE WHEN $2 THEN k.name END, '')
+				FROM records.cmdb_rel_ci r JOIN l a ON a.id = r.parent JOIN l b ON b.id = r.child LEFT JOIN records.cmdb_rel_type k ON k.id = r.type AND k.id IN (`+types+`)
+				WHERE r.id IN (`+relations+`) ORDER BY a.step = b.step, r.id LIMIT $3`, args...)
 			if err != nil {
 				return err
 			}
 			if g.Edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edge]); err != nil {
 				return err
 			}
-			g.More = g.More || len(g.Edges) == 5*maxNodes
+			if len(g.Edges) > maxEdges {
+				g.More, g.Edges = true, g.Edges[:maxEdges]
+			}
 		}
 		httpapi.JSON(w, http.StatusOK, g)
 		return nil
 	})
+}
+
+// way is one direction in which relationships are followed.
+type way struct {
+	from, to        string // the fields
+	step            int
+	front, followed []string // the items of the last step, and of all
+}
+
+// next finds the items one step on, except those that were followed already. One
+// more than fit says that there are more.
+func (w *way) next(ctx context.Context, tx pgx.Tx, c *tables.Catalog, p access.Person) ([]string, error) {
+	if len(w.front) == 0 {
+		return nil, nil
+	}
+	items, args, err := records.Visible(c, itemTable, p, w.front, w.followed, maxNodes+1)
+	if err != nil {
+		return nil, err
+	}
+	relations, args, err := records.Visible(c, relationTable, p, args...)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, "SELECT DISTINCT replace(r."+w.to+"::text, '-', '') AS id FROM records.cmdb_rel_ci r WHERE r."+w.from+
+		" = ANY($1::text[]::uuid[]) AND r."+w.to+" <> ALL($2::text[]::uuid[]) AND r.id IN ("+relations+") AND r."+w.to+" IN ("+items+") ORDER BY id LIMIT $3", args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }

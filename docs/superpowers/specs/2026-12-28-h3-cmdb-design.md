@@ -43,7 +43,8 @@ items show how a network is built. Access rules can change all of this.
 
 `GET /api/servidora/1/cmdb/graph/{id}?depth=3` answers with the items around one:
 down to what it depends on, and up to what depends on it, 1 to 5 steps far. Circles
-are fine. It has at most 200 items, and says if there are more.
+are fine, and an item stands where it is nearest. The map has at most 200 items,
+the nearest first, and 1,000 relationships, and says if there are more.
 
 The map only has the items and relationships that the person may read, and doesn't
 look behind an item that they may not. Without access to the item itself, the

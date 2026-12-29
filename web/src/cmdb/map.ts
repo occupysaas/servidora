@@ -15,15 +15,20 @@ export function arrange(map: ItemMap) {
   const columns = levels.map((level) => map.nodes.filter((n) => n.level === level))
   const tallest = Math.max(1, ...columns.map((c) => c.length))
   const step = box.height + box.down
+  const near = new Map<string, string[]>(map.nodes.map((n) => [n.sys_id, []]))
+  for (const e of map.edges) {
+    near.get(e.parent)?.push(e.child)
+    near.get(e.child)?.push(e.parent)
+  }
   // From the middle outwards, so that every column can follow the one before.
   const middle = levels.indexOf(0)
   const order = levels.map((_, i) => i).sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))
   for (const column of order) {
-    const near = (n: Item) => {
-      const ys = map.edges.flatMap((e) => (e.parent === n.sys_id ? [e.child] : e.child === n.sys_id ? [e.parent] : [])).flatMap((id) => places.get(id)?.y ?? [])
+    const height = (n: Item) => {
+      const ys = near.get(n.sys_id)!.flatMap((id) => places.get(id)?.y ?? [])
       return ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : Infinity
     }
-    const sorted = columns[column]!.map((n) => ({ n, y: near(n) })).sort((a, b) => (a.y === b.y ? 0 : a.y - b.y))
+    const sorted = columns[column]!.map((n) => ({ n, y: height(n) })).sort((a, b) => (a.y === b.y ? 0 : a.y - b.y))
     const top = ((tallest - sorted.length) * step) / 2
     sorted.forEach(({ n }, i) => places.set(n.sys_id, { x: column * (box.width + box.across), y: top + i * step, column }))
   }

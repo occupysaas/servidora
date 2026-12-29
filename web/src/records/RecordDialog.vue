@@ -56,7 +56,7 @@ watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
 
 const title = computed(() => (loaded.value ? `${loaded.value.form.label}: ${loaded.value.can.title}` : t('record.title')))
 /** Only items have relationships. */
-const mapped = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'cmdb_rel_ci'))
+const mapped = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'cmdb_rel_ci' && r.field === 'parent'))
 const tabs = computed(() => (loaded.value ? [
   { key: 'details', label: t('record.details') },
   ...(mapped.value ? [{ key: 'map', label: t('map.title') }] : []),

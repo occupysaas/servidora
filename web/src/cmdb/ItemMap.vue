@@ -57,8 +57,8 @@ const lines = computed(() => found.value!.edges.map((e) => {
   const [c1, c2] = a.column < b.column ? [x1 + bend, x2 - bend] : a.column > b.column ? [x1 - bend, x2 + bend] : [x1 + bend, x2 + bend]
   return { id: e.sys_id, d: `M${x1} ${y1} C${c1} ${y1} ${c2} ${y2} ${x2} ${y2}` }
 }))
-const item = (id: string) => found.value!.nodes.find((n) => n.sys_id === id)!
-const name = (id: string) => item(id).name || t('map.unnamed')
+const names = computed(() => new Map(found.value!.nodes.map((n) => [n.sys_id, n.name])))
+const name = (id: string) => names.value.get(id) || t('map.unnamed')
 const depths = computed(() => [1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: t('map.steps', n) })))
 </script>
 
