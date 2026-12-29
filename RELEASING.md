@@ -103,10 +103,11 @@ All of this is on GitHub, in the settings of the repository.
 - **Environment** `production`: `thomasmeadows` as required reviewer, and only the
   branches `release` and `release-*`. Without a reviewer the workflow refuses to
   release.
-- **Ruleset** for `release` and `release-*`: only the maintainer can create, change
-  or delete them, and nobody can force-push.
-- **Ruleset** for the tags `v*`: only the maintainer can create them, and nobody can
-  move or delete them.
+- **Ruleset** "Protect Release" for `release` and `release-*`: only the maintainer can
+  create, change or delete them.
+- **Ruleset** "Protect Version Tags" for the tags `v*`: only the maintainer can create,
+  move or delete them. Never move or delete the tag of a published version.
+- **Private vulnerability reporting:** on, because `SECURITY.md` points to it.
 - **After the first release:** make the package `servidora` public, and link it to
   the repository, so that everyone can pull the image.
 

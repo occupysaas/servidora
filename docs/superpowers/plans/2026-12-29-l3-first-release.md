@@ -9,7 +9,7 @@ Issue: #35
 - [x] `RELEASING.md`, `CHANGELOG.md` with 0.1.0-rc.1, supported versions in
       `SECURITY.md`.
 - [x] `docs/quickstart.md`, README, pictures in both themes in `docs/pics`.
-- [ ] Settings on GitHub: environment, rulesets, private vulnerability reporting
+- [x] Settings on GitHub: environment, rulesets, private vulnerability reporting
       (maintainer).
 - [ ] Dry run, then tag and release 0.1.0-rc.1 (maintainer approves).
 - [ ] Add 0.1.0-rc.1 to `scripts/upgrade-from.txt`.
