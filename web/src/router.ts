@@ -26,6 +26,7 @@ export const router = createRouter({
   routes: [
     ...navigation,
     { path: '/records/:table', meta: { title: 'nav.records' }, component: () => import('./records/RecordsPage.vue') },
+    { path: '/imports', meta: { title: 'imports.title' }, component: () => import('./imports/ImportPage.vue') },
     { path: '/account', meta: { title: 'account.title' }, component: () => import('./pages/AccountPage.vue') },
     { path: '/sign-in', meta: { title: 'signIn.title', public: true }, component: SignInPage },
     { path: '/:path(.*)*', meta: { title: 'notFound.title' }, component: NotFoundPage },
