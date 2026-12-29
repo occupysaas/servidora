@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppButton from '../ui/AppButton.vue'
 import FormField from '../ui/FormField.vue'
@@ -13,7 +13,7 @@ import { previewImport, runImport, type PreviewResult, type RunResult } from './
 const { t } = useI18n()
 
 const table = ref('task')
-const format = ref<'csv' | 'json'>('csv')
+const format = ref('csv')
 const content = ref('')
 const matchColumn = ref('')
 const mapping = ref<Record<string, string>>({})
@@ -21,6 +21,21 @@ const preview = ref<PreviewResult | null>(null)
 const result = ref<RunResult | null>(null)
 const error = ref('')
 const busy = ref(false)
+
+const formatOptions = [
+  { value: 'csv', label: 'CSV' },
+  { value: 'json', label: 'JSON' },
+]
+
+const matchOptions = computed(() => [
+  { value: '', label: t('imports.none') },
+  ...(preview.value?.headers.map((h) => ({ value: h, label: h })) ?? []),
+])
+
+const fieldOptions = computed(() => [
+  { value: '', label: t('imports.skip') },
+  ...(preview.value?.fields.map((f) => ({ value: f.name, label: `${f.label} (${f.name})` })) ?? []),
+])
 
 async function onFileSelected(event: Event) {
   const input = event.target as HTMLInputElement
@@ -35,7 +50,8 @@ async function doPreview() {
   busy.value = true
   error.value = ''
   result.value = null
-  const reply = await previewImport(table.value.trim(), format.value, content.value)
+  const fmt = format.value === 'json' ? 'json' : 'csv'
+  const reply = await previewImport(table.value.trim(), fmt, content.value)
   busy.value = false
   if (!reply.ok || !reply.data) {
     error.value = reply.error?.message || t('imports.failed')
@@ -49,7 +65,8 @@ async function doPreview() {
 async function doRun() {
   busy.value = true
   error.value = ''
-  const reply = await runImport(table.value.trim(), format.value, content.value, mapping.value, matchColumn.value)
+  const fmt = format.value === 'json' ? 'json' : 'csv'
+  const reply = await runImport(table.value.trim(), fmt, content.value, mapping.value, matchColumn.value)
   busy.value = false
   if (!reply.ok || !reply.data) {
     error.value = reply.error?.message || t('imports.failed')
@@ -69,10 +86,7 @@ async function doRun() {
           <TextInput v-model="table" required />
         </FormField>
         <FormField :label="t('imports.format')">
-          <SelectInput v-model="format">
-            <option value="csv">CSV</option>
-            <option value="json">JSON</option>
-          </SelectInput>
+          <SelectInput v-model="format" :options="formatOptions" />
         </FormField>
       </div>
 
@@ -96,20 +110,12 @@ async function doRun() {
       <h2 class="text-base font-semibold">{{ t('imports.mapping', { count: preview.total_rows }) }}</h2>
 
       <FormField :label="t('imports.matchColumn')">
-        <SelectInput v-model="matchColumn">
-          <option value="">{{ t('imports.none') }}</option>
-          <option v-for="h in preview.headers" :key="h" :value="h">{{ h }}</option>
-        </SelectInput>
+        <SelectInput v-model="matchColumn" :options="matchOptions" />
       </FormField>
 
       <div class="grid gap-3 sm:grid-cols-2">
         <FormField v-for="h in preview.headers" :key="h" :label="h">
-          <SelectInput v-model="mapping[h]">
-            <option value="">{{ t('imports.skip') }}</option>
-            <option v-for="f in preview.fields" :key="f.name" :value="f.name">
-              {{ f.label }} ({{ f.name }})
-            </option>
-          </SelectInput>
+          <SelectInput v-model="mapping[h]" :options="fieldOptions" />
         </FormField>
       </div>
 
