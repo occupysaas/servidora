@@ -15,12 +15,13 @@ export const toUTC = (local: string) => (Number.isNaN(Date.parse(local)) ? '' : 
 
 export const isLong = (field: Field) => field.type === 'journal' || (field.type === 'text' && (field.maxLength ?? 0) > 255)
 
-/** The parts of a form with their fields, short ones apart from long ones. */
-export const partsOf = (form: Form, fits: (field: Field) => boolean = () => true) =>
-  form.sections.map(({ label, fields }) => {
-    const all = fields.map((name) => form.fields.find((f) => f.name === name)).filter((f) => f !== undefined).filter(fits)
-    return { label, short: all.filter((f) => !isLong(f)), long: all.filter(isLong) }
-  }).filter(({ short, long }) => short.length + long.length)
+/** The parts of a form with their fields, in the order that someone chose. */
+export function partsOf(form: Form, fits: (field: Field) => boolean = () => true) {
+  const all = new Map(form.fields.map((f) => [f.name, f]))
+  return form.sections
+    .map(({ label, fields }) => ({ label, fields: fields.map((name) => all.get(name)).filter((f) => f !== undefined).filter(fits) }))
+    .filter(({ fields }) => fields.length)
+}
 
 /** What a list shows if nobody chose columns: the name, then the first short fields. */
 export function usualColumns(form: Form) {

@@ -44,6 +44,8 @@ export interface Form {
   fields: Field[]
   /** The parts of the form. Fields that aren't in any are for lists and filters. */
   sections: { label: string; fields: string[] }[]
+  /** Fields that an administrator has hidden. Lists leave them out. */
+  hidden: string[]
   related: Related[]
   lists: SavedList[]
 }

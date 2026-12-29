@@ -128,8 +128,10 @@ type form struct {
 	// Sections are the parts of the form with the names of their fields. Fields
 	// that aren't in any are still there for lists and filters.
 	Sections []tables.Section `json:"sections"`
-	Related  []related        `json:"related"`
-	Lists    []savedList      `json:"lists"`
+	// Hidden are fields that lists leave out, even if one was saved with them.
+	Hidden  []string    `json:"hidden"`
+	Related []related   `json:"related"`
+	Lists   []savedList `json:"lists"`
 }
 
 func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -152,8 +154,15 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 			order = append(order, t.Field(name))
 		}
 	}
+	f.Hidden = []string{}
+	placed := map[*tables.Field]bool{}
+	for _, field := range order {
+		placed[field] = true
+	}
 	for _, field := range t.All() {
-		if !field.Hidden && readable(field.Name) && !slices.Contains(order, field) {
+		if field.Hidden {
+			f.Hidden = append(f.Hidden, field.Name)
+		} else if readable(field.Name) && !placed[field] {
 			order = append(order, field)
 		}
 	}
@@ -183,7 +192,7 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 }
 
 func readableTitle(t *tables.Table, p access.Person) string {
-	if f := titleField(t); f != nil && p.Field(f, tables.Read) {
+	if f := titleField(t); f != nil && !f.Hidden && p.Field(f, tables.Read) {
 		return f.Name
 	}
 	return ""

@@ -29,7 +29,8 @@ export async function undo(e: Entry): Promise<Reply<unknown>> {
       const field = now.data?.fields.find((f) => f.name === e.detail.field)
       if (!field) return now
       // Text never gets shorter and choices never go away. Later ones become inactive.
-      const later = (field.choices ?? []).filter((c) => !old.choices?.some((o) => o.value === c.value)).map((c) => ({ ...c, active: false }))
+      const before = new Set(old.choices?.map((c) => c.value))
+      const later = (field.choices ?? []).filter((c) => !before.has(c.value)).map((c) => ({ ...c, active: false }))
       return changeField(e.table, old.name, {
         label: old.label, mandatory: old.mandatory, hidden: !!old.hidden, ...(old.type === 'choice' ? { choices: [...(old.choices ?? []), ...later] } : {}),
       })

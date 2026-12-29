@@ -2058,7 +2058,27 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Rules"
+                "type": "object",
+                "required": [
+                  "rules"
+                ],
+                "properties": {
+                  "rules": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "$ref": "#/components/schemas/Rule"
+                    }
+                  },
+                  "was": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "$ref": "#/components/schemas/Rule"
+                    },
+                    "description": "The rules that the person saw. If the table has others by now, the answer is 409."
+                  }
+                }
               }
             }
           }
@@ -2115,7 +2135,7 @@
             }
           },
           "409": {
-            "description": "The table is busy.",
+            "description": "Someone else changed the rules, or the table is busy.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3796,6 +3816,10 @@
             "type": "string",
             "maxLength": 2000,
             "description": "An encoded query that a record must fit. Not for fields."
+          },
+          "roleId": {
+            "type": "string",
+            "description": "The ID of the role. If both are sent, it counts, so that a role with another name by now is still the right one."
           }
         }
       },
@@ -3907,7 +3931,8 @@
           "related",
           "lists",
           "numbers",
-          "sections"
+          "sections",
+          "hidden"
         ],
         "properties": {
           "name": {
@@ -3974,6 +3999,13 @@
               "$ref": "#/components/schemas/FormSection"
             },
             "description": "The parts of the form. Fields that aren't in any are only for lists and filters."
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields that an administrator has hidden. Lists leave them out."
           }
         }
       },

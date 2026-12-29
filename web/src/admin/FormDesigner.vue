@@ -12,7 +12,7 @@ import { useSave } from './useSave'
 
 // Arranges a table's form: sections with fields, moved with buttons so that it
 // works the same with a keyboard, a screen reader and on a phone.
-const props = defineProps<{ form: Form }>()
+const props = defineProps<{ form: Form; table: Table }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [table: Table] }>()
 const { t } = useI18n()
@@ -23,12 +23,21 @@ const sections = ref<{ key: number; label: string; fields: string[] }[]>([])
 const before = ref('')
 const state = () => JSON.stringify(sections.value.map(({ label, fields }) => [label, fields]))
 const dirty = computed(() => state() !== before.value)
-const field = (name: string) => props.form.fields.find((f) => f.name === name)
-const left = computed(() => props.form.fields.filter((f) => !sections.value.some((s) => s.fields.includes(f.name))))
+const known = computed(() => new Map<string, { label: string; mandatory?: boolean; hidden?: boolean }>([...props.table.fields, ...props.form.fields].map((f) => [f.name, f])))
+const field = (name: string) => known.value.get(name)
+const placed = computed(() => new Set(sections.value.flatMap((s) => s.fields)))
+const shownFields = computed(() => new Set(props.form.fields.map((f) => f.name)))
+const left = computed(() => props.form.fields.filter((f) => !placed.value.has(f.name)))
+const root = () => document.getElementById(id)
 watch(open, (is) => {
   if (!is) return
   reset()
-  sections.value = (props.form.sections.length ? props.form.sections : [{ label: '', fields: [] }]).map((s) => ({ key: next++, label: s.label, fields: [...s.fields] }))
+  // Its own arrangement also has hidden fields and empty sections, which keep
+  // their places. What was added since is only in the other one, at the end.
+  const own = props.table.form
+  const from = own?.sections ?? (props.form.sections.length ? props.form.sections : [{ label: '', fields: [] }])
+  sections.value = from.map((s) => ({ key: next++, label: s.label, fields: [...s.fields] }))
+  if (own) sections.value.at(-1)!.fields.push(...props.form.sections.flatMap((s) => s.fields).filter((name) => !placed.value.has(name)))
   before.value = state()
 }, { immediate: true })
 
@@ -41,20 +50,38 @@ async function move(section: number, at: number, step: number) {
   to.fields.splice(to === from ? at + step : step > 0 ? 0 : to.fields.length, 0, name!)
   await nextTick()
   // The row is a new one in the other section. Stay with the field.
-  const row = document.querySelector<HTMLElement>(`#${CSS.escape(id)} [data-field="${name}"]`)
+  const row = root()?.querySelector<HTMLElement>(`[data-field="${name}"]`)
   row?.querySelector<HTMLElement>(`[data-step="${step}"]:not(:disabled)`)?.focus()
   if (!row?.contains(document.activeElement)) row?.querySelector<HTMLElement>('button:not(:disabled)')?.focus()
+}
+/** The button that was used is gone. Goes on with the one that took its place. */
+async function stay(buttons: string, at: number) {
+  await nextTick()
+  const all = [...root()?.querySelectorAll<HTMLElement>(buttons) ?? []]
+  ;(all[Math.min(at, all.length - 1)] ?? root()?.querySelector<HTMLElement>('[data-add]'))?.focus()
+}
+const said = ref('')
+function takeOff(section: number, at: number) {
+  const [name] = sections.value[section]!.fields.splice(at, 1)
+  said.value = `${t('form.left')}: ${field(name!)?.label}`
+  void stay('[data-off]:not(:disabled)', sections.value.slice(0, section).reduce((sum, s) => sum + s.fields.length, at))
+}
+function putOn(name: string, at: number) {
+  sections.value.at(-1)!.fields.push(name)
+  said.value = ''
+  void stay('[data-on]', at)
 }
 function removeSection(i: number) {
   const [gone] = sections.value.splice(i, 1)
   const to = sections.value[Math.max(0, i - 1)]!
   if (i) to.fields.push(...gone!.fields)
   else to.fields.unshift(...gone!.fields)
+  void stay('[data-section]', i)
 }
 async function submit(back = false) {
   const done = await save({}, () => setForm(props.form.name, back
     ? { sections: [], hidden: [] }
-    : { sections: sections.value.map(({ label, fields }) => ({ label, fields })), hidden: left.value.map((f) => f.name) }))
+    : { sections: sections.value.map(({ label, fields }) => ({ label, fields })), hidden: [...left.value.map((f) => f.name), ...(props.table.form?.hidden ?? []).filter((name) => !placed.value.has(name) && !left.value.some((f) => f.name === name))] }))
   if (!done) return
   open.value = false
   emit('saved', done)
@@ -69,24 +96,25 @@ async function submit(back = false) {
         <FormField :label="t('form.section', { number: i + 1 })" :hint="i ? undefined : t('form.sectionHint')"><TextInput v-model="section.label" dir="auto" maxlength="100" autocomplete="off" /></FormField>
         <ul>
           <li v-for="(name, at) in section.fields" :key="name" :data-field="name" class="flex min-h-11 items-center gap-1 border-t border-hair">
-            <span class="min-w-0 grow wrap-anywhere"><bdi>{{ field(name)?.label }}</bdi></span>
+            <span class="min-w-0 grow wrap-anywhere"><bdi>{{ field(name)?.label ?? name }}</bdi><span v-if="field(name)?.hidden || !shownFields.has(name)" class="text-muted"> ({{ t('field.isHidden') }})</span></span>
             <IconButton icon="up" data-step="-1" :label="t('order.up', { name: field(name)?.label })" :disabled="i === 0 && at === 0" @click="move(i, at, -1)" />
             <IconButton icon="down" data-step="1" :label="t('order.down', { name: field(name)?.label })" :disabled="i === sections.length - 1 && at === section.fields.length - 1" @click="move(i, at, 1)" />
-            <IconButton icon="close" :label="t('form.takeOff', { name: field(name)?.label })" :disabled="field(name)?.mandatory" @click="section.fields.splice(at, 1)" />
+            <IconButton icon="close" data-off :label="t('form.takeOff', { name: field(name)?.label })" :disabled="field(name)?.mandatory" @click="takeOff(i, at)" />
           </li>
         </ul>
-        <AppButton v-if="sections.length > 1" class="mt-2" @click="removeSection(i)">{{ t('form.removeSection', { number: i + 1 }) }}</AppButton>
+        <AppButton v-if="sections.length > 1" data-section class="mt-2" @click="removeSection(i)">{{ t('form.removeSection', { number: i + 1 }) }}</AppButton>
       </section>
-      <AppButton @click="sections.push({ key: next++, label: '', fields: [] })">{{ t('form.addSection') }}</AppButton>
+      <AppButton data-add @click="sections.push({ key: next++, label: '', fields: [] })">{{ t('form.addSection') }}</AppButton>
       <section v-if="left.length" class="mt-6">
         <h3 class="mb-2 font-bold">{{ t('form.left') }}</h3>
         <ul>
-          <li v-for="f in left" :key="f.name" class="flex min-h-11 items-center gap-1 border-t border-hair">
+          <li v-for="(f, at) in left" :key="f.name" class="flex min-h-11 items-center gap-1 border-t border-hair">
             <span class="min-w-0 grow wrap-anywhere"><bdi>{{ f.label }}</bdi></span>
-            <IconButton icon="plus" :label="t('form.putOn', { name: f.label })" @click="sections.at(-1)!.fields.push(f.name)" />
+            <IconButton icon="plus" data-on :label="t('form.putOn', { name: f.label })" @click="putOn(f.name, at)" />
           </li>
         </ul>
       </section>
+      <p role="status" class="sr-only">{{ said }}</p>
       <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
     </form>
     <template #footer="{ close }">

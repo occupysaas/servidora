@@ -136,6 +136,12 @@ type ruleList struct {
 	Rules []Rule `json:"rules"`
 }
 
+type newRules struct {
+	ruleList
+	// Was are the rules that someone saw before they changed them.
+	Was *[]Rule `json:"was"`
+}
+
 func sendRules(w http.ResponseWriter, t *Table) {
 	list := ruleList{t.Rules}
 	if list.Rules == nil {
@@ -158,14 +164,14 @@ func (s *Service) rules(w http.ResponseWriter, r *http.Request, _ auth.User) err
 }
 
 func (s *Service) setRules(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	in, err := httpapi.Read[ruleList](w, r)
+	in, err := httpapi.Read[newRules](w, r)
 	if err != nil {
 		return err
 	}
 	if in.Rules == nil {
 		return httpapi.Invalid(map[string]string{"rules": "Send all rules of the table, or an empty list."})
 	}
-	t, err := s.SetRules(r.Context(), u.Email, r.PathValue("table"), in.Rules)
+	t, err := s.SetRules(r.Context(), u.Email, r.PathValue("table"), in.Rules, in.Was)
 	if err != nil {
 		return err
 	}

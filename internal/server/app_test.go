@@ -136,3 +136,40 @@ func TestSavedLists(t *testing.T) {
 	mei.want(204, "DELETE", appPath+"/task/lists/"+id, "")
 	mei.want(201, "POST", appPath+"/task/lists", `{"name":"The last"}`)
 }
+
+func TestRulesOfSeveralAdministrators(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	const rules = tablesPath + "/task/rules"
+	ada.role("finance")
+	id := ada.want(200, "GET", nowPath+"sys_user_role?sysparm_query=name=finance", "").at("result", 0, "sys_id").(string)
+	ada.want(200, "PUT", rules, `{"rules":[{"action":"read","role":"finance"}]}`)
+	equal(t, "ID", ada.want(200, "GET", rules, "").at("rules", 0, "roleId"), id)
+	// Someone saw other rules.
+	ada.want(409, "PUT", rules, `{"was":[],"rules":[{"action":"read"}]}`)
+	ada.want(200, "PUT", rules, `{"was":[{"action":"read","role":"finance","roleId":"`+id+`"}],"rules":[]}`)
+	// Undoing means the same role, even if another one has its name now.
+	ada.want(200, "PATCH", nowPath+"sys_user_role/"+id, `{"name":"finance_old"}`)
+	ada.role("finance")
+	old := `{"rules":[{"action":"read","role":"finance","roleId":"` + id + `"}]}`
+	ada.want(200, "PUT", rules, old)
+	equal(t, "name", ada.want(200, "GET", rules, "").at("rules", 0, "role"), "finance_old")
+	ada.want(200, "PUT", rules, `{"rules":[]}`)
+	ada.want(204, "DELETE", nowPath+"sys_user_role/"+id, "")
+	ada.want(400, "PUT", rules, old)
+}
+
+func TestHiddenFields(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	ada.want(200, "PATCH", tablesPath+"/task/fields/number", `{"hidden":true}`)
+	form := ada.want(200, "GET", appPath+"/task", "")
+	equal(t, "no name", form.at("title"), nil)
+	equal(t, "hidden", fmt.Sprint(form.at("hidden")), "[number]")
+	id := ada.add("task", `{"short_description":"x"}`)
+	equal(t, "programs still see it", ada.want(200, "GET", nowPath+"task/"+id, "").at("result", "number"), "TASK0000001")
+	ada.want(200, "PATCH", tablesPath+"/task", `{"hidden":true}`)
+	equal(t, "tables", strings.Contains(names(ada.want(200, "GET", appPath, "").at("tables"), "name"), "task"), false)
+}

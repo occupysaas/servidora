@@ -54,7 +54,8 @@ const query = computed(() => split(text('query') ?? list.value?.query ?? ''))
 const fields = computed(() => [...(form.value?.fields ?? []), ...standard.value])
 const columns = computed(() => {
   const asked = text('columns')?.split(',') ?? list.value?.columns ?? []
-  const names = asked.length ? asked : form.value ? usualColumns(form.value) : []
+  const seen = asked.filter((name) => !form.value?.hidden.includes(name))
+  const names = seen.length ? seen : form.value ? usualColumns(form.value) : []
   // A saved list can have a field that is behind a reference, or that is gone.
   return names.map((name): Field => fields.value.find((f) => f.name === name) ?? { name, label: name, type: 'text' })
 })
