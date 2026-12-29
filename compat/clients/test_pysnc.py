@@ -109,3 +109,55 @@ def test_pysnc_enforces_access_rules_for_non_admin():
             rec = admin.GlideRecord("x_device")
             if rec.get(rid):
                 rec.delete()
+
+
+def test_pysnc_attachments_upload_list_read_and_delete():
+    admin = _client("ADMIN_EMAIL", "ADMIN_TOKEN")
+    user = _client("USER_EMAIL", "USER_TOKEN")
+
+    active = admin.GlideRecord("x_device")
+    active.initialize()
+    active.tag = "PYSNC-ATT-ACTIVE"
+    active.retired = False
+    active_id = active.insert()
+
+    retired = admin.GlideRecord("x_device")
+    retired.initialize()
+    retired.tag = "PYSNC-ATT-RETIRED"
+    retired.retired = True
+    retired_id = retired.insert()
+
+    try:
+        # Upload attachments via unmodified PySNC GlideRecord.add_attachment
+        rec = admin.GlideRecord("x_device")
+        assert rec.get(active_id)
+        loc = rec.add_attachment("diag.txt", b"router ok\n", content_type="text/plain")
+        assert "/api/now/attachment/" in loc
+
+        hidden = admin.GlideRecord("x_device")
+        assert hidden.get(retired_id)
+        hidden.add_attachment("retired.txt", b"retired secret\n", content_type="text/plain")
+
+        # List and read back via unmodified PySNC GlideRecord.get_attachments
+        atts = rec.get_attachments()
+        assert len(atts) == 1
+        assert atts.next()
+        assert atts.file_name == "diag.txt"
+        assert atts.read() == b"router ok\n"
+
+        # Non-admin sees attachment on active device, NEVER sees attachment on retired device
+        user_att = user.Attachment("x_device")
+        user_att.query()
+        names = [a.file_name for a in user_att]
+        assert "diag.txt" in names
+        assert "retired.txt" not in names
+
+        # Delete attachment via unmodified PySNC Attachment.delete
+        atts.delete()
+        after = rec.get_attachments()
+        assert len(after) == 0
+    finally:
+        for rid in (active_id, retired_id):
+            rec = admin.GlideRecord("x_device")
+            if rec.get(rid):
+                rec.delete()

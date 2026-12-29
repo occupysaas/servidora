@@ -88,3 +88,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | H2 | Only agents see the known-error list by default. | Administrators can add a read rule on `problem` with `known_error=true`. |
 | Q4 | The portal doesn't search articles, not even with Sophidora connected. | Set `SERVIDORA_KNOWLEDGE_URL` to link to the articles from the portal home. |
 | Q4 | Portal branding (name, same-origin logo, colour) is set through environment variables rather than an administration page. | Set `SERVIDORA_PORTAL_NAME`, `SERVIDORA_PORTAL_LOGO`, and `SERVIDORA_PORTAL_COLOR`. |
+| X1 | The Attachment API has no encryption contexts, and files are capped at 10 MiB and 100 per record. | |
+| X1 | The Import Set API runs synchronously directly into a table without staging transform maps or scripts, and `insertMultiple` accepts at most 1,000 rows per request. | Split larger feeds into chunks, or use file imports (X2) for custom column mapping. |
+| X1 | The Service Catalog API exposes one default catalog without pricing, delivery times, or scripted record producers. | |
+| X1 | Batch API (`/api/now/v1/batch`) and Scripted REST APIs are not implemented. | Call the Table, Attachment, Aggregate, Import Set, and Service Catalog endpoints directly. |

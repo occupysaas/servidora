@@ -19,6 +19,7 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/compat"
 	"github.com/occupysaas/servidora/internal/flows"
 	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/history"
@@ -179,7 +180,9 @@ func routes(c Config) (*http.ServeMux, error) {
 		return nil, err
 	}
 	catalog.Routes(mux, accounts)
-	data.Routes(mux)
+	compatible := &compat.Service{DB: c.DB, Tables: catalog, Auth: accounts, Records: data, Requests: in.asked}
+	data.Routes(mux, compatible.NowRoutes)
+	compatible.ServiceCatalogRoutes(mux)
 	data.AppRoutes(mux)
 	(&journal.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)

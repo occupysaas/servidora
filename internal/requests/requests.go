@@ -70,6 +70,111 @@ type answer struct {
 	Shown string `json:"shown,omitempty"`
 }
 
+// OrderItem is one catalog item with its submitted answers.
+type OrderItem struct {
+	Item    string
+	Answers map[string]string
+}
+
+// Placed describes the request created by Place.
+type Placed struct {
+	ID          string
+	Number      string
+	ItemIDs     []string
+	ItemNumbers []string
+}
+
+// ValidateItemAnswers verifies that p may ask for itemID and that answers fit
+// the item's current questions.
+func ValidateItemAnswers(ctx context.Context, tx pgx.Tx, c *tables.Catalog, p access.Person, itemID string, sent map[string]string) (catalog.Offer, error) {
+	offer, err := catalog.Ask(ctx, tx, p, itemID)
+	if err != nil {
+		return offer, err
+	}
+	wrong := map[string]string{}
+	if _, err := check(ctx, tx, c, offer.Questions, sent, p, "", wrong); err != nil {
+		return offer, err
+	}
+	if len(wrong) > 0 {
+		return offer, httpapi.Invalid(wrong)
+	}
+	return offer, nil
+}
+
+// Place creates a request, its requested items, and its initial approvals or
+// fulfillment tasks inside tx.
+func (s *Service) Place(ctx context.Context, tx pgx.Tx, c *tables.Catalog, p access.Person, forUser string, items []OrderItem) (Placed, error) {
+	var out Placed
+	if len(items) == 0 || len(items) > maxItems {
+		return out, httpapi.Invalid(map[string]string{"items": fmt.Sprintf("Ask for 1 to %d items.", maxItems)})
+	}
+	wrong := map[string]string{}
+	if forUser == "" {
+		forUser = p.ID
+	} else if !validID.MatchString(forUser) {
+		wrong["for"] = "There is no such person."
+	} else if yes, err := records.Readable(ctx, tx, c, "sys_user", forUser, p); err != nil {
+		return out, err
+	} else if !yes {
+		wrong["for"] = "There is no such person."
+	}
+	offers, answers, names := make([]catalog.Offer, len(items)), make([][]answer, len(items)), []string{}
+	for i, item := range items {
+		at := fmt.Sprintf("items.%d.", i)
+		offer, err := catalog.Ask(ctx, tx, p, item.Item)
+		var refused *httpapi.Error
+		if errors.As(err, &refused) {
+			wrong[at+"item"] = refused.Message
+			continue
+		} else if err != nil {
+			return out, err
+		}
+		offers[i], names = offer, append(names, offer.Name)
+		if answers[i], err = check(ctx, tx, c, offer.Questions, item.Answers, p, at, wrong); err != nil {
+			return out, err
+		}
+	}
+	if len(wrong) > 0 {
+		return out, httpapi.Invalid(wrong)
+	}
+	// People may ask without being allowed to make these records themselves.
+	all := p.Unlimited()
+	id, err := records.Create(ctx, tx, c, requestTable, map[string]any{"short_description": cut(strings.Join(names, ", "), 255), "requested_for": forUser}, all)
+	if err != nil {
+		return out, err
+	}
+	out.ID = id
+	for i, item := range items {
+		made, err := records.Create(ctx, tx, c, itemTable, map[string]any{"short_description": offers[i].Name, "request": id, "cat_item": item.Item}, all)
+		if err != nil {
+			return out, err
+		}
+		out.ItemIDs = append(out.ItemIDs, made)
+		var itemNum string
+		if err := tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", made).Scan(&itemNum); err != nil {
+			return out, err
+		}
+		out.ItemNumbers = append(out.ItemNumbers, itemNum)
+		if _, err := tx.Exec(ctx, "INSERT INTO request_details (item_id, answers, steps, approval) VALUES ($1::uuid, $2, $3, $4)", made, answers[i], offers[i].Steps, offers[i].Approval); err != nil {
+			return out, err
+		}
+		if rule := offers[i].Approval; rule != nil {
+			// The tasks open once it is approved.
+			if err := s.Approvals.Ask(ctx, tx, c, made, *rule, p.ID, forUser, p); err != nil {
+				return out, err
+			}
+		} else if len(offers[i].Steps) > 0 {
+			if err := openStep(ctx, tx, c, made, offers[i].Steps, 1, all); err != nil {
+				return out, err
+			}
+		}
+	}
+	if err := tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", id).Scan(&out.Number); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
 func (s *Service) send(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	in, err := httpapi.Read[struct {
 		// For is the ID of the person who needs it. Without it, it is the sender.
@@ -85,73 +190,25 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request, p access.Person) 
 	if len(in.Items) == 0 || len(in.Items) > maxItems {
 		return httpapi.Invalid(map[string]string{"items": fmt.Sprintf("Ask for 1 to %d items.", maxItems)})
 	}
+	orderItems := make([]OrderItem, len(in.Items))
+	for i, it := range in.Items {
+		orderItems[i] = OrderItem{Item: it.Item, Answers: it.Answers}
+	}
 	ctx := r.Context()
 	c, err := s.Tables.Load(ctx)
 	if err != nil {
 		return err
 	}
-	var id, number string
+	var placed Placed
 	err = records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
-		wrong := map[string]string{}
-		if in.For == "" {
-			in.For = p.ID
-		} else if !validID.MatchString(in.For) {
-			wrong["for"] = "There is no such person."
-		} else if yes, err := records.Readable(ctx, tx, c, "sys_user", in.For, p); err != nil {
-			return err
-		} else if !yes {
-			wrong["for"] = "There is no such person."
-		}
-		offers, answers, names := make([]catalog.Offer, len(in.Items)), make([][]answer, len(in.Items)), []string{}
-		for i, item := range in.Items {
-			at := fmt.Sprintf("items.%d.", i)
-			offer, err := catalog.Ask(ctx, tx, p, item.Item)
-			var refused *httpapi.Error
-			if errors.As(err, &refused) {
-				wrong[at+"item"] = refused.Message
-				continue
-			} else if err != nil {
-				return err
-			}
-			offers[i], names = offer, append(names, offer.Name)
-			if answers[i], err = check(ctx, tx, c, offer.Questions, item.Answers, p, at, wrong); err != nil {
-				return err
-			}
-		}
-		if len(wrong) > 0 {
-			return httpapi.Invalid(wrong)
-		}
-		// People may ask without being allowed to make these records themselves.
-		all := p.Unlimited()
 		var err error
-		if id, err = records.Create(ctx, tx, c, requestTable, map[string]any{"short_description": cut(strings.Join(names, ", "), 255), "requested_for": in.For}, all); err != nil {
-			return err
-		}
-		for i, item := range in.Items {
-			made, err := records.Create(ctx, tx, c, itemTable, map[string]any{"short_description": offers[i].Name, "request": id, "cat_item": item.Item}, all)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "INSERT INTO request_details (item_id, answers, steps, approval) VALUES ($1::uuid, $2, $3, $4)", made, answers[i], offers[i].Steps, offers[i].Approval); err != nil {
-				return err
-			}
-			if rule := offers[i].Approval; rule != nil {
-				// The tasks open once it is approved.
-				if err := s.Approvals.Ask(ctx, tx, c, made, *rule, p.ID, in.For, p); err != nil {
-					return err
-				}
-			} else if len(offers[i].Steps) > 0 {
-				if err := openStep(ctx, tx, c, made, offers[i].Steps, 1, all); err != nil {
-					return err
-				}
-			}
-		}
-		return tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", id).Scan(&number)
+		placed, err = s.Place(ctx, tx, c, p, in.For, orderItems)
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusCreated, map[string]string{"id": id, "number": number})
+	httpapi.JSON(w, http.StatusCreated, map[string]string{"id": placed.ID, "number": placed.Number})
 	return nil
 }
 

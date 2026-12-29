@@ -25,10 +25,12 @@ import (
 
 const (
 	// MaxFileBytes is the largest file that can be attached to a record (10 MiB).
-	MaxFileBytes         = 10 << 20
-	maxMultipartOverhead = 1 << 20
-	maxFilesPerRecord    = 100
-	maxFileNameRunes     = 255
+	MaxFileBytes = 10 << 20
+	// MaxMultipartOverhead is the extra form framing allowed beyond MaxFileBytes.
+	MaxMultipartOverhead = 1 << 20
+	// MaxFilesPerRecord is the maximum number of attachments allowed on one record.
+	MaxFilesPerRecord = 100
+	maxFileNameRunes  = 255
 )
 
 // Attachment is the metadata of a file attached to a record.
@@ -112,9 +114,13 @@ var safeExtMIME = map[string]string{
 	".zip":  "application/zip",
 }
 
-// rawPartFileName extracts the unsanitized filename from Content-Disposition so
+// RawPartFileName extracts the unsanitized filename from Content-Disposition so
 // path-traversal attempts like "../etc/passwd" are explicitly rejected instead
 // of being silently rewritten to their basename by multipart.Part.FileName.
+func RawPartFileName(part *multipart.Part) string {
+	return rawPartFileName(part)
+}
+
 func rawPartFileName(part *multipart.Part) string {
 	if _, params, err := mime.ParseMediaType(part.Header.Get("Content-Disposition")); err == nil {
 		if name, ok := params["filename"]; ok {
@@ -124,8 +130,12 @@ func rawPartFileName(part *multipart.Part) string {
 	return part.FileName()
 }
 
-// validateFileName rejects path traversal, directory separators, NUL or control
+// ValidateFileName rejects path traversal, directory separators, NUL or control
 // characters, empty names, and excessively long filenames.
+func ValidateFileName(raw string) (string, error) {
+	return validateFileName(raw)
+}
+
 func validateFileName(raw string) (string, error) {
 	if !utf8.ValidString(raw) {
 		return "", httpapi.Invalid(map[string]string{"file": "The file name is not valid UTF-8."})
@@ -187,9 +197,13 @@ func looksActiveMarkup(data []byte) bool {
 	return false
 }
 
-// detectSafeMIME sniffs the file bytes and validates them against blocked
+// DetectSafeMIME sniffs the file bytes and validates them against blocked
 // extensions, executable magic headers, active web markup, and extension
 // spoofing. It returns the canonical MIME type to store and serve.
+func DetectSafeMIME(fileName string, data []byte) (string, error) {
+	return detectSafeMIME(fileName, data)
+}
+
 func detectSafeMIME(fileName string, data []byte) (string, error) {
 	ext := strings.ToLower(path.Ext(fileName))
 	if blockedExtensions[ext] {
@@ -308,7 +322,7 @@ func (s *Service) uploadFile(w http.ResponseWriter, r *http.Request, p access.Pe
 	if err != nil {
 		return err
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, MaxFileBytes+maxMultipartOverhead)
+	r.Body = http.MaxBytesReader(w, r.Body, MaxFileBytes+MaxMultipartOverhead)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		var tooLarge *http.MaxBytesError
@@ -419,8 +433,8 @@ func (s *Service) uploadFile(w http.ResponseWriter, r *http.Request, p access.Pe
 		if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid AND table_id = $2", id, own.ID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= maxFilesPerRecord {
-			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("A record can have at most %d files. Delete one first.", maxFilesPerRecord))
+		if count >= MaxFilesPerRecord {
+			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("A record can have at most %d files. Delete one first.", MaxFilesPerRecord))
 		}
 
 		created = Attachment{
