@@ -8446,6 +8446,239 @@
           }
         }
       }
+    },
+    "/api/servidora/1/portal/branding": {
+      "get": {
+        "operationId": "getPortalBranding",
+        "summary": "Public portal branding (optional display name, logo, colour and external articles URL)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Optional site branding.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalBranding"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/portal/home": {
+      "get": {
+        "operationId": "getPortalHome",
+        "summary": "Summary counts and problem-report form options for the self-service portal",
+        "responses": {
+          "200": {
+            "description": "Portal home summary for the signed-in person.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalHome"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/portal/tickets": {
+      "get": {
+        "operationId": "listPortalTickets",
+        "summary": "List the signed-in person's own incidents and requests",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "incident",
+                "request"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed"
+              ]
+            }
+          },
+          {
+            "name": "text",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1073741824
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching tickets belonging to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalTicketList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter parameter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/portal/incidents": {
+      "post": {
+        "operationId": "createPortalIncident",
+        "summary": "Report a problem from the self-service portal",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPortalIncident"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The incident was created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalCreatedIncident"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid incident fields.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller cannot create incidents.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/portal/incidents/{id}": {
+      "get": {
+        "operationId": "getPortalIncident",
+        "summary": "Read requester-visible details of an incident",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Requester-visible incident fields (excluding internal work notes).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PortalIncident"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The incident does not exist or cannot be read by the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8512,7 +8745,8 @@
           "id",
           "email",
           "name",
-          "administrator"
+          "administrator",
+          "staff"
         ],
         "properties": {
           "id": {
@@ -8527,6 +8761,9 @@
             "type": "string"
           },
           "administrator": {
+            "type": "boolean"
+          },
+          "staff": {
             "type": "boolean"
           }
         }
@@ -11767,6 +12004,305 @@
           },
           "maxBytes": {
             "type": "integer"
+          }
+        }
+      },
+      "PortalBranding": {
+        "type": "object",
+        "required": [
+          "name",
+          "logo",
+          "color",
+          "knowledgeUrl"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "logo": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "knowledgeUrl": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalChoice": {
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalIncidentForm": {
+        "type": "object",
+        "required": [
+          "categories",
+          "urgencies",
+          "defaultCategory",
+          "defaultUrgency"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalChoice"
+            }
+          },
+          "urgencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalChoice"
+            }
+          },
+          "defaultCategory": {
+            "type": "string"
+          },
+          "defaultUrgency": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalHome": {
+        "type": "object",
+        "required": [
+          "openTickets",
+          "waitingApprovals",
+          "canReportProblem",
+          "knowledgeUrl",
+          "incidentForm"
+        ],
+        "properties": {
+          "openTickets": {
+            "type": "integer"
+          },
+          "waitingApprovals": {
+            "type": "integer"
+          },
+          "canReportProblem": {
+            "type": "boolean"
+          },
+          "knowledgeUrl": {
+            "type": "string"
+          },
+          "incidentForm": {
+            "$ref": "#/components/schemas/PortalIncidentForm"
+          }
+        }
+      },
+      "PortalTicket": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "number",
+          "shortDescription",
+          "state",
+          "active",
+          "category",
+          "priority",
+          "openedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "incident",
+              "request"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "shortDescription": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PortalTicketList": {
+        "type": "object",
+        "required": [
+          "tickets",
+          "total",
+          "openCount",
+          "closedCount"
+        ],
+        "properties": {
+          "tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PortalTicket"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "openCount": {
+            "type": "integer"
+          },
+          "closedCount": {
+            "type": "integer"
+          }
+        }
+      },
+      "NewPortalIncident": {
+        "type": "object",
+        "required": [
+          "shortDescription"
+        ],
+        "properties": {
+          "shortDescription": {
+            "type": "string",
+            "maxLength": 255
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 32000
+          },
+          "category": {
+            "type": "string"
+          },
+          "urgency": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalCreatedIncident": {
+        "type": "object",
+        "required": [
+          "id",
+          "number"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          }
+        }
+      },
+      "PortalIncident": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "shortDescription",
+          "description",
+          "state",
+          "stateValue",
+          "active",
+          "category",
+          "urgency",
+          "priority",
+          "caller",
+          "openedBy",
+          "openedAt",
+          "updatedAt",
+          "resolvedAt",
+          "closedAt",
+          "closeCode",
+          "closeNotes"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "shortDescription": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "stateValue": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "string"
+          },
+          "urgency": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string"
+          },
+          "caller": {
+            "type": "string"
+          },
+          "openedBy": {
+            "type": "string"
+          },
+          "openedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "resolvedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "closedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "closeCode": {
+            "type": "string"
+          },
+          "closeNotes": {
+            "type": "string"
           }
         }
       }

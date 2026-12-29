@@ -26,6 +26,7 @@ import (
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/mail"
+	"github.com/occupysaas/servidora/internal/portal"
 	"github.com/occupysaas/servidora/internal/server"
 	"github.com/occupysaas/servidora/internal/sla"
 	"github.com/occupysaas/servidora/internal/sophidora"
@@ -77,6 +78,10 @@ Settings, from the environment:
   SERVIDORA_SOPHIDORA_SPACE           optional default Sophidora space key or ID for new articles
   SERVIDORA_GIDORA_NETWORKS           extra networks that Servidora may reach when connecting to Gidora,
                                       such as 10.0.0.0/8,fd00:1::/64
+  SERVIDORA_PORTAL_NAME               optional portal display name, up to 80 characters
+  SERVIDORA_PORTAL_LOGO               optional same-origin path to a logo image, starting with /
+  SERVIDORA_PORTAL_COLOR              optional 6-digit hex brand colour, such as #d7141a
+  SERVIDORA_KNOWLEDGE_URL             optional http:// or https:// link to external help articles
 `
 
 func main() {
@@ -193,6 +198,15 @@ func knowledge() (sophidora.Config, error) {
 	}).Validate()
 }
 
+func portalBranding() (portal.Branding, error) {
+	return portal.Branding{
+		Name:         os.Getenv("SERVIDORA_PORTAL_NAME"),
+		Logo:         os.Getenv("SERVIDORA_PORTAL_LOGO"),
+		Color:        os.Getenv("SERVIDORA_PORTAL_COLOR"),
+		KnowledgeURL: os.Getenv("SERVIDORA_KNOWLEDGE_URL"),
+	}.Validate()
+}
+
 // run serves until ctx is cancelled, then lets open requests finish. It calls
 // ready with the site's address once requests are accepted.
 func run(ctx context.Context, ready func(address string)) error {
@@ -223,6 +237,10 @@ func run(ctx context.Context, ready func(address string)) error {
 	if err != nil {
 		return fmt.Errorf("SERVIDORA_GIDORA_NETWORKS: %w", err)
 	}
+	branding, err := portalBranding()
+	if err != nil {
+		return err
+	}
 	addr := os.Getenv("SERVIDORA_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -237,7 +255,7 @@ func run(ctx context.Context, ready func(address string)) error {
 		return err
 	}
 	defer db.Close()
-	config := server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil, Sophidora: wiki}
+	config := server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil, Sophidora: wiki, Portal: branding}
 	handler, err := server.New(config)
 	if err != nil {
 		return err

@@ -25,6 +25,7 @@ import (
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/journal"
+	"github.com/occupysaas/servidora/internal/portal"
 	"github.com/occupysaas/servidora/internal/problems"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
@@ -54,6 +55,9 @@ type Config struct {
 	GidoraNetworks gidora.Networks
 	// Now overrides the clock for service level target calculations in tests.
 	Now func() time.Time
+	// Portal holds optional branding and external knowledge link for the
+	// self-service portal.
+	Portal portal.Branding
 }
 
 // New returns the handler for the whole site.
@@ -69,6 +73,11 @@ func New(c Config) (http.Handler, error) {
 	crossOrigin.SetDenyHandler(httpapi.Handle(func(http.ResponseWriter, *http.Request) error {
 		return httpapi.Fail(http.StatusForbidden, "Requests from another site are not allowed.")
 	}))
+	branding, err := c.Portal.Validate()
+	if err != nil {
+		return nil, err
+	}
+	c.Portal = branding
 	mux, err := routes(c)
 	if err != nil {
 		return nil, err
@@ -206,6 +215,7 @@ func routes(c Config) (*http.ServeMux, error) {
 		Origin:       accounts.Origin,
 	}).Routes(mux)
 	(&gidora.Service{DB: c.DB, Tables: catalog, Auth: accounts, URL: c.URL, Networks: c.GidoraNetworks}).Routes(mux)
+	(&portal.Service{DB: c.DB, Tables: catalog, Auth: accounts, Records: data, Approvals: in.answers, Branding: c.Portal}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {

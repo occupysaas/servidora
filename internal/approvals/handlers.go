@@ -74,21 +74,30 @@ type line struct {
 
 const lineColumns = `replace(a.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''), coalesce(o.name, ''), coalesce(v.name, ''), coalesce(a.state, ''), a.created_at`
 
+const listFrom = ` FROM records.sysapproval_approver a JOIN records.task t ON t.id = a.sysapproval JOIN users v ON v.id = a.approver LEFT JOIN users o ON o.id = t.opened_by
+		WHERE a.round IS NOT NULL AND (a.state = 'requested') = $2
+		AND a.approver = ANY(ARRAY(SELECT $1::uuid UNION SELECT u.id FROM users u JOIN users d ON ` + away + ` WHERE d.id = $1::uuid))`
+
+// WaitingCount returns how many pending approvals the person can answer now,
+// including those delegated to them as an active deputy.
+func (s *Service) WaitingCount(ctx context.Context, userID string) (int, error) {
+	var total int
+	err := s.Tables.DB.QueryRow(ctx, "SELECT count(*)"+listFrom, userID, true).Scan(&total)
+	return total, err
+}
+
 func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	q := r.URL.Query()
 	offset, err := strconv.Atoi("0" + q.Get("offset"))
 	if err != nil || offset > 1<<30 {
 		return httpapi.Invalid(map[string]string{"offset": "Enter a whole number, 0 or more."})
 	}
-	const from = ` FROM records.sysapproval_approver a JOIN records.task t ON t.id = a.sysapproval JOIN users v ON v.id = a.approver LEFT JOIN users o ON o.id = t.opened_by
-		WHERE a.round IS NOT NULL AND (a.state = 'requested') = $2
-		AND a.approver = ANY(ARRAY(SELECT $1::uuid UNION SELECT u.id FROM users u JOIN users d ON ` + away + ` WHERE d.id = $1::uuid))`
 	open := q.Get("answered") != "true"
 	var total int
-	if err := s.Tables.DB.QueryRow(r.Context(), "SELECT count(*)"+from, p.ID, open).Scan(&total); err != nil {
+	if err := s.Tables.DB.QueryRow(r.Context(), "SELECT count(*)"+listFrom, p.ID, open).Scan(&total); err != nil {
 		return err
 	}
-	rows, err := s.Tables.DB.Query(r.Context(), "SELECT "+lineColumns+from+" ORDER BY a.id DESC LIMIT $3 OFFSET $4", p.ID, open, page, offset)
+	rows, err := s.Tables.DB.Query(r.Context(), "SELECT "+lineColumns+listFrom+" ORDER BY a.id DESC LIMIT $3 OFFSET $4", p.ID, open, page, offset)
 	if err != nil {
 		return err
 	}

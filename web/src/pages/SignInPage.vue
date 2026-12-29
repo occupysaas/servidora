@@ -54,7 +54,7 @@ async function submit() {
   busy.value = true
   problem.value = undefined
   const result = await session.signIn(email.value, password.value)
-  if (result === 'done') await router.replace(destination.value)
+  if (result === 'done') await router.replace(afterSignIn(route.query.to, session.user?.staff))
   else problem.value = result
   busy.value = false
 }

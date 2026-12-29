@@ -12,7 +12,7 @@ import { addJournalEntry, defaultJournalField, getJournal, type JournalPage } fr
 
 // Paginated stream of comments and internal work notes on a record, with a
 // visually distinct composer so staff never post an internal note as a comment.
-const props = defineProps<{ table: string; id: string; version?: number }>()
+const props = defineProps<{ table: string; id: string; version?: number; publicOnly?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 /** What isn't posted yet, by field, so that a note never turns into a comment. */
 const drafts = defineModel<Record<string, string>>('drafts', { default: () => ({}) })
@@ -48,15 +48,21 @@ async function load() {
   failed.value = false
   loading.value = true
   const { data } = await getJournal(props.table, props.id, {
-    field: filterField.value || undefined,
+    field: props.publicOnly ? 'comments' : filterField.value || undefined,
     before: before.value,
   })
   if (now !== request) return
   loading.value = false
   if (data) {
-    page.value = data
-    if (!data.fields.some((f) => f.name === selectedField.value && f.write)) {
-      selectedField.value = defaultJournalField(data.fields)
+    page.value = props.publicOnly
+      ? {
+          ...data,
+          fields: data.fields.filter((f) => !f.internal),
+          entries: data.entries.filter((e) => !e.internal),
+        }
+      : data
+    if (!page.value.fields.some((f) => f.name === selectedField.value && f.write)) {
+      selectedField.value = defaultJournalField(page.value.fields)
     }
   } else {
     failed.value = true
@@ -125,8 +131,8 @@ async function submit() {
 </script>
 
 <template>
-  <section class="mt-6" :aria-label="t('journal.title')">
-    <p class="mb-3 border-b border-hair pb-1 text-lg font-bold">{{ t('journal.title') }}</p>
+  <section class="mt-6" :aria-label="t(publicOnly ? 'portal.comments' : 'journal.title')">
+    <p class="mb-3 border-b border-hair pb-1 text-lg font-bold">{{ t(publicOnly ? 'portal.comments' : 'journal.title') }}</p>
 
     <EmptyState v-if="failed && !page" :title="t('error.title')" :text="t('error.text')">
       <AppButton @click="load">{{ t('error.retry') }}</AppButton>
@@ -159,15 +165,16 @@ async function submit() {
 
         <form :id="composerId" novalidate @submit.prevent="submit">
           <FormField
-            :label="activeField?.label ?? t('journal.title')"
-            :hint="t(activeIsInternal ? 'journal.noteHint' : 'journal.commentHint')"
+            :label="publicOnly ? t('portal.addComment') : (activeField?.label ?? t('journal.title'))"
+            :hint="publicOnly ? undefined : t(activeIsInternal ? 'journal.noteHint' : 'journal.commentHint')"
             :error="draftError"
           >
             <TextArea v-model="draft" :maxlength="100000" />
           </FormField>
           <div role="alert"><p v-if="postError" class="mb-2 font-bold text-accent">{{ postError }}</p></div>
-          <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2" :class="publicOnly ? 'justify-end' : 'justify-between'">
             <span
+              v-if="!publicOnly"
               class="inline-block rounded px-2 py-0.5 text-xs font-bold"
               :class="activeIsInternal ? 'bg-accent text-accent-ink' : 'border border-selected-rule bg-selected text-selected-ink'"
             >
@@ -196,7 +203,7 @@ async function submit() {
       <EmptyState v-if="failed" :title="t('error.title')" :text="t('error.text')">
         <AppButton @click="load">{{ t('error.retry') }}</AppButton>
       </EmptyState>
-      <EmptyState v-else-if="!page.entries.length" :title="t('journal.none')" quiet />
+      <EmptyState v-else-if="!page.entries.length" :title="t(publicOnly ? 'portal.noComments' : 'journal.none')" quiet />
       <div v-else :aria-busy="loading">
         <LoadingSpinner v-if="loading" />
         <ol class="grid gap-3">
@@ -213,7 +220,7 @@ async function submit() {
                 <span v-if="entry.byName && entry.byName !== entry.by" class="text-sm text-muted wrap-anywhere"><bdi>{{ entry.by }}</bdi></span>
                 <time :datetime="entry.at" class="text-sm text-muted">{{ moment(entry.at) }}</time>
               </p>
-              <span class="flex flex-wrap items-center gap-2">
+              <span v-if="!publicOnly" class="flex flex-wrap items-center gap-2">
                 <span class="text-sm font-bold"><bdi>{{ entry.label }}</bdi></span>
                 <span
                   class="rounded px-2 py-0.5 text-xs font-bold"

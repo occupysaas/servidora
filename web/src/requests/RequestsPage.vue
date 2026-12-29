@@ -38,7 +38,12 @@ watch(page, load, { immediate: true })
 onBeforeUnmount(() => running?.abort())
 const open = computed({ get: () => !!one('open'), set: (is) => { if (!is) change({ open: undefined }) } })
 const shown = ref<Request>()
-watch(() => one('open'), () => (shown.value = undefined))
+const drafts = ref<Record<string, string>>({})
+const unsent = computed(() => Object.values(drafts.value).some((text) => text.trim()))
+watch(() => one('open'), () => {
+  shown.value = undefined
+  drafts.value = {}
+})
 const title = computed(() => (shown.value ? `${shown.value.number}: ${shown.value.shortDescription}` : t('request.title')))
 </script>
 
@@ -60,8 +65,8 @@ const title = computed(() => (shown.value ? `${shown.value.number}: ${shown.valu
     </ul>
     <PageControl v-model="page" :size="size" :total="found.total" />
   </template>
-  <AppDialog v-model:open="open" large :title="title">
+  <AppDialog v-model:open="open" :dirty="unsent" large :title="title">
     <template #title><bdi class="tracking-normal normal-case">{{ title }}</bdi></template>
-    <RequestDetails v-if="open" :id="one('open')" @loaded="shown = $event" @open="(table, id) => router.push(`/records/${table}?open=${table}/${id}`)" />
+    <RequestDetails v-if="open" v-model:drafts="drafts" :id="one('open')" @loaded="shown = $event" @open="(table, id) => router.push(`/records/${table}?open=${table}/${id}`)" />
   </AppDialog>
 </template>
