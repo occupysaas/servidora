@@ -44,7 +44,7 @@ watch(() => session.status, (status) => {
 const leaving = ref(false)
 let answer: ((leave: boolean) => void) | undefined
 router.beforeEach((to, from) => {
-  if (to.path === from.path || !hasUnsaved()) return
+  if (to.fullPath === from.fullPath || !hasUnsaved()) return
   answer?.(false)
   leaving.value = true
   return new Promise<boolean>((resolve) => (answer = resolve))

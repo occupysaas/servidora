@@ -16,8 +16,9 @@ import { useTabs, type Tab } from './tabs'
 // keeps its height whatever the tab. `tabs` stay in view above the content,
 // which has a TabPanel for each. Another dialog can stand in the content,
 // after a form and not inside it.
+// With `busy`, nothing can be typed or closed until what was sent is answered.
 // `page` is for content with a heading of its own, which gets the focus.
-const props = defineProps<{ title: string; dirty?: boolean; side?: boolean; wide?: boolean; large?: boolean; page?: boolean; tabs?: readonly Tab[] }>()
+const props = defineProps<{ title: string; dirty?: boolean; side?: boolean; wide?: boolean; large?: boolean; page?: boolean; busy?: boolean; tabs?: readonly Tab[] }>()
 const open = defineModel<boolean>('open', { required: true })
 /** The key of the open tab. It goes back to the first one when the dialog closes. */
 const tab = defineModel<string>('tab', { default: '' })
@@ -57,6 +58,7 @@ onMounted(sync)
 
 let before: Element | null = null
 async function requestClose() {
+  if (props.busy) return
   if (!dirty.value) open.value = false
   else if (!asking.value) {
     before = document.activeElement
@@ -82,10 +84,20 @@ watch(dirty, dirty => {
 // dialog inside this one, which takes care of them itself.
 function onEscape(event: KeyboardEvent) {
   if ((event.target as Element).closest('dialog') !== dialog.value) return
-  if (!dirty.value || event.isComposing || event.defaultPrevented) return
+  if ((!dirty.value && !props.busy) || event.isComposing || event.defaultPrevented) return
   event.preventDefault()
   void requestClose()
 }
+// Content that can't be used loses the focus. It gets it back with the answer.
+let busyAt: Element | null = null
+watch(() => props.busy, async (is) => {
+  if (is) {
+    busyAt = document.activeElement
+    return
+  }
+  await nextTick()
+  if (open.value && (!document.activeElement || document.activeElement === document.body) && busyAt instanceof HTMLElement) busyAt.focus()
+}, { flush: 'sync' })
 function onClose() {
   open.value = false
   tab.value = ''
@@ -113,7 +125,7 @@ const sizes = () => props.large
     <TabList v-if="tabs?.length" :label="title" class="px-4" />
     <!-- In a very low window, such as at 400% zoom, the whole dialog scrolls. So it
     does when many tabs leave too little room. -->
-    <div :id="`${id}-text`" ref="body"
+    <div :id="`${id}-text`" ref="body" :inert="busy"
       :class="tabs?.length ? 'min-h-40 pt-4' : 'min-h-0 pt-1'" class="grow overflow-y-auto px-4 pb-4 [@media(height<30rem)]:shrink-0 [@media(height<30rem)]:overflow-y-visible"><slot /></div>
     <footer v-if="asking" class="flex flex-wrap items-center justify-end gap-2 border-t border-rule bg-accent-soft p-4">
       <p role="alert" class="grow font-bold">{{ t('dialog.discardQuestion') }}</p>

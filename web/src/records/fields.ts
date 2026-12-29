@@ -2,21 +2,24 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { Cell, Field, Form } from './api'
 
+/** Reads a time of the API: 2026-12-31 13:45:00 or a day, in UTC, or a time with its own zone. */
+export const readUTC = (text: string) => new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(text) ? `${text.replace(' ', 'T')}Z` : text)
 /** A time of the API, which is in UTC, as the date input has it: where the person is. */
 export function toLocal(utc: string) {
-  if (!utc) return ''
-  const at = new Date(`${utc.replace(' ', 'T')}Z`)
+  const at = readUTC(utc)
+  if (Number.isNaN(at.getTime())) return ''
   const two = (n: number) => String(n).padStart(2, '0')
   return `${String(at.getFullYear()).padStart(4, '0')}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`
 }
-export const toUTC = (local: string) => local && new Date(local).toISOString().slice(0, 19).replace('T', ' ')
+export const toUTC = (local: string) => (Number.isNaN(Date.parse(local)) ? '' : new Date(local).toISOString().slice(0, 19).replace('T', ' '))
 
 export const isLong = (field: Field) => field.type === 'journal' || (field.type === 'text' && (field.maxLength ?? 0) > 255)
 
 /** What a list shows if nobody chose columns: the name, then the first short fields. */
 export function usualColumns(form: Form) {
   const short = form.fields.filter((f) => !isLong(f)).map((f) => f.name)
-  return [...new Set([...(form.title ? [form.title] : []), ...short])].slice(0, 6)
+  const names = [...new Set([...(form.title ? [form.title] : []), ...short])].slice(0, 6)
+  return names.length ? names : ['sys_created_on'] // something has to open a record
 }
 
 export function useFields() {
@@ -36,7 +39,7 @@ export function useFields() {
     switch (field.type) {
       case 'yes_no': return t(cell.value === 'true' ? 'value.yes' : 'value.no')
       case 'date': return day.value.format(new Date(`${cell.value}T00:00:00Z`))
-      case 'date_time': return time.value.format(new Date(`${cell.value.replace(' ', 'T')}Z`))
+      case 'date_time': return time.value.format(readUTC(cell.value))
       // As text, because a number of the browser would lose digits.
       case 'number': return new Intl.NumberFormat(locale.value, { minimumFractionDigits: field.decimals ?? 0, maximumFractionDigits: field.decimals ?? 0 }).format(cell.value as unknown as number)
     }

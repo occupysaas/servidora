@@ -30,6 +30,7 @@
   "filter.add": "Bedingung hinzufügen",
   "filter.all": "Datensätze müssen alle Bedingungen erfüllen.",
   "filter.apply": "Anwenden",
+  "filter.caret": "Der Filter kann nicht nach ^ suchen.",
   "filter.complex": "Diese Liste hat einen Filter, der hier nicht dargestellt werden kann. Ein neuer Filter ersetzt ihn.",
   "filter.count": "Filter ({count})",
   "filter.field": "Feld",

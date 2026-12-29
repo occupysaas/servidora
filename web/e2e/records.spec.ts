@@ -71,6 +71,7 @@ test('someone filters, sorts and saves a list', async ({ page }) => {
   await header.getByRole('button').click()
   await expect(header).toHaveAttribute('aria-sort', 'ascending')
   await expect(rows.first()).toContainText(`${title} A`)
+  await expect(header.getByRole('button')).toBeFocused()
   await header.getByRole('button').click()
   await expect(rows.first()).toContainText(`${title} B`)
 
@@ -114,6 +115,10 @@ test('a record shows what points to it, and links lead on and back', async ({ pa
   await dialog(page).getByRole('button', { name: parent.number }).click()
   await expect(dialog(page).getByText(title)).toBeVisible()
   await page.goBack()
+  await page.goBack()
+  await expect(dialog(page).getByRole('tab', { name: 'Related records' })).toHaveAttribute('aria-selected', 'true')
+  await expect(dialog(page).getByRole('button', { name: child.result.number })).toBeVisible()
+  await page.goForward()
   await expect(dialog(page).getByRole('heading')).toContainText(child.result.number)
   // Only the X and Escape close it.
   await page.mouse.click(2, 2)
@@ -122,14 +127,53 @@ test('a record shows what points to it, and links lead on and back', async ({ pa
   await expect(page.locator('dialog[open]')).toHaveCount(0)
 })
 
+test('the back button asks before it throws away what was typed', async ({ page }) => {
+  const { sys_id: id } = await add(page, `Draft ${unique()}`)
+  await open(page, `/records/task?open=task/${id}`)
+  await dialog(page).getByRole('button', { name: 'Ada Bello' }).first().click()
+  await expect(dialog(page).getByRole('heading')).toContainText('Person')
+  await button(page, 'Edit').click()
+  await dialog(page).getByLabel('Name').fill('Someone else')
+  await page.goBack()
+  await button(page, 'Keep editing').click()
+  await expect(dialog(page).getByLabel('Name')).toHaveValue('Someone else')
+  await page.goBack()
+  await button(page, 'Discard').click()
+  await expect(dialog(page).getByRole('heading')).toContainText('TASK')
+  await expect(button(page, 'Edit')).toBeVisible()
+})
+
+test('nothing typed while saving gets lost', async ({ page }) => {
+  const { sys_id: id } = await add(page, `Slow ${unique()}`)
+  await open(page, `/records/task?open=task/${id}`)
+  await button(page, 'Edit').click()
+  const field = dialog(page).getByLabel('Short description')
+  await field.fill('Toner is empty')
+  let answer = () => {}
+  await page.route('**/api/now/table/task/*', async (route) => {
+    if (route.request().method() === 'PATCH') await new Promise<void>((resolve) => (answer = resolve))
+    await route.fallback()
+  })
+  await field.press('Enter')
+  await expect(button(page, 'Saving…')).toBeVisible()
+  await page.keyboard.type('lost')
+  await page.keyboard.press('Escape')
+  await expect(field).toHaveValue('Toner is empty')
+  answer()
+  await expect(button(page, 'Edit')).toBeVisible()
+  await expect(dialog(page).getByText('Toner is empty', { exact: true })).toBeVisible()
+})
+
 test('a list has pages', async ({ page }) => {
   const title = `Many ${unique()}`
   await Promise.all(Array.from({ length: 51 }, (_, i) => add(page, `${title} ${i}`)))
   await open(page, `/records/task?query=${encodeURIComponent(`short_descriptionLIKE${title}`)}`)
   await expect(page.getByText('1–50 of 51')).toBeVisible()
-  await page.getByRole('button', { name: 'Next' }).click()
+  await page.getByRole('button', { name: 'Next' }).focus()
+  await page.keyboard.press('Enter')
   await expect(page.locator('tbody tr')).toHaveCount(1)
   await expect(page.getByRole('button', { name: 'Next' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Previous' })).toBeFocused()
   await page.goBack()
   await expect(page.locator('tbody tr')).toHaveCount(50)
 })

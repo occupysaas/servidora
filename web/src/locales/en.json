@@ -30,6 +30,7 @@
   "filter.add": "Add a condition",
   "filter.all": "Records must fit all of these.",
   "filter.apply": "Apply",
+  "filter.caret": "The filter can’t search for ^.",
   "filter.complex": "This list has a filter that can’t be shown here. A new filter replaces it.",
   "filter.count": "Filter ({count})",
   "filter.field": "Field",

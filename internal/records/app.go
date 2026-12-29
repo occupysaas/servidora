@@ -24,7 +24,7 @@ const (
 	maxListQuery   = 8000
 	maxListColumns = 50
 	maxFound       = 20  // records in one answer to a search
-	maxSearch      = 200 // bytes
+	maxSearch      = 200 // characters
 )
 
 var errNoList = httpapi.Fail(http.StatusNotFound, "There is no such list.")
@@ -227,7 +227,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request, p access.Person
 		return err
 	}
 	text := strings.TrimSpace(r.URL.Query().Get("text"))
-	if len(text) > maxSearch {
+	if utf8.RuneCountInString(text) > maxSearch {
 		return httpapi.Invalid(map[string]string{"text": fmt.Sprintf("Enter at most %d characters.", maxSearch)})
 	}
 	b := newBuilder(c, t, p)

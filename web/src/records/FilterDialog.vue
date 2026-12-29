@@ -22,7 +22,8 @@ const { t } = useI18n()
 const id = useId()
 const usable = computed(() => props.fields.filter((f) => f.type !== 'journal'))
 const field = (name: string) => usable.value.find((f) => f.name === name)!
-type Line = Condition & { key: number }
+/** `was` is a time as it came, which can be more exact than what the input shows. */
+type Line = Condition & { key: number; was?: { utc: string; local: string } }
 const lines = ref<Line[]>([])
 /** The filter does more than this dialog can show. */
 const complex = ref(false)
@@ -34,7 +35,11 @@ watch(open, (is) => {
   const conditions = read(props.filter, usable.value)
   tried.value = false
   complex.value = !conditions
-  lines.value = (conditions ?? []).map((c) => ({ ...c, key: next++, value: field(c.field).type === 'date_time' ? toLocal(c.value) : c.value }))
+  lines.value = (conditions ?? []).map((c) => {
+    if (field(c.field).type !== 'date_time') return { ...c, key: next++ }
+    const local = toLocal(c.value)
+    return { ...c, key: next++, value: local, was: { utc: c.value, local } }
+  })
   if (!lines.value.length && !complex.value) add()
 }, { immediate: true })
 
@@ -44,13 +49,22 @@ function add() {
   const first = usable.value[0]
   if (first) lines.value.push({ key: next++, ...fresh(first) })
 }
-const choose = (line: Line, name: string) => Object.assign(line, fresh(field(name)))
-const missing = (line: Line) => hasValue(line.test) && (!line.value.trim() || line.value === 'incomplete')
+const choose = (line: Line, name: string) => Object.assign(line, { was: undefined }, fresh(field(name)))
+const isTime = (line: Line) => field(line.field).type === 'date_time'
+function wrong(line: Line) {
+  if (!hasValue(line.test)) return ''
+  if (!line.value.trim() || (isTime(line) && !toUTC(line.value))) return t('record.missing')
+  return line.value.includes('^') ? t('filter.caret') : ''
+}
+function stored(line: Line) {
+  if (!isTime(line)) return line.value.trim()
+  return line.was?.local === line.value ? line.was.utc : toUTC(line.value)
+}
 function apply() {
   tried.value = true
-  if (lines.value.some(missing)) return focusError(`#${id}`)
+  if (lines.value.some(wrong)) return focusError(`#${id}`)
   open.value = false
-  emit('apply', write(lines.value.map((c) => ({ ...c, value: field(c.field).type === 'date_time' ? toUTC(c.value) : c.value.trim() }))))
+  emit('apply', write(lines.value.map((c) => ({ ...c, value: stored(c) }))))
 }
 </script>
 
@@ -67,7 +81,7 @@ function apply() {
         <FormField :label="t('filter.test')">
           <SelectInput :model-value="line.test" @update:model-value="line.test = $event as Test" :options="testsFor(field(line.field)).map((test) => ({ value: test, label: t(`test.${test}`) }))" />
         </FormField>
-        <FormField v-if="hasValue(line.test)" :label="t('filter.value')" :error="tried && missing(line) ? t('record.missing') : ''">
+        <FormField v-if="hasValue(line.test)" :label="t('filter.value')" :error="tried ? wrong(line) : ''">
           <ValueInput :key="line.field" v-model="line.value" :field="field(line.field)" short />
         </FormField>
         <span v-else class="max-sm:hidden" />

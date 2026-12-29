@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import AppButton from '../ui/AppButton.vue'
 import AppDialog from '../ui/AppDialog.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -13,16 +14,24 @@ import { isLong, useFields, usualColumns } from './fields'
 import RecordEditor from './RecordEditor.vue'
 import RecordList from './RecordList.vue'
 
-// One record with its fields, and the records that point to it.
+// One record with its fields, and the records that point to it. The address has
+// the tab and what is chosen there, so that going back leads to the same place.
 const props = defineProps<{ record?: { table: string; id: string } }>()
 const emit = defineEmits<{ close: []; open: [table: string, id: string]; changed: [] }>()
 const { t } = useI18n()
 const { show, standard } = useFields()
 const open = computed({ get: () => !!props.record, set: (is) => { if (!is) emit('close') } })
-const tab = ref('')
+const route = useRoute()
+const router = useRouter()
+const text = (name: string) => (typeof route.query[name] === 'string' ? route.query[name] : '')
+const change = (query: LocationQueryRaw) => void router.replace({ query: { ...route.query, ...query } })
+// A dialog that closes empties its tab. The page takes care of the address then.
+const tab = computed({ get: () => text('tab'), set: (key) => { if (key) change({ tab: key === 'details' ? undefined : key }) } })
 const loaded = ref<{ form: Form; row: Row; can: Actions }>()
 const problem = ref<string>()
 
+const editing = ref(false)
+const deleting = ref(false)
 let request = 0
 async function load() {
   const now = ++request
@@ -37,7 +46,7 @@ async function load() {
   else problem.value = [form, row, can].some((r) => r.status === 404 || r.status === 403) ? t('record.gone') : t('error.text')
 }
 watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
-  tab.value = ''
+  editing.value = deleting.value = false
   void load()
 }, { immediate: true })
 
@@ -50,15 +59,16 @@ const groups = computed(() => {
 const target = (f: Field) => (f.type === 'reference' && f.table && loaded.value?.row[f.name]?.display_value ? { table: f.table, id: loaded.value.row[f.name]!.value } : undefined)
 
 // The records that point to this one, for one field of one table at a time.
-const source = ref('')
 const sources = computed(() => (loaded.value?.form.related ?? []).map((r) => ({ value: `${r.table}.${r.field}`, label: `${r.label}: ${r.fieldLabel}` })))
 const related = ref<Form>()
 const relatedFailed = ref(false)
-const page = ref(1)
-watch(sources, (now) => (source.value = now[0]?.value ?? ''))
+const source = computed({
+  get: () => (sources.value.find((s) => s.value === text('from')) ?? sources.value[0])?.value ?? '',
+  set: (from) => change({ from, part: undefined }),
+})
+const page = computed({ get: () => Math.max(1, Math.trunc(Number(text('part'))) || 1), set: (n) => change({ part: n > 1 ? n : undefined }) })
 async function loadRelated() {
   const [table] = source.value.split('.')
-  page.value = 1
   related.value = undefined
   relatedFailed.value = false
   if (tab.value !== 'related' || !table) return
@@ -67,15 +77,13 @@ async function loadRelated() {
   related.value = data
   relatedFailed.value = !data
 }
-watch([source, tab], loadRelated)
-const relatedColumns = computed(() => usualColumns(related.value!).map((name) => related.value!.fields.find((f) => f.name === name)!))
+watch([source, tab], loadRelated, { immediate: true })
+const relatedColumns = computed(() => usualColumns(related.value!).map((name) => [...related.value!.fields, ...standard.value].find((f) => f.name === name)!))
 
-const editing = ref(false)
 function saved() {
   emit('changed')
   void load()
 }
-const deleting = ref(false)
 const busy = ref(false)
 const deleteProblem = ref('')
 watch(deleting, () => (deleteProblem.value = ''))
@@ -119,7 +127,7 @@ async function remove() {
         <RecordList v-else v-model:page="page" :table="related.name" :label="related.label" :filter="`${source.split('.')[1]}=${record!.id}`" :columns="relatedColumns" @open="(table, id) => emit('open', table, id)" />
       </TabPanel>
       <RecordEditor v-model:open="editing" :form="loaded.form" :record="loaded.row" @saved="saved" />
-      <AppDialog v-model:open="deleting" :title="t('record.deleteQuestion')">
+      <AppDialog v-model:open="deleting" :busy="busy" :title="t('record.deleteQuestion')">
         <p class="wrap-anywhere"><bdi>{{ title }}</bdi></p>
         <p class="mt-2">{{ t('record.deleteText') }}</p>
         <div role="alert"><p v-if="deleteProblem" class="mt-2 font-bold text-accent">{{ deleteProblem }}</p></div>

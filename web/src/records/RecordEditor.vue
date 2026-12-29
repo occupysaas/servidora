@@ -76,7 +76,7 @@ async function save() {
 </script>
 
 <template>
-  <AppDialog v-model:open="open" wide :dirty="changed.length > 0" :title="t(record ? 'record.edit' : 'record.new', { table: form.label })">
+  <AppDialog v-model:open="open" wide :dirty="changed.length > 0" :busy="busy" :title="t(record ? 'record.edit' : 'record.new', { table: form.label })">
     <form :id="id" novalidate @submit.prevent="save">
       <FormRow>
         <FormField v-for="f in short" :key="f.name" :label="f.mandatory ? t('record.required', { field: f.label }) : f.label" :error="problems[f.name]" :hint="numbered(f) ? t('record.numberHint') : undefined">

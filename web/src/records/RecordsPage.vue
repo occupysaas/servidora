@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { pageTitle } from '../app/title'
@@ -65,7 +65,7 @@ const lists = computed(() => [{ value: '', label: t('records.all') }, ...(form.v
 const chosen = computed({ get: () => list.value?.id ?? '', set: (id) => void router.push({ query: { list: id || undefined } }) })
 /** Whether something else is shown than the list that is chosen. */
 const altered = computed(() => text('query') !== undefined || text('columns') !== undefined)
-const ask = (filter: string, sort?: Sort) => change({ query: join(filter, sort), page: undefined })
+const ask = (filter: string, sorts: readonly Sort[]) => change({ query: join(filter, sorts), page: undefined })
 
 const version = ref(0)
 const found = ref('')
@@ -73,9 +73,10 @@ const opened = computed(() => {
   const [, name, id] = /^([a-z0-9_]+)\/([0-9a-f]{32})$/.exec(text('open') ?? '') ?? []
   return name && id ? { table: name, id } : undefined
 })
-const show = (name?: string, id?: string) => change({ open: name && `${name}/${id}` })
-function added(id: string) {
+const show = (name?: string, id?: string) => change({ open: name && `${name}/${id}`, tab: undefined, from: undefined, part: undefined })
+async function added(id: string) {
   version.value++
+  await nextTick() // the dialog has to know that it is closed
   void show(table.value, id)
 }
 
@@ -94,6 +95,8 @@ const actions = computed(() => [
   ...(list.value && (!list.value.shared || session.user?.administrator)
     ? [{ value: 'change' as const, label: t('list.change') }, { value: 'delete' as const, label: t('list.delete') }] : []),
 ])
+// Back and forward can change which list or table this is about.
+watch(() => route.fullPath, () => (dialog.value = undefined))
 async function saved(l: SavedList) {
   await load()
   await router.push({ query: { list: l.id } })
@@ -130,14 +133,14 @@ async function removeList() {
         <ChoiceMenu icon="more" :label="t('list.actions')" :options="actions" @choose="dialog = $event" />
       </FormActions>
     </FormRow>
-    <RecordList v-model:page="page" :table="table" :label="form.label" :filter="query.filter" :sort="query.sort" :columns="columns" :version="version" @open="show" @sort="ask(query.filter, $event)" />
+    <RecordList v-model:page="page" :table="table" :label="form.label" :filter="query.filter" :sorts="query.sorts" :columns="columns" :version="version" @open="show" @sort="ask(query.filter, [$event])" />
 
-    <FilterDialog v-model:open="filtering" :fields="fields" :filter="query.filter" @apply="ask($event, query.sort)" />
+    <FilterDialog v-model:open="filtering" :fields="fields" :filter="query.filter" @apply="ask($event, query.sorts)" />
     <ColumnsDialog v-model:open="choosing" :fields="fields" :columns="columns.map((c) => c.name)" @apply="change({ columns: $event.join() })" />
     <RecordEditor v-model:open="adding" :form="form" @saved="added" />
-    <ListDialog v-model:open="saving" :table="table" :query="join(query.filter, query.sort)" :columns="columns.map((c) => c.name)" @saved="saved" />
-    <ListDialog v-if="list" v-model:open="changing" :list="list" :table="table" :query="join(query.filter, query.sort)" :columns="columns.map((c) => c.name)" @saved="saved" />
-    <AppDialog v-model:open="deleting" :title="t('list.deleteQuestion')">
+    <ListDialog v-model:open="saving" :table="table" :query="join(query.filter, query.sorts)" :columns="columns.map((c) => c.name)" @saved="saved" />
+    <ListDialog v-if="list" v-model:open="changing" :list="list" :table="table" :query="join(query.filter, query.sorts)" :columns="columns.map((c) => c.name)" @saved="saved" />
+    <AppDialog v-model:open="deleting" :busy="busy" :title="t('list.deleteQuestion')">
       <p class="wrap-anywhere"><bdi>{{ list?.name }}</bdi></p>
       <p class="mt-2">{{ t(list?.shared ? 'list.deleteShared' : 'list.deleteText') }}</p>
       <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>

@@ -1,4 +1,5 @@
 import type { Field, FieldType } from './api'
+import { readUTC } from './fields'
 
 // A list's filter and order are one encoded query, as in the API. The filter
 // dialog only shows those in which every condition must be true.
@@ -53,18 +54,19 @@ export interface Sort {
   descending: boolean
 }
 
-/** Takes the first sort order out of a query. */
-export function split(query: string): { filter: string; sort?: Sort } {
+/** Takes the sort orders out of a query. The first one counts most. */
+export function split(query: string): { filter: string; sorts: Sort[] } {
   const terms = query.split('^')
-  const order = terms.find((t) => t.startsWith('ORDERBY'))
-  const descending = !!order?.startsWith('ORDERBYDESC')
   return {
     filter: terms.filter((t) => t && !t.startsWith('ORDERBY')).join('^'),
-    sort: order ? { field: order.slice(descending ? 11 : 7), descending } : undefined,
+    sorts: terms.filter((t) => t.startsWith('ORDERBY')).map((t) => {
+      const descending = t.startsWith('ORDERBYDESC')
+      return { field: t.slice(descending ? 11 : 7), descending }
+    }),
   }
 }
-export const join = (filter: string, sort?: Sort) =>
-  [filter, sort && `ORDERBY${sort.descending ? 'DESC' : ''}${sort.field}`].filter(Boolean).join('^')
+export const join = (filter: string, sorts: readonly Sort[] = []) =>
+  [filter, ...sorts.map((s) => `ORDERBY${s.descending ? 'DESC' : ''}${s.field}`)].filter(Boolean).join('^')
 
 /** Reads a filter, or returns undefined if the dialog can't show all of it. */
 export function read(filter: string, fields: readonly Field[]): Condition[] | undefined {
@@ -81,13 +83,15 @@ export function read(filter: string, fields: readonly Field[]): Condition[] | un
     if (!test) return
     const value = hasValue(test) ? rest.slice(tests[test].operator.length) : ''
     if (value.startsWith('javascript:') || (hasValue(test) && !value)) return
+    if (field.type === 'date_time' && value && Number.isNaN(readUTC(value).getTime())) return
     found.push({ field: name, test, value })
   }
   return found
 }
 const order = (test: Test) => Object.keys(tests).indexOf(test)
 
-/** Writes a filter. A ^ would start another condition, so values can't have one. */
+/** Writes a filter. A ^ would start another condition, so values can't have
+ * one. The dialog says so before it gets here. */
 export const write = (conditions: readonly Condition[]) =>
   conditions.map(({ field, test, value }) => {
     const t = tests[test]

@@ -31,6 +31,8 @@ for that table first.
 - **A filter in the dialog must fit all its lines.** A saved list can have a filter that the
   dialog can't show, such as one with "or". It works, and the dialog says that a new filter
   would replace it.
+- **Nothing typed gets lost quietly.** The X, Escape and the back button ask first, and while a
+  form is being saved nobody can type in it or close it.
 - **Times** are shown and entered where the person is, and stored in UTC.
 
 ## Design

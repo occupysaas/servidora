@@ -30,6 +30,7 @@
   "filter.add": "Ajouter une condition",
   "filter.all": "Les enregistrements doivent remplir toutes ces conditions.",
   "filter.apply": "Appliquer",
+  "filter.caret": "Le filtre ne peut pas rechercher ^.",
   "filter.complex": "Cette liste a un filtre qui ne peut pas être affiché ici. Un nouveau filtre le remplacera.",
   "filter.count": "Filtre ({count})",
   "filter.field": "Champ",

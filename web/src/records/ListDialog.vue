@@ -52,7 +52,7 @@ async function save() {
 </script>
 
 <template>
-  <AppDialog v-model:open="open" :dirty="dirty" :title="t(list ? 'list.change' : 'list.save')">
+  <AppDialog v-model:open="open" :dirty="dirty" :busy="busy" :title="t(list ? 'list.change' : 'list.save')">
     <form :id="id" novalidate @submit.prevent="save">
       <p class="mb-4 text-muted">{{ t('list.hint') }}</p>
       <FormField :label="t('list.name')" :error="problem"><TextInput v-model="name" dir="auto" maxlength="100" autocomplete="off" /></FormField>

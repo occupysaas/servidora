@@ -30,6 +30,7 @@
   "filter.add": "הוספת תנאי",
   "filter.all": "רשומות חייבות לעמוד בכל התנאים.",
   "filter.apply": "החלה",
+  "filter.caret": "המסנן לא יכול לחפש ^.",
   "filter.complex": "לרשימה הזאת יש מסנן שאי אפשר להציג כאן. מסנן חדש יחליף אותו.",
   "filter.count": "מסנן ({count})",
   "filter.field": "שדה",

@@ -30,6 +30,7 @@
   "filter.add": "Adicionar condição",
   "filter.all": "Os registros precisam atender a todas as condições.",
   "filter.apply": "Aplicar",
+  "filter.caret": "O filtro não pode procurar ^.",
   "filter.complex": "Esta lista tem um filtro que não pode ser mostrado aqui. Um novo filtro o substituirá.",
   "filter.count": "Filtro ({count})",
   "filter.field": "Campo",
