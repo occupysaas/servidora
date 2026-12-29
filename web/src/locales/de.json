@@ -74,6 +74,7 @@
   "change.clashesText": "Andere Änderungen, die für dieselbe Zeit geplant sind.",
   "change.close": "Änderung abschließen",
   "change.goOn": "Weiter zu: {state}",
+  "change.goesOn": "Dauert an",
   "change.more": "{n} weitere",
   "change.moreClashes": "Es gibt noch mehr.",
   "change.new": "Neue Änderung",

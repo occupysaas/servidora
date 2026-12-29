@@ -34,7 +34,7 @@ const title = computed(() => format({ month: 'long', year: 'numeric' }).format(d
 const weekday = computed(() => format({ weekday: 'short' }))
 const whole = computed(() => format({ dateStyle: 'full' }))
 const hour = computed(() => format({ timeStyle: 'short' }))
-const time = (change: Planned, day: Date) => (change.start < day ? '…' : hour.value.format(change.start))
+const time = (change: Planned, day: Date) => (change.start < day ? t('change.goesOn') : hour.value.format(change.start))
 
 const found = ref<Planned[]>()
 const problem = ref('')
@@ -86,9 +86,11 @@ async function choose() {
   <div role="alert"><p v-if="failed" class="mb-4 font-bold text-accent">{{ t('error.connection') }}</p></div>
   <div class="mb-4 flex flex-wrap items-center gap-2">
     <h2 class="grow text-xl tracking-normal normal-case" aria-live="polite">{{ title }}</h2>
-    <AppButton @click="month = monthAfter(month, -1)">{{ t('change.previous') }}</AppButton>
-    <AppButton :disabled="month === nameOf(today)" @click="month = nameOf(today)">{{ t('change.today') }}</AppButton>
-    <AppButton @click="month = monthAfter(month, 1)">{{ t('change.next') }}</AppButton>
+    <div class="flex flex-wrap gap-2 max-md:w-full">
+      <AppButton class="max-md:grow" @click="month = monthAfter(month, -1)">{{ t('change.previous') }}</AppButton>
+      <AppButton class="max-md:grow" :disabled="month === nameOf(today)" @click="month = nameOf(today)">{{ t('change.today') }}</AppButton>
+      <AppButton class="max-md:grow" @click="month = monthAfter(month, 1)">{{ t('change.next') }}</AppButton>
+    </div>
   </div>
   <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
   <LoadingSpinner v-else-if="!found" />
@@ -103,7 +105,7 @@ async function choose() {
             <td v-for="{ day, changes } in cells.slice(week * 7 - 7, week * 7)" :key="day.getTime()" class="h-28 border border-hair p-1 align-top">
               <p class="mb-1 px-1" :class="{ 'text-muted': !inMonth(day), 'font-bold': inMonth(day) }"><time :datetime="`${nameOf(day)}-${String(day.getDate()).padStart(2, '0')}`" :aria-current="day.toDateString() === today.toDateString() ? 'date' : undefined" class="aria-[current=date]:rounded aria-[current=date]:bg-selected aria-[current=date]:px-2 aria-[current=date]:text-selected-ink">{{ n(day.getDate()) }}</time></p>
               <ul v-if="changes.length" class="grid grid-cols-[minmax(0,1fr)] gap-1">
-                <li v-for="change in changes.slice(0, inDay)" :key="change.id"><RouterLink :to="link(change)" class="block min-h-6 truncate rounded bg-tag px-1 text-sm hover:underline"><span class="text-muted">{{ time(change, day) }}</span> <bdi>{{ change.name || change.number }}</bdi></RouterLink></li>
+                <li v-for="change in changes.slice(0, inDay)" :key="change.id"><RouterLink :to="link(change)" class="flex min-h-6 items-center gap-1 rounded bg-tag px-1 text-sm hover:underline"><span class="shrink-0 text-muted rtl:data-on:-scale-x-100" :data-on="change.start < day || undefined" :aria-hidden="change.start < day">{{ change.start < day ? '→' : time(change, day) }}</span><span v-if="change.start < day" class="sr-only">{{ time(change, day) }}</span><span dir="auto" class="min-w-0 truncate">{{ change.name || change.number }}</span></RouterLink></li>
                 <li v-if="changes.length > inDay"><button type="button" class="min-h-6 cursor-pointer px-1 text-sm font-bold text-accent underline hover:text-accent-hover" @click="opened = day">{{ t('change.more', { n: n(changes.length - inDay) }) }}</button></li>
               </ul>
             </td>

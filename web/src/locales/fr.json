@@ -74,6 +74,7 @@
   "change.clashesText": "Autres changements prévus au même moment.",
   "change.close": "Clore le changement",
   "change.goOn": "Passer à : {state}",
+  "change.goesOn": "Se poursuit",
   "change.more": "{n} de plus",
   "change.moreClashes": "Il y en a d’autres.",
   "change.new": "Nouveau changement",
