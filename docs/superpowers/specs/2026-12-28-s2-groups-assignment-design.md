@@ -38,6 +38,8 @@ and none can say "a group and a person, if nobody has it".
   something else in it changes.
 - A group or person that isn't active, or was deleted, is left out. If nothing is
   left of a rule, the next one that fits counts. The page shows what was deleted.
+- The group of a change is part of its plan. Rules only fill it in while the
+  change is new.
 - Tasks that Servidora makes by itself, such as those of a request, keep the group
   of their step.
 

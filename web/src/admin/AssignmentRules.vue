@@ -56,7 +56,8 @@ async function move(from: number, to: number) {
   if (!data) return void (failure.value = [error?.message ?? t('error.connection'), ...Object.values(error?.fields ?? {})].join(' '))
   loaded.value = data
   await nextTick()
-  const buttons = [...list.value!.children[to]!.querySelectorAll<HTMLButtonElement>('[data-move]')]
+  // The tab can be gone by now.
+  const buttons = [...(list.value?.children[to]?.querySelectorAll<HTMLButtonElement>('[data-move]') ?? [])]
   const same = buttons.find((b) => b.dataset.move === (to < from ? 'up' : 'down'))
   ;(same?.disabled ? buttons.find((b) => !b.disabled) : same)?.focus()
 }
@@ -65,7 +66,7 @@ const who = (r: AssignmentRule) => [r.group, r.person].filter((id) => !!id).map(
 </script>
 
 <template>
-  <AppButton class="mb-4" variant="primary" :disabled="!loaded" @click="edit()">{{ t('assign.add') }}</AppButton>
+  <AppButton class="mb-4" variant="primary" :disabled="!loaded || busy" @click="edit()">{{ t('assign.add') }}</AppButton>
   <p class="mb-4 text-muted">{{ t(table.extends ? 'assign.hintAbove' : 'assign.hint') }}</p>
   <div role="alert"><p v-if="failure" class="mb-4 font-bold text-accent">{{ failure }}</p></div>
   <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
@@ -74,7 +75,7 @@ const who = (r: AssignmentRule) => [r.group, r.person].filter((id) => !!id).map(
   <ol v-else ref="list" class="grid gap-2">
     <li v-for="(rule, i) in loaded.rules" :key="i" class="flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-hair p-3">
       <div class="min-w-48 grow basis-0">
-        <button type="button" class="min-h-9 cursor-pointer text-start font-bold text-accent underline wrap-anywhere hover:text-accent-hover" @click="edit(i)"><bdi>{{ rule.name }}</bdi></button>
+        <button type="button" class="min-h-9 cursor-pointer text-start font-bold text-accent underline wrap-anywhere hover:text-accent-hover disabled:cursor-not-allowed disabled:opacity-40" :disabled="busy" @click="edit(i)"><bdi>{{ rule.name }}</bdi></button>
         <span v-if="!rule.active" class="ms-2 font-bold">{{ t('assign.off') }}</span>
         <p class="wrap-anywhere"><span class="text-muted">{{ t('assign.to') }}</span> <bdi>{{ who(rule) }}</bdi></p>
         <p class="wrap-anywhere"><template v-if="rule.condition"><span class="text-muted">{{ t('rule.condition') }}:</span> <bdi>{{ describe(rule.condition) }}</bdi></template><template v-else>{{ t('assign.always') }}</template></p>

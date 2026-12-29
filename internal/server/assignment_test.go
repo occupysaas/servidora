@@ -69,4 +69,25 @@ func TestAssignmentRules(t *testing.T) {
 	left := ada.want(200, "GET", rules("incident"), "")
 	equal(t, "names of deleted ones", left.at("names", network), nil)
 	ada.want(200, "PUT", rules("incident"), `{"rules":`+list+`}`)
+	off := fmt.Sprintf(`{"rules":[{"name":"Network","group":%q,"active":false}]}`, network)
+	ada.want(200, "PUT", rules("incident"), off)
+	ada.want(200, "PUT", rules("incident"), `{"rules":[]}`)
+	ada.want(400, "PUT", rules("incident"), off)
+
+	// Save rules see the group that came out.
+	ada.want(200, "PUT", tablesPath+"/incident/save-rules", fmt.Sprintf(`{"rules":[{"name":"For the desk","when":"both","condition":"assignment_group=%s","action":"set","field":"description","value":"Desk has it","active":true}]}`, desk))
+	equal(t, "rule after rule", add("incident", `{"short_description":"h"}`).at("result", "description"), "Desk has it")
+
+	// The group of a change is part of its plan. A rule doesn't stop it from going
+	// back to New.
+	plan := id(add("change_request", `{"short_description":"Switch","type":"normal"}`))
+	if _, err := s.db.Exec(t.Context(), "UPDATE records.change_request SET stage = '-2' WHERE id = $1::uuid", plan); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(t.Context(), "UPDATE records.task SET state = '-2', assignment_group = NULL WHERE id = $1::uuid", plan); err != nil {
+		t.Fatal(err)
+	}
+	ada.want(200, "PATCH", nowPath+"change_request/"+plan, `{"state":"-5"}`)
+	ada.want(200, "PATCH", nowPath+"change_request/"+plan, `{"short_description":"New switch"}`)
+	equal(t, "new again", ada.want(200, "GET", nowPath+"change_request/"+plan+"?sysparm_exclude_reference_link=true", "").at("result", "assignment_group"), desk)
 }

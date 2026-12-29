@@ -82,15 +82,12 @@ func (s *Service) SetAssignmentRules(ctx context.Context, by, table string, rule
 		wrong := map[string]string{}
 		for i := range rules {
 			r := &rules[i]
-			// One that is there already can name a group that was deleted since.
-			if !slices.Contains(t.AssignmentRules, *r) {
-				before := len(wrong)
-				if err := s.checkAssignmentRule(ctx, tx, c, t, r, func(part, text string) { wrong[fmt.Sprintf("rules.%d.%s", i, part)] = text }); err != nil {
-					return err
-				}
-				if len(wrong) > before {
-					continue
-				}
+			before := len(wrong)
+			if err := s.checkAssignmentRule(ctx, tx, c, t, r, func(part, text string) { wrong[fmt.Sprintf("rules.%d.%s", i, part)] = text }); err != nil {
+				return err
+			}
+			if len(wrong) > before {
+				continue
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO assignment_rules (table_id, name, condition, group_id, user_id, position, active)
 				VALUES ($1, $2, $3, nullif($4::text, '')::uuid, nullif($5::text, '')::uuid, $6, $7)`, t.ID, r.Name, r.Condition, r.Group, r.Person, i, r.Active); err != nil {
@@ -111,6 +108,8 @@ func (s *Service) SetAssignmentRules(ctx context.Context, by, table string, rule
 	})
 }
 
+// checkAssignmentRule says what is wrong with a rule. A group or person that the
+// table's rules name already can have been deleted since.
 func (s *Service) checkAssignmentRule(ctx context.Context, tx pgx.Tx, c *Catalog, t *Table, r *AssignmentRule, bad func(part, text string)) error {
 	r.Name = strings.TrimSpace(r.Name)
 	if r.Name == "" || utf8.RuneCountInString(r.Name) > maxRuleName {
@@ -129,11 +128,12 @@ func (s *Service) checkAssignmentRule(ctx context.Context, tx pgx.Tx, c *Catalog
 	for _, one := range []struct {
 		part, field, from, none string
 		value                   *string
+		kept                    bool // a rule of the table names it already
 	}{
-		{"group", AssignedGroup, "records.sys_user_group", "There is no such active group.", &r.Group},
-		{"person", AssignedPerson, "users", "There is no such active person.", &r.Person},
+		{"group", AssignedGroup, "records.sys_user_group", "There is no such active group.", &r.Group, slices.ContainsFunc(t.AssignmentRules, func(o AssignmentRule) bool { return o.Group == r.Group })},
+		{"person", AssignedPerson, "users", "There is no such active person.", &r.Person, slices.ContainsFunc(t.AssignmentRules, func(o AssignmentRule) bool { return o.Person == r.Person })},
 	} {
-		if *one.value == "" {
+		if *one.value == "" || one.kept {
 			continue
 		}
 		value, text := s.CheckValue(t.Field(one.field), *one.value)

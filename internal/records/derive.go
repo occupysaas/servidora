@@ -106,6 +106,7 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			if changed, err = d.assign(isNew, chosen); err != nil {
 				return nil, err
 			}
+			round = 0 // what follows from the group has as many rounds again
 		}
 		// A rule comes after the person, also where fields have to fit together.
 		for _, l := range lookups {
