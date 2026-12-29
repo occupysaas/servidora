@@ -21,6 +21,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
+	"github.com/occupysaas/servidora/internal/problems"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -86,6 +87,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	tracked := &problems.Service{Tables: catalog, Auth: accounts}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
 		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
 			return err
@@ -104,7 +106,10 @@ func routes(c Config) (*http.ServeMux, error) {
 			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
 				return err
 			}
-			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
+			if err := planned.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
+				return err
+			}
+			return tracked.Changed(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
 	}}
@@ -114,6 +119,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	asked.Routes(mux)
 	answers.Routes(mux)
 	planned.Routes(mux)
+	tracked.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
