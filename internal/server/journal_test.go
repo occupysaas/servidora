@@ -305,7 +305,19 @@ func TestJournalPaginationAndCascade(t *testing.T) {
 	equal(t, "sha256", uploaded.at("sha256"), hex.EncodeToString(sum[:]))
 	equal(t, "contentType", uploaded.at("contentType"), "text/plain")
 
+	// An imported record of another table can have the same ID. Its files stay apart.
+	var foreign string
+	if err := s.db.QueryRow(t.Context(), `INSERT INTO record_attachments (record_id, table_id, file_name, content_type, size_bytes, sha256, created_by)
+		SELECT $1::uuid, id, 'other.txt', 'text/plain', 1, '', 'x' FROM tables WHERE name = 'sys_user_group' RETURNING replace(id::text, '-', '')`, id).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	s.exec("INSERT INTO record_attachment_data SELECT id, 'x' FROM record_attachments WHERE file_name = 'other.txt'")
+	equal(t, "files of the task", len(ada.want(200, "GET", appPath+"/task/"+id+"/files", "").at("files").([]any)), 1)
+	ada.want(404, "GET", appPath+"/task/"+id+"/files/"+foreign, "")
+	ada.want(404, "DELETE", appPath+"/task/"+id+"/files/"+foreign, "")
+
 	ada.want(204, "DELETE", nowPath+"task/"+id, "")
+	s.exec("DELETE FROM record_attachments WHERE id = '" + foreign + "' AND table_id = (SELECT id FROM tables WHERE name = 'sys_user_group')")
 
 	var jCount, aCount, dCount int
 	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM journal_entries WHERE record_id = $1::uuid", id).Scan(&jCount); err != nil {

@@ -100,7 +100,7 @@ async function attach() {
     return
   }
   uploading.value = true
-  const { data, error } = await uploadFile(props.table, props.id, chosen.value!, !props.publicOnly && list.value.canUploadInternal && internal.value)
+  const { data, error } = await uploadFile(props.table, props.id, chosen.value!, internal.value)
   uploading.value = false
   if (!data) {
     uploadError.value = error?.fields?.file ?? error?.message ?? t('error.connection')
