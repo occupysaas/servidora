@@ -73,3 +73,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S7 | If two people take a task within the same moment, the later one gets it. | The page shows who has it, and the history who had it. |
 | S7 | The work queue doesn't update by itself while someone looks at it. | Use Refresh, or come back to the tab. |
 | S7 | The buttons to take a task and pass it on are there even if the person may not do that, for example for the group of a change that is planned already. | The server refuses it and says why. |
+| X1 | The Attachment API has no encryption contexts, and files are capped at 10 MiB and 100 per record. | |
+| X1 | The Import Set API runs synchronously directly into a table without staging transform maps or scripts, and `insertMultiple` accepts at most 1,000 rows per request. | Split larger feeds into chunks, or use file imports (X2) for custom column mapping. |
+| X1 | The Service Catalog API exposes one default catalog without pricing, delivery times, or scripted record producers. | |
+| X1 | Batch API (`/api/now/v1/batch`) and Scripted REST APIs are not implemented. | Call the Table, Attachment, Aggregate, Import Set, and Service Catalog endpoints directly. |

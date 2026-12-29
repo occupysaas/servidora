@@ -26,6 +26,8 @@ const (
 	// apiPath is where programs written for ServiceNow look.
 	apiPath   = "/api/now"
 	tablePath = apiPath + "/table/"
+	// TablePath is the prefix for Table API record links.
+	TablePath = tablePath
 )
 
 // Service answers requests for records.
@@ -38,7 +40,9 @@ type Service struct {
 }
 
 // Routes adds the operations. They also work with a version in the path.
-func (s *Service) Routes(site *http.ServeMux) {
+// Additional /api/now handlers may be registered via extra so they share the
+// same /v1 and /v2 version prefix handling and X-HTTP-Method-Override rules.
+func (s *Service) Routes(site *http.ServeMux, extra ...func(*http.ServeMux)) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+tablePath+"{table}", s.handle(s.list))
 	mux.HandleFunc("POST "+tablePath+"{table}", s.handle(s.create))
@@ -51,6 +55,11 @@ func (s *Service) Routes(site *http.ServeMux) {
 	})
 	mux.HandleFunc(tablePath+"{table}", wrongMethod)
 	mux.HandleFunc(tablePath+"{table}/{id}", wrongMethod)
+	for _, register := range extra {
+		if register != nil {
+			register(mux)
+		}
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, httpapi.Fail(http.StatusNotFound, "There is nothing at this address."))
 	})
@@ -109,6 +118,19 @@ func (s *Service) handle(h func(http.ResponseWriter, *http.Request, access.Perso
 			refuse(w, r, err)
 		}
 	}
+}
+
+// RequestedPath returns the original URL path before /v1 or /v2 normalization.
+func RequestedPath(r *http.Request) string {
+	if a, ok := r.Context().Value(askedKey{}).(asked); ok && a.path != "" {
+		return a.path
+	}
+	return r.URL.Path
+}
+
+// Refuse answers with an error in the form that ServiceNow-compatible programs expect.
+func Refuse(w http.ResponseWriter, r *http.Request, err error) {
+	refuse(w, r, err)
 }
 
 // refuse answers with an error in the form that programs expect.

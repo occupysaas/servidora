@@ -52,6 +52,12 @@ func (s *Service) Import(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *t
 	return s.put(ctx, tx, c, t, "", keep, values, true, p)
 }
 
+// ImportValues is like Import with explicit control over whether input values
+// are interpreted as display values.
+func (s *Service) ImportValues(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, keep string, values map[string]any, shown bool, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, "", keep, values, shown, p)
+}
+
 func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown bool, p access.Person) (string, error) {
 	isNew := id == ""
 	ch, err := read(ctx, tx, c, t, values, shown, isNew, p)
@@ -180,4 +186,53 @@ func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error
 // Writable says whether the person may change a record.
 func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, p access.Person) (bool, error) {
 	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
+}
+
+// PermitSQL returns an EXISTS predicate that is true when the record identified
+// by idExpr belongs to t (or a subclass of t) and p may perform action on it.
+// Placeholders continue after len(args).
+func PermitSQL(c *tables.Catalog, t *tables.Table, p access.Person, action, idExpr string, args []any) (string, []any, error) {
+	b := newBuilder(c, t, p)
+	b.args = args
+	perm := b.permit(t, "a", action)
+	if b.err != nil {
+		return "", nil, b.err
+	}
+	if perm == "FALSE" {
+		return "FALSE", args, nil
+	}
+	sql := "EXISTS (SELECT 1" + b.from() + " WHERE a.id = " + idExpr
+	if perm != "TRUE" {
+		sql += " AND " + perm
+	}
+	sql += ")"
+	return sql, b.args, nil
+}
+
+// RecordSummary holds display metadata and current version of a record.
+type RecordSummary struct {
+	DisplayName  string
+	DisplayValue string
+	Version      int
+}
+
+// Summary reads the display field name, display value, and current version of
+// a record in t (checking field read visibility for p).
+func Summary(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person) (RecordSummary, error) {
+	b := newBuilder(c, t, p)
+	title := titleField(t)
+	displayName := "sys_id"
+	if title != nil && p.Field(title, tables.Read) {
+		displayName = title.Name
+	}
+	var out RecordSummary
+	out.DisplayName = displayName
+	sql := "SELECT coalesce(" + b.title(t, "a") + "::text, ''), a.version" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid"
+	if b.err != nil {
+		return out, b.err
+	}
+	if err := tx.QueryRow(ctx, sql, b.args...).Scan(&out.DisplayValue, &out.Version); err != nil {
+		return out, err
+	}
+	return out, nil
 }

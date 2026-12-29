@@ -33,7 +33,9 @@ const (
 var (
 	errNoTable  = httpapi.Fail(http.StatusNotFound, "There is no such table.")
 	errNoRecord = httpapi.Fail(http.StatusNotFound, "There is no such record.")
-	errNoFile   = httpapi.Fail(http.StatusNotFound, "There is no such file.")
+	// ErrNoFile is returned when an attachment doesn't exist or isn't visible.
+	ErrNoFile = httpapi.Fail(http.StatusNotFound, "There is no such file.")
+	errNoFile = ErrNoFile
 )
 
 // Service answers requests for journal entries (comments and work notes) and
@@ -105,9 +107,13 @@ func (s *Service) tableAndID(r *http.Request) (*tables.Catalog, *tables.Table, s
 	return c, t, id, nil
 }
 
-// resolveRecord verifies that the record exists in t (or a subclass of t), is
+// ResolveRecord verifies that the record exists in t (or a subclass of t), is
 // readable by p, and returns its concrete class table. When lockForWrite is
 // true, it acquires a FOR NO KEY UPDATE lock on the root table row first.
+func ResolveRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, lockForWrite bool) (*tables.Table, error) {
+	return resolveRecord(ctx, tx, c, t, id, p, lockForWrite)
+}
+
 func resolveRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, lockForWrite bool) (*tables.Table, error) {
 	var class int
 	root := t.Chain()[0].SQL()
@@ -177,7 +183,11 @@ func canPostToField(own *tables.Table, f *tables.Field, writable bool, p access.
 	return own.Chain()[0].Name == "task" && f.Name == "comments" && !isInternalField(f)
 }
 
-// canReadInternal reports whether p may see internal (staff-only) items on own.
+// CanReadInternal reports whether p may see internal (staff-only) items on own.
+func CanReadInternal(own *tables.Table, writable bool, p access.Person) bool {
+	return canReadInternal(own, writable, p)
+}
+
 func canReadInternal(own *tables.Table, writable bool, p access.Person) bool {
 	if p.Everything() {
 		return true
@@ -188,8 +198,12 @@ func canReadInternal(own *tables.Table, writable bool, p access.Person) bool {
 	return writable
 }
 
-// canWriteInternal reports whether p may create or delete internal (staff-only)
+// CanWriteInternal reports whether p may create or delete internal (staff-only)
 // files on own.
+func CanWriteInternal(own *tables.Table, writable bool, p access.Person) bool {
+	return canWriteInternal(own, writable, p)
+}
+
 func canWriteInternal(own *tables.Table, writable bool, p access.Person) bool {
 	if own.Protected() && !p.Everything() {
 		return false
@@ -203,8 +217,12 @@ func canWriteInternal(own *tables.Table, writable bool, p access.Person) bool {
 	return writable
 }
 
-// canUploadFiles reports whether p may attach customer-visible files to a
+// CanUploadFiles reports whether p may attach customer-visible files to a
 // readable record of class own.
+func CanUploadFiles(own *tables.Table, writable bool, p access.Person) bool {
+	return canUploadFiles(own, writable, p)
+}
+
 func canUploadFiles(own *tables.Table, writable bool, p access.Person) bool {
 	if own.Protected() && !p.Everything() {
 		return false
@@ -230,6 +248,11 @@ func parseBefore(r *http.Request) (int64, error) {
 		return 0, httpapi.Invalid(map[string]string{"before": "Enter a whole number of at least 0."})
 	}
 	return n, nil
+}
+
+// BumpRecord increments the record's version and updates its audit timestamp.
+func BumpRecord(ctx context.Context, tx pgx.Tx, own *tables.Table, id, who string) error {
+	return bumpRecord(ctx, tx, own, id, who)
 }
 
 func bumpRecord(ctx context.Context, tx pgx.Tx, own *tables.Table, id, who string) error {

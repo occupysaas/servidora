@@ -3,7 +3,7 @@
   "info": {
     "title": "Servidora",
     "version": "1",
-    "description": "Servidora's own API is under /api/servidora/1. The paths under /api/now follow ServiceNow's public documentation, so that programs written for its Table API can use Servidora. Each of them names its source. They also work with a version, as /api/now/v1 and /api/now/v2."
+    "description": "Servidora's own API is under /api/servidora/1. The paths under /api/now and /api/sn_sc follow ServiceNow's public documentation for the Table, Attachment, Aggregate, Import Set, and Service Catalog APIs. Each names its public source. /api/now paths also work with /api/now/v1 and /api/now/v2, and /api/sn_sc paths also work with /api/sn_sc/v1."
   },
   "security": [
     {
@@ -5671,6 +5671,2408 @@
           }
         }
       }
+    },
+    "/api/now/attachment": {
+      "get": {
+        "operationId": "compatListAttachments",
+        "summary": "List visible attachment metadata",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Attachment API (and MIT-licensed PySNC / pysnow clients)",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AttachmentAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sysparm_query",
+            "in": "query",
+            "required": false,
+            "description": "Encoded query over attachment fields (e.g. table_name=incident^table_sys_id=...).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum attachments to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 1000
+            }
+          },
+          {
+            "name": "sysparm_offset",
+            "in": "query",
+            "required": false,
+            "description": "Attachments to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "sysparm_suppress_pagination_header",
+            "in": "query",
+            "required": false,
+            "description": "Omit the Link pagination header.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visible attachment metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatAttachmentListAnswer"
+                }
+              }
+            },
+            "headers": {
+              "X-Total-Count": {
+                "description": "Total visible matching attachments.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "Link": {
+                "description": "Pagination links (first, prev, next, last).",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/attachment/file": {
+      "post": {
+        "operationId": "compatUploadAttachmentFile",
+        "summary": "Upload an attachment as a raw binary body",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Attachment API (and MIT-licensed PySNC / pysnow clients)",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AttachmentAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table_name",
+            "in": "query",
+            "required": true,
+            "description": "Target table name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "table_sys_id",
+            "in": "query",
+            "required": true,
+            "description": "Target record sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "file_name",
+            "in": "query",
+            "required": true,
+            "description": "File name including extension.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created attachment metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatAttachmentAnswer"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Address of the created attachment metadata.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already has the maximum number of attachments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file exceeds the 10 MiB limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The file type is blocked or doesn't match its extension.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/attachment/upload": {
+      "post": {
+        "operationId": "compatUploadAttachmentMultipart",
+        "summary": "Upload an attachment as multipart/form-data",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Attachment API (and MIT-licensed PySNC / pysnow clients)",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AttachmentAPI.html"
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "table_name",
+                  "table_sys_id",
+                  "uploadFile"
+                ],
+                "properties": {
+                  "table_name": {
+                    "type": "string"
+                  },
+                  "table_sys_id": {
+                    "type": "string"
+                  },
+                  "file_name": {
+                    "type": "string"
+                  },
+                  "uploadFile": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created attachment metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatAttachmentAnswer"
+                }
+              }
+            },
+            "headers": {
+              "Location": {
+                "description": "Address of the created attachment metadata.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The record already has the maximum number of attachments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The file exceeds the 10 MiB limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The file type is blocked or doesn't match its extension.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/attachment/{sys_id}": {
+      "get": {
+        "operationId": "compatGetAttachment",
+        "summary": "Get metadata for one attachment",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Attachment API (and MIT-licensed PySNC / pysnow clients)",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AttachmentAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Attachment sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attachment metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatAttachmentAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "compatDeleteAttachment",
+        "summary": "Delete an attachment",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Attachment API (and MIT-licensed PySNC / pysnow clients)",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AttachmentAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Attachment sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Attachment deleted."
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not delete this attachment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such attachment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/attachment/{sys_id}/file": {
+      "get": {
+        "operationId": "compatDownloadAttachment",
+        "summary": "Download binary content of an attachment",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Attachment API (and MIT-licensed PySNC / pysnow clients)",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AttachmentAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Attachment sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "File bytes served as a sandboxed attachment download.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such attachment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/stats/{table}": {
+      "get": {
+        "operationId": "compatAggregate",
+        "summary": "Compute aggregate statistics over a table",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Aggregate API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_AggregateAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "Table name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_query",
+            "in": "query",
+            "required": false,
+            "description": "Encoded query filtering records before aggregation.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_count",
+            "in": "query",
+            "required": false,
+            "description": "Return total matching record count.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sysparm_avg_fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated numeric fields to average.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_sum_fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated numeric fields to sum.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_min_fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated fields for minimum.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_max_fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated fields for maximum.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_group_by",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated fields to group by (up to 10).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_having",
+            "in": "query",
+            "required": false,
+            "description": "Post-aggregation filter clauses (<agg>^<field>^<op>^<value>).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_display_value",
+            "in": "query",
+            "required": false,
+            "description": "Return stored (false), display (true), or both (all) for grouped fields.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "sysparm_query_no_domain",
+            "in": "query",
+            "required": false,
+            "description": "Accepted for compatibility (Servidora is single-tenant).",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Computed statistics (object when ungrouped, array when grouped).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatAggregateAnswer"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The query took too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/import/{table}": {
+      "post": {
+        "operationId": "compatImportSingle",
+        "summary": "Synchronously import one record into a table",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Import Set API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ImportSetAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "Target table name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_coalesce",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated field names used to match existing records.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_input_display_value",
+            "in": "query",
+            "required": false,
+            "description": "Interpret input values as display values.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Import set summary and row outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatImportAnswer"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Send the import payload as application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/import/{table}/insertMultiple": {
+      "post": {
+        "operationId": "compatImportMultiple",
+        "summary": "Synchronously import up to 1,000 records into a table",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Import Set API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ImportSetAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "Target table name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_coalesce",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated field names used to match existing records.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_input_display_value",
+            "in": "query",
+            "required": false,
+            "description": "Interpret input values as display values.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "records"
+                    ],
+                    "properties": {
+                      "records": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import set summary and per-row outcomes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatImportAnswer"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is too large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Send the import payload as application/json.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/import/{table}/{sys_id}": {
+      "get": {
+        "operationId": "compatGetImportRow",
+        "summary": "Retrieve the status of an imported row by row ID or target sys_id",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Import Set API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ImportSetAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "Target table name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Import row sys_id or target record sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recorded import row status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatImportRowAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/catalogs": {
+      "get": {
+        "operationId": "compatListCatalogs",
+        "summary": "List available service catalogs",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sysparm_limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum catalogs to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 60
+            }
+          },
+          {
+            "name": "sysparm_offset",
+            "in": "query",
+            "required": false,
+            "description": "Catalogs to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog list.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCatalogListAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/catalogs/{sys_id}": {
+      "get": {
+        "operationId": "compatGetCatalog",
+        "summary": "Get details of one service catalog",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Catalog sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCatalogAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/catalogs/{sys_id}/categories": {
+      "get": {
+        "operationId": "compatListCatalogCategories",
+        "summary": "List active categories in a service catalog",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Catalog sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_text",
+            "in": "query",
+            "required": false,
+            "description": "Substring search over category title and description.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum categories to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 60
+            }
+          },
+          {
+            "name": "sysparm_offset",
+            "in": "query",
+            "required": false,
+            "description": "Categories to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active categories with visible items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCategoryListAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/categories/{sys_id}": {
+      "get": {
+        "operationId": "compatGetCategory",
+        "summary": "Get one active service catalog category",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Category sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Category details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCategoryAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/items": {
+      "get": {
+        "operationId": "compatListCatalogItems",
+        "summary": "List visible service catalog items",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sysparm_text",
+            "in": "query",
+            "required": false,
+            "description": "Substring search over item name and short description.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_category",
+            "in": "query",
+            "required": false,
+            "description": "Filter by category sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_catalog",
+            "in": "query",
+            "required": false,
+            "description": "Filter by catalog sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum items to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000,
+              "default": 60
+            }
+          },
+          {
+            "name": "sysparm_offset",
+            "in": "query",
+            "required": false,
+            "description": "Items to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Visible catalog items.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCatalogItemListAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/items/{sys_id}": {
+      "get": {
+        "operationId": "compatGetCatalogItem",
+        "summary": "Get one visible service catalog item and its variables",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Catalog item sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Catalog item details and questions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCatalogItemAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/items/{sys_id}/order_now": {
+      "post": {
+        "operationId": "compatOrderNow",
+        "summary": "Order a service catalog item immediately",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Catalog item sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompatOrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created request details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatOrderAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/items/{sys_id}/add_to_cart": {
+      "post": {
+        "operationId": "compatAddToCart",
+        "summary": "Add a service catalog item to the caller's cart",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "sys_id",
+            "in": "path",
+            "required": true,
+            "description": "Catalog item sys_id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompatOrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated cart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCartAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/cart": {
+      "get": {
+        "operationId": "compatGetCart",
+        "summary": "View items in the caller's service catalog cart",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "responses": {
+          "200": {
+            "description": "Caller's cart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCartAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/cart/submit_order": {
+      "post": {
+        "operationId": "compatSubmitCartOrder",
+        "summary": "Submit all items in the caller's cart as a single request",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sysparm_requested_for": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created request details.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatOrderAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sn_sc/servicecatalog/cart/{cart_id}/empty": {
+      "delete": {
+        "operationId": "compatEmptyCart",
+        "summary": "Remove all items from the caller's cart",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Service Catalog API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_ServiceCatalogAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "cart_id",
+            "in": "path",
+            "required": true,
+            "description": "Cart ID (caller's user sys_id or 'default').",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Empty cart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatCartAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person may not do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table, record, or resource.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7767,6 +10169,504 @@
           },
           "maxBytes": {
             "type": "integer"
+          }
+        }
+      },
+      "CompatAttachment": {
+        "type": "object",
+        "properties": {
+          "sys_id": {
+            "type": "string"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "table_name": {
+            "type": "string"
+          },
+          "table_sys_id": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "string"
+          },
+          "size_compressed": {
+            "type": "string"
+          },
+          "compressed": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "download_link": {
+            "type": "string"
+          },
+          "sys_created_by": {
+            "type": "string"
+          },
+          "sys_created_on": {
+            "type": "string"
+          },
+          "sys_updated_by": {
+            "type": "string"
+          },
+          "sys_updated_on": {
+            "type": "string"
+          }
+        }
+      },
+      "CompatAttachmentAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/CompatAttachment"
+          }
+        }
+      },
+      "CompatAttachmentListAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompatAttachment"
+            }
+          }
+        }
+      },
+      "CompatAggregateStats": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "string"
+          },
+          "avg": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sum": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "min": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "max": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "CompatAggregateAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "stats"
+                ],
+                "properties": {
+                  "stats": {
+                    "$ref": "#/components/schemas/CompatAggregateStats"
+                  }
+                }
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "stats",
+                    "groupby_fields"
+                  ],
+                  "properties": {
+                    "stats": {
+                      "$ref": "#/components/schemas/CompatAggregateStats"
+                    },
+                    "groupby_fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "field",
+                          "value"
+                        ],
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "value": {
+                            "type": "string"
+                          },
+                          "display_value": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "CompatImportRowResult": {
+        "type": "object",
+        "required": [
+          "transform_map",
+          "table",
+          "status"
+        ],
+        "properties": {
+          "transform_map": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "display_value": {
+            "type": "string"
+          },
+          "record_link": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "inserted",
+              "updated",
+              "ignored",
+              "error"
+            ]
+          },
+          "sys_id": {
+            "type": "string"
+          },
+          "import_set_row_sys_id": {
+            "type": "string"
+          },
+          "error_message": {
+            "type": "string"
+          },
+          "status_message": {
+            "type": "string"
+          }
+        }
+      },
+      "CompatImportAnswer": {
+        "type": "object",
+        "required": [
+          "import_set",
+          "staging_table",
+          "result"
+        ],
+        "properties": {
+          "import_set": {
+            "type": "string"
+          },
+          "staging_table": {
+            "type": "string"
+          },
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompatImportRowResult"
+            }
+          }
+        }
+      },
+      "CompatImportRowAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "CompatCatalog": {
+        "type": "object",
+        "properties": {
+          "sys_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "has_categories": {
+            "type": "boolean"
+          },
+          "has_items": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CompatCatalogAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/CompatCatalog"
+          }
+        }
+      },
+      "CompatCatalogListAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompatCatalog"
+            }
+          }
+        }
+      },
+      "CompatCategory": {
+        "type": "object",
+        "properties": {
+          "sys_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "catalog": {
+            "type": "string"
+          },
+          "items_count": {
+            "type": "integer"
+          }
+        }
+      },
+      "CompatCategoryAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/CompatCategory"
+          }
+        }
+      },
+      "CompatCategoryListAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompatCategory"
+            }
+          }
+        }
+      },
+      "CompatCatalogItem": {
+        "type": "object",
+        "properties": {
+          "sys_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "short_description": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "category": {
+            "type": "object",
+            "properties": {
+              "sys_id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "catalogs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sys_id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "CompatCatalogItemAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/CompatCatalogItem"
+          }
+        }
+      },
+      "CompatCatalogItemListAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompatCatalogItem"
+            }
+          }
+        }
+      },
+      "CompatOrderRequest": {
+        "type": "object",
+        "properties": {
+          "sysparm_quantity": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "sysparm_requested_for": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "CompatOrderAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "sys_id": {
+                "type": "string"
+              },
+              "number": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "request_number": {
+                "type": "string"
+              },
+              "table": {
+                "type": "string"
+              },
+              "request_item_id": {
+                "type": "string"
+              },
+              "request_item_number": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "CompatCartAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "object",
+            "properties": {
+              "cart_id": {
+                "type": "string"
+              },
+              "cart_item_id": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
           }
         }
       }

@@ -18,6 +18,7 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/compat"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
@@ -109,7 +110,9 @@ func routes(c Config) (*http.ServeMux, error) {
 		},
 		"sysapproval_approver": answers.Changed,
 	}}
-	data.Routes(mux)
+	compatible := &compat.Service{DB: c.DB, Tables: catalog, Auth: accounts, Records: data, Requests: asked}
+	data.Routes(mux, compatible.NowRoutes)
+	compatible.ServiceCatalogRoutes(mux)
 	data.AppRoutes(mux)
 	(&journal.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
