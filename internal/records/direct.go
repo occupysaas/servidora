@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -11,7 +12,7 @@ import (
 
 // What other parts of Servidora do with records, as part of their own change.
 // Rules apply to p as always. Use p.Unlimited for what follows from something
-// that the person may do.
+// that the person may do. Save rules don't count for these steps.
 
 // Create adds a record. What values doesn't have gets its default.
 func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, values map[string]any, p access.Person) (string, error) {
@@ -20,7 +21,9 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 	if err != nil {
 		return "", err
 	}
-	return insert(ctx, tx, c, t, ch, p)
+	ch.own = true
+	id, _, err := insert(ctx, tx, c, t, ch, p)
+	return id, err
 }
 
 // Change changes a record.
@@ -30,8 +33,82 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 	if err != nil {
 		return err
 	}
+	ch.own = true
 	_, err = update(ctx, tx, c, t, id, ch, p)
 	return err
+}
+
+// Save does what a request to the Table API does: it adds a record if id is
+// empty and changes that one otherwise, with the save rules and with what
+// follows from the change. With shown, values are what people see. It returns the
+// ID.
+func (s *Service) Save(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, shown bool, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, id, "", values, shown, p)
+}
+
+// Import is Save for a new record that keeps the ID it had elsewhere, if there is
+// one. Nobody else may have it here.
+func (s *Service) Import(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, keep string, values map[string]any, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, "", keep, values, true, p)
+}
+
+func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown bool, p access.Person) (string, error) {
+	isNew := id == ""
+	ch, err := read(ctx, tx, c, t, values, shown, isNew, p)
+	if err != nil {
+		return "", err
+	}
+	ch.id = keep
+	var changed []string
+	if isNew {
+		id, changed, err = insert(ctx, tx, c, t, ch, p)
+	} else {
+		changed, err = update(ctx, tx, c, t, id, ch, p)
+	}
+	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
+		err = follow(ctx, tx, c, id, changed, isNew, p)
+	}
+	return id, err
+}
+
+// IsID says whether s looks like the ID of a record.
+func IsID(s string) bool {
+	_, ok := recordID(s)
+	return ok
+}
+
+// WithID returns id if a record of the topmost table top has it.
+func WithID(ctx context.Context, tx pgx.Tx, top *tables.Table, id string) ([]string, error) {
+	rows, err := tx.Query(ctx, "SELECT replace(id::text, '-', '') FROM "+top.SQL()+" WHERE id = $1::uuid", id)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// With finds up to two records of t that the person may read and that have a
+// value in a field. A value that the field can't have finds none.
+func (s *Service) With(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, f *tables.Field, value string, p access.Person) ([]string, error) {
+	if f.Type == tables.Journal || !p.Field(f, tables.Read) {
+		return nil, nil
+	}
+	if f.Name == "email" && f.Owner().Name == "sys_user" {
+		value = strings.ToLower(value)
+	}
+	value, wrong := check(f, value)
+	if wrong != "" {
+		return nil, nil
+	}
+	b := newBuilder(c, t, p)
+	sql := "SELECT replace(a.id::text, '-', '')" + b.from() + " WHERE " + fieldSQL(f, "a") + " = " + set{field: f}.sql(b.arg(value)) + " AND " + b.permit(t, "a", tables.Read) + " LIMIT 2"
+	if b.err != nil {
+		return nil, b.err
+	}
+	rows, err := tx.Query(ctx, sql, b.args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Readable says whether the person may read a record.

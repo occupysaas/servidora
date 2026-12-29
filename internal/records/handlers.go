@@ -145,7 +145,7 @@ func (s *Service) table(r *http.Request) (*tables.Catalog, *tables.Table, error)
 func (s *Service) view(r *http.Request) (view, error) {
 	q := r.URL.Query()
 	v := view{stored: true}
-	switch q.Get("sysparm_display_value") {
+	switch strings.ToLower(q.Get("sysparm_display_value")) {
 	case "", "false":
 	case "true":
 		v.display, v.stored = true, false
@@ -154,7 +154,7 @@ func (s *Service) view(r *http.Request) (view, error) {
 	default:
 		return v, httpapi.Fail(http.StatusBadRequest, "sysparm_display_value must be true, false or all.")
 	}
-	if q.Get("sysparm_exclude_reference_link") != "true" {
+	if !strings.EqualFold(q.Get("sysparm_exclude_reference_link"), "true") {
 		v.links = s.Auth.Origin(r) + tablePath
 	}
 	if f := q.Get("sysparm_fields"); f != "" {
@@ -271,7 +271,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) 
 		if total >= 0 {
 			w.Header().Set("X-Total-Count", strconv.Itoa(total))
 		}
-		if links := s.links(r, params, offset, limit, total, more); links != "" && params.Get("sysparm_suppress_pagination_header") != "true" {
+		if links := s.links(r, params, offset, limit, total, more); links != "" && !strings.EqualFold(params.Get("sysparm_suppress_pagination_header"), "true") {
 			w.Header().Set("Link", links)
 		}
 		// Records go out as they come in, because a page of them can be large.
@@ -439,34 +439,19 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 	}
 	quiet := r.Header.Get("X-No-Response-Body") == "true"
 	var body bytes.Buffer
+	made := id // a new one for each try
 	err = writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 		body.Reset()
-		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew, p)
-		if err != nil {
-			return err
-		}
-		var changed []string
-		if isNew {
-			id, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
-			for _, set := range ch.sets {
-				if set.value != nil {
-					changed = append(changed, set.field.Name)
-				}
-			}
-		} else {
-			changed, err = update(ctx, tx, c, t, id, ch, p)
-		}
-		if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
-			err = follow(ctx, tx, c, id, changed, isNew, p)
-		}
+		saved, err := s.Save(ctx, tx, c, t, id, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", p)
+		made = saved
 		if err != nil || quiet {
 			return err
 		}
-		err = into(&body, func(out *bufio.Writer) error { return one(ctx, tx, c, t, id, p, v, out) })
+		err = into(&body, func(out *bufio.Writer) error { return one(ctx, tx, c, t, made, p, v, out) })
 		if errors.Is(err, errNoRecord) {
 			// The person may write the record but not read it, or not any more.
 			body.Reset()
-			body.WriteString(`{"result":{"sys_id":"` + id + "\"}}\n")
+			body.WriteString(`{"result":{"sys_id":"` + made + "\"}}\n")
 			return nil
 		}
 		return err
@@ -477,7 +462,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 	status := http.StatusOK
 	if isNew {
 		status = http.StatusCreated
-		w.Header().Set("Location", s.Auth.Origin(r)+tablePath+t.Name+"/"+id)
+		w.Header().Set("Location", s.Auth.Origin(r)+tablePath+t.Name+"/"+made)
 	} else if quiet {
 		status = http.StatusNoContent
 	}

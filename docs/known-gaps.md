@@ -53,3 +53,13 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | H1 | The states of changes can't be edited in the administration. Neither can choices that a table has of its own for a field that it inherits. | |
 | H1 | Programs that count on ServiceNow's values for risk, type and result may need other ones. | The labels are the usual ones. X3 checks the values. |
 | H1 | If a group is deleted, it disappears from changes that were approved with it. | They can't start without a group. Make groups inactive, or set the change back to New. |
+| T7 | Save rules have no page. | Administrators set them through the API, and undo them in the administration log. |
+| T7 | On the pages, a field that always needs a value has to be filled in even if a save rule would do it. | Make the field optional and add a rule that requires it. |
+| T7 | Save rules don't count for tasks that the catalog makes, nor for other steps that Servidora takes by itself. | They count as soon as someone changes the task. |
+| S1 | The table that gives the priority for impact and urgency has no page and no API. | Choose the priority by hand, or add a save rule. |
+| S1 | People who aren't agents can't add anything to their incident after they reported it. | S5 brings comments. |
+| X2 | When a record was made and last changed isn't imported. It is the time of the import. | Import it into a field of your own. |
+| X2 | Only the current values are imported, without history, comments or files. | S5 brings comments and files. |
+| X2 | An import can't empty a field. | Empty it by hand or through the API. |
+| X2 | If two systems call different records the same, for example 1, 2 and 3, a file from the second one finds the records of the first. | Mark a column that goes into a field, or make the values different first. |
+| X2 | Requests and changes that are closed already may be refused, because their own checks count for imports too. | The report says which rows. |

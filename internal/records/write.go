@@ -27,7 +27,15 @@ const maxEntry = 100_000
 // change is what a request writes to a record.
 type change struct {
 	sets    []set
-	entries []set // for journals
+	entries []set    // for journals
+	given   []string // fields of a new record for which the request has a value
+	// awaited are fields that need a value and get one from a save rule.
+	awaited map[string]string
+	// own is a step that Servidora takes by itself. Save rules are for people and
+	// programs, and would get in the way of what the step belongs to.
+	own bool
+	// id is the one that a new record gets. Without it, it gets the next one.
+	id string
 }
 
 type set struct {
@@ -49,7 +57,7 @@ func (s set) sql(placeholder string) string {
 // those only the server changes.
 func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool, p access.Person) (change, error) {
 	var ch change
-	wrong, forbidden := map[string]string{}, map[string]string{}
+	wrong, forbidden, awaited := map[string]string{}, map[string]string{}, map[string]string{}
 	for _, f := range t.All() {
 		sent, ok := body[f.Name]
 		if !ok && !isNew {
@@ -92,6 +100,11 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 		if s == "" {
 			switch {
 			case f.Type == tables.Journal && !isNew:
+			case f.Mandatory && t.Fills(f.Name, isNew):
+				awaited[f.Name] = "Enter a value."
+				if !isNew {
+					ch.sets = append(ch.sets, set{f, nil})
+				}
 			case f.Mandatory:
 				wrong[f.Name] = "Enter a value."
 			case f.Type == tables.Journal || isNew:
@@ -122,6 +135,9 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 				continue
 			}
 		}
+		if isNew && ok {
+			ch.given = append(ch.given, f.Name)
+		}
 		value, message := check(f, s)
 		if message == "" && isNew && inactive(f, value) {
 			message = "This choice is no longer offered."
@@ -142,6 +158,7 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 	if len(wrong) > 0 {
 		return ch, httpapi.Invalid(wrong)
 	}
+	ch.awaited = awaited
 	return ch, nil
 }
 
@@ -276,15 +293,27 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 	return s, "", nil
 }
 
-// insert adds a record and returns its ID.
-func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
+// CheckValue returns a value for a field the way it is stored, or says what is
+// wrong with it.
+func CheckValue(f *tables.Field, value string) (stored, wrong string) {
+	stored, wrong = check(f, value)
+	if wrong == "" && inactive(f, stored) {
+		wrong = "This choice is no longer offered."
+	}
+	return stored, wrong
+}
+
+// insert adds a record. It returns its ID and the fields that have a value.
+func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (id string, fields []string, err error) {
 	if err := fits(t, ch); err != nil {
-		return "", err
+		return "", nil, err
+	}
+	if ch.own && len(ch.awaited) > 0 {
+		return "", nil, httpapi.Invalid(ch.awaited)
 	}
 	if err := reachable(ctx, tx, c, ch, p); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	var id string
 	who := p.Email
 	for i, level := range t.Chain() {
 		columns := []string{"class", "created_at", "updated_at", "created_by", "updated_by"}
@@ -292,6 +321,8 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		args := []any{t.ID, who}
 		if i > 0 {
 			columns, values, args = []string{"id"}, []string{"$1::uuid"}, []any{id}
+		} else if ch.id != "" {
+			columns, values, args = append(columns, "id"), append(values, "$3::uuid"), append(args, ch.id)
 		}
 		for _, s := range ch.of(level) {
 			args = append(args, s.value)
@@ -301,19 +332,35 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		err := tx.QueryRow(ctx, "INSERT INTO "+level.SQL()+" ("+strings.Join(columns, ", ")+") VALUES ("+
 			strings.Join(values, ", ")+") RETURNING replace(id::text, '-', '')", args...).Scan(&id)
 		if err != nil {
-			return "", explain(err, level)
+			return "", nil, explain(err, level)
+		}
+	}
+	for _, s := range ch.sets {
+		if s.value != nil {
+			fields = append(fields, s.field.Name)
+		}
+	}
+	if !ch.own {
+		more, err := derive(ctx, tx, c, t, id, true, fields, ch.given, p)
+		if err != nil {
+			return "", nil, err
+		}
+		for _, d := range more {
+			if !slices.Contains(fields, d.field.Name) {
+				fields = append(fields, d.field.Name)
+			}
 		}
 	}
 	// The conditions of a rule are about the record as it would be.
 	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
-		return "", errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
+		return "", nil, errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
 	}
 	if t.Protected() {
 		if err := logged(ctx, tx, c, t, []string{id}, history.RecordCreated, ch.values(), who); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return id, write(ctx, tx, id, ch.entries, who)
+	return id, fields, write(ctx, tx, id, ch.entries, who)
 }
 
 // of is what the change writes to the columns of one table.
@@ -346,6 +393,9 @@ const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 // were.
 func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
 	who := p.Email
+	if ch.own && len(ch.awaited) > 0 {
+		return nil, httpapi.Invalid(ch.awaited)
+	}
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
 		return nil, err
 	}
@@ -361,11 +411,11 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		after = append(after, column{sql: s.sql(fmt.Sprintf("$%d", len(args))), kind: s.field.Type}.value()+"::text")
 		compare = append(compare, fieldSQL(s.field, "a")+" IS DISTINCT FROM "+s.sql(fmt.Sprintf("$%d", len(args))))
 	}
-	different := make([]bool, len(compare))
+	unlike := make([]bool, len(compare))
 	var old, now []*string // the values as text, for the history
 	if len(compare) > 0 {
 		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"], ARRAY["+strings.Join(before, ", ")+"], ARRAY["+strings.Join(after, ", ")+
-			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different, &old, &now)
+			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&unlike, &old, &now)
 		if err != nil {
 			return nil, explain(err, t)
 		}
@@ -374,7 +424,7 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	for i, s := range ch.sets {
 		// If the person can't read the field, a record that stays as it is would
 		// tell them that they guessed its value.
-		if !different[i] && p.Field(s.field, tables.Read) {
+		if !unlike[i] && p.Field(s.field, tables.Read) {
 			continue
 		}
 		if !p.Field(s.field, tables.Write) {
@@ -428,11 +478,32 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			return nil, explain(err, level)
 		}
 	}
+	// Save rules can change what the person sent, so only what comes out counts.
+	var results []different
 	for i, s := range ch.sets {
-		if different[i] {
-			if err := remember(ctx, tx, id, version, s.field, old[i], now[i], who); err != nil {
-				return nil, err
+		if unlike[i] {
+			results = append(results, different{s.field, old[i], now[i]})
+		}
+	}
+	if !ch.own {
+		more, err := derive(ctx, tx, c, t, id, false, fields, fields, p)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range more {
+			if at := slices.IndexFunc(results, func(r different) bool { return r.field.ID == d.field.ID }); at >= 0 {
+				results[at].now = d.now
+			} else {
+				results = append(results, d)
+				fields = append(fields, d.field.Name)
 			}
+		}
+	}
+	for _, r := range results {
+		if same(r.old, r.now) {
+			fields = slices.DeleteFunc(fields, func(name string) bool { return name == r.field.Name })
+		} else if err := remember(ctx, tx, id, version, r.field, r.old, r.now, who); err != nil {
+			return nil, err
 		}
 	}
 	if len(changed.sets) > 0 && t.Protected() {
@@ -620,6 +691,8 @@ func explain(err error, t *tables.Table) error {
 	switch pg.Code {
 	case "23505":
 		return httpapi.Fail(http.StatusConflict, "There is already a record like this.")
+	case "23514":
+		return httpapi.Fail(http.StatusBadRequest, "These values don't go together.")
 	case "22003": // only after rounding up
 		return httpapi.Fail(http.StatusBadRequest, "A number has too many digits.")
 	}

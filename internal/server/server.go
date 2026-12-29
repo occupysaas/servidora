@@ -20,6 +20,7 @@ import (
 	"github.com/occupysaas/servidora/internal/cmdb"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
+	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -80,7 +81,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	if err := accounts.OIDCRoutes(mux, c.URL, c.OIDC); err != nil {
 		return nil, err
 	}
-	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition}
+	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition, CheckValue: records.CheckValue}
 	catalog.Routes(mux, accounts)
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
@@ -115,6 +116,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	planned.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
+	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {

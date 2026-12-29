@@ -87,8 +87,13 @@ func JSON(w http.ResponseWriter, status int, body any) {
 
 // Read decodes the request body into a T.
 func Read[T any](w http.ResponseWriter, r *http.Request) (T, error) {
+	return ReadUpTo[T](w, r, maxBody)
+}
+
+// ReadUpTo is Read with another limit, in bytes.
+func ReadUpTo[T any](w http.ResponseWriter, r *http.Request, limit int64) (T, error) {
 	var body T
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	err := decoder.Decode(&body)
 	if err == nil {
 		if _, err = decoder.Token(); err == io.EOF {
