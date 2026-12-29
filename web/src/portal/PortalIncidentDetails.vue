@@ -13,6 +13,8 @@ import { getPortalIncident, type PortalIncident } from './api'
 // staff-only fields, work notes, or internal attachments.
 const props = defineProps<{ id: string }>()
 const emit = defineEmits<{ loaded: [incident: PortalIncident]; changed: [] }>()
+/** What isn't posted yet, for whoever closes the dialog around it. */
+const drafts = defineModel<Record<string, string>>('drafts', { default: () => ({}) })
 const { t } = useI18n()
 const { moment } = useFields()
 
@@ -101,7 +103,7 @@ watch(() => props.id, () => void load(), { immediate: true })
       <p v-if="incident.closeNotes" class="mt-2 wrap-anywhere whitespace-pre-wrap" dir="auto">{{ incident.closeNotes }}</p>
     </section>
 
-    <JournalSection table="incident" :id="incident.id" public-only @changed="emit('changed')" />
+    <JournalSection v-model:drafts="drafts" table="incident" :id="incident.id" public-only @changed="emit('changed')" />
     <FilesSection table="incident" :id="incident.id" public-only @changed="emit('changed')" />
   </template>
 </template>

@@ -139,26 +139,6 @@ func resolveRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.
 	return own, nil
 }
 
-// isInternalField reports whether a journal field is restricted to staff rather
-// than visible to requesters. work_notes is always internal; any other journal
-// field whose read rules require a role (with no unrestricted read rule) is
-// internal as well.
-func isInternalField(f *tables.Field) bool {
-	if f.Name == "work_notes" {
-		return true
-	}
-	restricted := false
-	for _, r := range f.Owner().Rules {
-		if r.Field == f.Name && r.Action == tables.Read {
-			if r.RoleID == "" {
-				return false
-			}
-			restricted = true
-		}
-	}
-	return restricted
-}
-
 // canPostToField reports whether p may append an entry to journal field f on a
 // readable record of class own.
 func canPostToField(own *tables.Table, f *tables.Field, writable bool, p access.Person) bool {
@@ -174,33 +154,43 @@ func canPostToField(own *tables.Table, f *tables.Field, writable bool, p access.
 	// On task-family records (tasks, incidents, requests), someone who can read
 	// their own record may add customer-visible comments without needing full
 	// record write access.
-	return own.Chain()[0].Name == "task" && f.Name == "comments" && !isInternalField(f)
+	return own.Chain()[0].Name == "task" && f.Name == "comments" && !f.Restricted()
 }
 
-// canReadInternal reports whether p may see internal (staff-only) items on own.
-func canReadInternal(own *tables.Table, writable bool, p access.Person) bool {
-	if p.Everything() {
-		return true
+// staffFields are the journals of own that decide who sees files that are only
+// for staff: its work notes, or else every journal that only some roles read.
+func staffFields(own *tables.Table) []*tables.Field {
+	if f := own.Field("work_notes"); f != nil && f.Type == tables.Journal && f.Restricted() {
+		return []*tables.Field{f}
 	}
-	if f := own.Field("work_notes"); f != nil && f.Type == tables.Journal {
-		return p.Field(f, tables.Read)
+	var all []*tables.Field
+	for _, f := range own.All() {
+		if f.Type == tables.Journal && f.Restricted() {
+			all = append(all, f)
+		}
 	}
-	return writable
+	return all
+}
+
+// isStaff says whether p has the permission for the staff's journals of own.
+// Without any, only administrators are staff: nothing else says who is.
+func isStaff(own *tables.Table, action string, p access.Person) bool {
+	fields := staffFields(own)
+	return p.Everything() || len(fields) > 0 && !slices.ContainsFunc(fields, func(f *tables.Field) bool { return !p.Field(f, action) })
+}
+
+// canReadInternal reports whether p may see internal (staff-only) files on own.
+func canReadInternal(own *tables.Table, p access.Person) bool {
+	return isStaff(own, tables.Read, p)
 }
 
 // canWriteInternal reports whether p may create or delete internal (staff-only)
 // files on own.
 func canWriteInternal(own *tables.Table, writable bool, p access.Person) bool {
-	if own.Protected() && !p.Everything() {
-		return false
-	}
 	if p.Everything() {
 		return true
 	}
-	if f := own.Field("work_notes"); f != nil && f.Type == tables.Journal {
-		return writable && p.Field(f, tables.Write)
-	}
-	return writable
+	return writable && !own.Protected() && isStaff(own, tables.Read, p) && isStaff(own, tables.Write, p)
 }
 
 // canUploadFiles reports whether p may attach customer-visible files to a
@@ -213,7 +203,7 @@ func canUploadFiles(own *tables.Table, writable bool, p access.Person) bool {
 		return true
 	}
 	if own.Chain()[0].Name == "task" {
-		if f := own.Field("comments"); f != nil && f.Type == tables.Journal && !isInternalField(f) && p.Field(f, tables.Write) {
+		if f := own.Field("comments"); f != nil && f.Type == tables.Journal && !f.Restricted() && p.Field(f, tables.Write) {
 			return true
 		}
 	}
@@ -277,7 +267,7 @@ func (s *Service) listEntries(w http.ResponseWriter, r *http.Request, p access.P
 			fieldsInfo = append(fieldsInfo, FieldInfo{
 				Name:     f.Name,
 				Label:    f.Label,
-				Internal: isInternalField(f),
+				Internal: f.Restricted(),
 				Write:    canPostToField(own, f, writable, p),
 			})
 		}
@@ -300,7 +290,7 @@ func (s *Service) listEntries(w http.ResponseWriter, r *http.Request, p access.P
 
 		rows, err := tx.Query(ctx, `SELECT j.id, j.field_id, j.body, j.created_at, j.created_by, coalesce(u.name, j.created_by)
 			FROM journal_entries j
-			LEFT JOIN users u ON lower(u.email) = lower(j.created_by)
+			LEFT JOIN users u ON u.email = lower(j.created_by)
 			WHERE j.record_id = $1::uuid AND j.field_id = ANY($2) AND j.id < $3
 			ORDER BY j.id DESC
 			LIMIT $4`, id, queryIDs, before, pageSize+1)
@@ -313,7 +303,7 @@ func (s *Service) listEntries(w http.ResponseWriter, r *http.Request, p access.P
 			f := byID[fieldID]
 			e.Field = f.Name
 			e.Label = f.Label
-			e.Internal = isInternalField(f)
+			e.Internal = f.Restricted()
 			entries = append(entries, e)
 			return nil
 		})
@@ -389,7 +379,7 @@ func (s *Service) addEntry(w http.ResponseWriter, r *http.Request, p access.Pers
 		created = Entry{
 			Field:    f.Name,
 			Label:    f.Label,
-			Internal: isInternalField(f),
+			Internal: f.Restricted(),
 			Body:     body,
 			By:       p.Email,
 			ByName:   p.Name,
@@ -397,12 +387,12 @@ func (s *Service) addEntry(w http.ResponseWriter, r *http.Request, p access.Pers
 		if created.ByName == "" {
 			created.ByName = p.Email
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO journal_entries (record_id, field_id, body, created_at, created_by)
-			VALUES ($1::uuid, $2, $3, date_trunc('second', clock_timestamp()), $4)
-			RETURNING id, created_at`, id, f.ID, body, p.Email).Scan(&created.ID, &created.At); err != nil {
+		// Like any other change, so that service levels and flows see it. What the
+		// person may do was checked above.
+		if err := records.Change(ctx, tx, c, own.Name, id, map[string]any{f.Name: body}, p.Unlimited()); err != nil {
 			return err
 		}
-		return bumpRecord(ctx, tx, own, id, p.Email)
+		return tx.QueryRow(ctx, "SELECT id, created_at FROM journal_entries WHERE record_id = $1::uuid AND field_id = $2 ORDER BY id DESC LIMIT 1", id, f.ID).Scan(&created.ID, &created.At)
 	})
 	if err != nil {
 		return err

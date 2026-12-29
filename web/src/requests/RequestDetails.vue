@@ -14,6 +14,8 @@ import { getRequest, type Answer, type Request } from './api'
 // record that belongs to it, which shows the rest itself.
 const props = defineProps<{ id: string; inside?: boolean; portal?: boolean }>()
 const emit = defineEmits<{ open: [table: string, id: string]; loaded: [request: Request] }>()
+/** What isn't posted yet, for whoever closes the dialog around it. */
+const drafts = defineModel<Record<string, string>>('drafts', { default: () => ({}) })
 const { t } = useI18n()
 const { show, moment } = useFields()
 const request = ref<Request>()
@@ -76,7 +78,7 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       </template>
     </section>
     <template v-if="!inside">
-      <JournalSection table="sc_request" :id="request.id" :public-only="portal" />
+      <JournalSection v-model:drafts="drafts" table="sc_request" :id="request.id" :public-only="portal" />
       <FilesSection table="sc_request" :id="request.id" :public-only="portal" />
     </template>
   </template>

@@ -1,6 +1,6 @@
 # S5: Comments, work notes and files — implementation plan
 
-1. [x] Add migration `internal/store/migrations/0018_attachments.sql` creating `record_attachments`, `record_attachment_data`, and index `journal_entries_record_id`.
+1. [x] Add migration `internal/store/migrations/0023_attachments.sql` creating `record_attachments`, `record_attachment_data`, and index `journal_entries_record_id`.
 2. [x] Update `internal/records/write.go` (`erase`) so deleting a record also removes its rows from `record_attachments` (cascading to `record_attachment_data`).
 3. [x] Implement `internal/journal` (`journal.go`, `files.go`, `files_test.go`) with full journal listing/pagination/posting, file upload/download/delete, strict access control, filename/path-traversal validation, and server-side MIME sniffing.
 4. [x] Wire `internal/journal` routes into `internal/server/server.go`, update `internal/server/server_test.go` route discovery, and document all 6 routes and schemas in `api/openapi.json`.

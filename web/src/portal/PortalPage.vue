@@ -138,6 +138,7 @@ async function loadTickets() {
   )
   if (signal.aborted) return
   ticketsLoading.value = false
+  if (data && !data.tickets.length && page.value > 1) return void change({ page: undefined })
   if (data) tickets.value = data
   else ticketsProblem.value = error?.message ?? t('error.text')
 }
@@ -171,6 +172,7 @@ async function loadCatalog() {
   const { data, error } = await getCatalog(catalogText.value.trim(), catalogCategory.value, (page.value - 1) * size, signal)
   if (signal.aborted) return
   catalogLoading.value = false
+  if (data && !data.items.length && page.value > 1) return void change({ page: undefined })
   if (data) catalog.value = data
   else catalogProblem.value = error?.message ?? t('error.text')
 }
@@ -258,9 +260,12 @@ const ticketDialogOpen = computed({
 })
 const loadedIncident = ref<PortalIncident>()
 const loadedRequest = ref<Request>()
+const drafts = ref<Record<string, string>>({})
+const unsent = computed(() => Object.values(drafts.value).some((text) => text.trim()))
 watch(() => one('open'), () => {
   loadedIncident.value = undefined
   loadedRequest.value = undefined
+  drafts.value = {}
 })
 const ticketDialogTitle = computed(() => {
   if (openTicket.value?.kind === 'incident') {
@@ -276,13 +281,13 @@ const ticketDialogTitle = computed(() => {
 function onIncidentCreated(id: string) {
   void loadHome()
   void loadTickets()
-  void change({ tab: undefined, report: undefined, open: formatTicketKey('incident', id) })
+  void change({ tab: undefined, page: undefined, report: undefined, open: formatTicketKey('incident', id) })
 }
 
 function onRequestSent(id: string) {
   void loadHome()
   void loadTickets()
-  void change({ tab: undefined, item: undefined, entry: undefined, open: formatTicketKey('request', id) })
+  void change({ tab: undefined, page: undefined, item: undefined, entry: undefined, open: formatTicketKey('request', id) })
 }
 
 function onBasketKept() {
@@ -522,16 +527,18 @@ async function onApprovalAnswered() {
     <!-- Modals -->
     <ReportProblemDialog v-model:open="reporting" :form-options="home?.incidentForm" @created="onIncidentCreated" />
 
-    <AppDialog v-model:open="ticketDialogOpen" large :title="ticketDialogTitle">
+    <AppDialog v-model:open="ticketDialogOpen" :dirty="unsent" large :title="ticketDialogTitle">
       <template #title><bdi class="tracking-normal normal-case">{{ ticketDialogTitle }}</bdi></template>
       <PortalIncidentDetails
         v-if="openTicket?.kind === 'incident'"
+        v-model:drafts="drafts"
         :id="openTicket.id"
         @loaded="loadedIncident = $event"
         @changed="onTicketChanged"
       />
       <RequestDetails
         v-else-if="openTicket?.kind === 'request'"
+        v-model:drafts="drafts"
         :id="openTicket.id"
         portal
         @loaded="loadedRequest = $event"

@@ -92,7 +92,7 @@ Nothing that reveals organization data works without signing in:
 
 ### Database migration
 
-Migration `0019_portal.sql` adds two partial B-tree indexes so per-user portal
+Migration `0024_portal.sql` adds two partial B-tree indexes so per-user portal
 queries stay fast as the `task` and `sc_request` tables grow:
 
 - `task_opened_by ON records.task (opened_by, id) WHERE opened_by IS NOT NULL`

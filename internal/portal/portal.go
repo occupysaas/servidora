@@ -7,9 +7,11 @@ package portal
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -90,6 +92,7 @@ type Service struct {
 	DB        *pgxpool.Pool
 	Tables    *tables.Service
 	Auth      *auth.Service
+	Records   *records.Service
 	Approvals *approvals.Service
 	Branding  Branding
 }
@@ -163,12 +166,61 @@ func choiceLabel(t *tables.Table, fieldName, value string) string {
 	return value
 }
 
-func canAccess(p access.Person, t *tables.Table, action string) bool {
-	if t == nil {
-		return false
-	}
+// may says whether there can be records of t with which the person may do action.
+func may(p access.Person, t *tables.Table, action string) bool {
 	all, some, _ := p.Records(t, action)
 	return all || len(some) > 0
+}
+
+// own is a query for what the person asked for or reported, and may still read.
+// Fields that they may not read are empty in it. Its arguments start with args.
+//
+// The two halves of the condition are about two tables. As one with OR, it would
+// read every ticket there is.
+func own(c *tables.Catalog, p access.Person, kind string, args []any) (string, []any, error) {
+	name, extra, link := incidentTable, "x.category", "caller_id"
+	if kind == "request" {
+		name, extra, link = requestTable, "NULL", "requested_for"
+	}
+	t := c.Table(name)
+	if t == nil || !may(p, t, tables.Read) {
+		return "", args, nil
+	}
+	visible, args, err := records.Visible(c, name, p, args...)
+	if err != nil {
+		return "", nil, err
+	}
+	show := func(field, sql string) string {
+		if f := t.Field(field); f == nil || !p.Field(f, tables.Read) {
+			return "''::text"
+		}
+		return "coalesce(" + sql + ", '')::text"
+	}
+	return fmt.Sprintf(`SELECT '%s'::text AS kind, t.id, %s AS number, %s AS short_description, %s AS state, t.active,
+		%s AS category, %s AS priority, coalesce(t.opened_at, t.created_at) AS opened_at, t.updated_at
+		FROM records.%s x JOIN records.task t ON t.id = x.id
+		WHERE x.id IN (SELECT id FROM records.%[7]s WHERE %[8]s = $1::uuid
+			UNION SELECT id FROM records.task WHERE opened_by = $1::uuid AND class = %[9]d)
+		AND x.id IN (%[10]s)`, kind, show("number", "t.number"), show("short_description", "t.short_description"),
+		show("state", "t.state"), show("category", extra), show("priority", "t.priority"), name, link, t.ID, visible), args, nil
+}
+
+// mine is a query for the tickets of the kinds, or empty if the person may read none.
+func mine(c *tables.Catalog, p access.Person, kinds []string, args ...any) (string, []any, error) {
+	var parts []string
+	for _, kind := range kinds {
+		sql, all, err := own(c, p, kind, args)
+		if err != nil {
+			return "", nil, err
+		}
+		if args = all; sql != "" {
+			parts = append(parts, sql)
+		}
+	}
+	if len(parts) == 0 {
+		return "", args, nil
+	}
+	return "WITH mine AS MATERIALIZED (" + strings.Join(parts, " UNION ALL ") + ") ", args, nil
 }
 
 func (s *Service) home(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -178,29 +230,17 @@ func (s *Service) home(w http.ResponseWriter, r *http.Request, p access.Person) 
 		return err
 	}
 	incTable := c.Table(incidentTable)
-	reqTable := c.Table(requestTable)
-	canIncRead := canAccess(p, incTable, tables.Read)
-	canReqRead := canAccess(p, reqTable, tables.Read)
-	canReport := canAccess(p, incTable, tables.Create)
+	canReport := incTable != nil && may(p, incTable, tables.Create)
 
 	openTickets := 0
-	if canIncRead {
-		var n int
-		if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM records.incident i
-			JOIN records.task t ON t.id = i.id
-			WHERE t.active AND (i.caller_id = $1::uuid OR t.opened_by = $1::uuid)`, p.ID).Scan(&n); err != nil {
-			return err
-		}
-		openTickets += n
+	sql, args, err := mine(c, p, []string{"incident", "request"}, p.ID)
+	if err != nil {
+		return err
 	}
-	if canReqRead {
-		var n int
-		if err := s.DB.QueryRow(ctx, `SELECT count(*) FROM records.sc_request q
-			JOIN records.task t ON t.id = q.id
-			WHERE t.active AND (q.requested_for = $1::uuid OR t.opened_by = $1::uuid)`, p.ID).Scan(&n); err != nil {
+	if sql != "" {
+		if err := s.DB.QueryRow(ctx, sql+"SELECT count(*) FROM mine WHERE active", args...).Scan(&openTickets); err != nil {
 			return err
 		}
-		openTickets += n
 	}
 	waitingApprovals, err := s.Approvals.WaitingCount(ctx, p.ID)
 	if err != nil {
@@ -272,71 +312,42 @@ func (s *Service) tickets(w http.ResponseWriter, r *http.Request, p access.Perso
 	}
 	incTable := c.Table(incidentTable)
 	reqTable := c.Table(requestTable)
-	includeInc := (kind == "" || kind == "incident") && canAccess(p, incTable, tables.Read)
-	includeReq := (kind == "" || kind == "request") && canAccess(p, reqTable, tables.Read)
-
-	parts := []string{}
-	if includeInc {
-		parts = append(parts, `SELECT 'incident'::text AS kind, t.id, coalesce(t.number, '') AS number,
-			coalesce(t.short_description, '') AS short_description, coalesce(t.state, '') AS state,
-			t.active, coalesce(i.category, '') AS category, coalesce(t.priority, '') AS priority,
-			coalesce(t.opened_at, t.created_at) AS opened_at, t.updated_at
-			FROM records.incident i
-			JOIN records.task t ON t.id = i.id
-			WHERE (i.caller_id = $1::uuid OR t.opened_by = $1::uuid)`)
+	kinds := []string{"incident", "request"}
+	if kind != "" {
+		kinds = []string{kind}
 	}
-	if includeReq {
-		parts = append(parts, `SELECT 'request'::text AS kind, t.id, coalesce(t.number, '') AS number,
-			coalesce(t.short_description, '') AS short_description, coalesce(t.state, '') AS state,
-			t.active, ''::text AS category, coalesce(t.priority, '') AS priority,
-			coalesce(t.opened_at, t.created_at) AS opened_at, t.updated_at
-			FROM records.sc_request q
-			JOIN records.task t ON t.id = q.id
-			WHERE (q.requested_for = $1::uuid OR t.opened_by = $1::uuid)`)
+	found := []ticketLine{}
+	var openCount, closedCount, total int
+	sql, args, err := mine(c, p, kinds, p.ID, text)
+	if err != nil {
+		return err
 	}
-
-	if len(parts) == 0 {
-		httpapi.JSON(w, http.StatusOK, map[string]any{
-			"tickets":     []ticketLine{},
-			"total":       0,
-			"openCount":   0,
-			"closedCount": 0,
+	if sql != "" {
+		sql += ", hits AS (SELECT * FROM mine WHERE $2 = '' OR strpos(lower(number), lower($2)) > 0 OR strpos(lower(short_description), lower($2)) > 0) "
+		// The counts and the rows are of the same moment.
+		err = pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, sql+"SELECT count(*) FILTER (WHERE active), count(*) FILTER (WHERE NOT active) FROM hits", args...).Scan(&openCount, &closedCount); err != nil {
+				return err
+			}
+			filter := "TRUE"
+			switch total = openCount + closedCount; status {
+			case "open":
+				total, filter = openCount, "active"
+			case "closed":
+				total, filter = closedCount, "NOT active"
+			}
+			args = append(args, pageSize, offset)
+			rows, err := tx.Query(ctx, sql+fmt.Sprintf(`SELECT kind, replace(id::text, '-', ''), number, short_description, state, active, category, priority, opened_at, updated_at
+				FROM hits WHERE %s ORDER BY updated_at DESC, id DESC LIMIT $%d OFFSET $%d`, filter, len(args)-1, len(args)), args...)
+			if err != nil {
+				return err
+			}
+			found, err = pgx.CollectRows(rows, pgx.RowToStructByPos[ticketLine])
+			return err
 		})
-		return nil
-	}
-
-	baseCTE := "WITH mine AS (" + strings.Join(parts, " UNION ALL ") + ")"
-	textFilter := `($2 = '' OR strpos(lower(number), lower($2)) > 0 OR strpos(lower(short_description), lower($2)) > 0)`
-
-	var openCount, closedCount int
-	if err := s.DB.QueryRow(ctx, baseCTE+
-		" SELECT count(*) FILTER (WHERE active), count(*) FILTER (WHERE NOT active) FROM mine WHERE "+textFilter,
-		p.ID, text).Scan(&openCount, &closedCount); err != nil {
-		return err
-	}
-
-	total := openCount + closedCount
-	statusFilter := ""
-	switch status {
-	case "open":
-		total = openCount
-		statusFilter = " AND active"
-	case "closed":
-		total = closedCount
-		statusFilter = " AND NOT active"
-	}
-
-	rows, err := s.DB.Query(ctx, baseCTE+
-		` SELECT kind, replace(id::text, '-', ''), number, short_description, state, active, category, priority, opened_at, updated_at
-		FROM mine WHERE `+textFilter+statusFilter+`
-		ORDER BY updated_at DESC, id DESC LIMIT $3 OFFSET $4`,
-		p.ID, text, pageSize, offset)
-	if err != nil {
-		return err
-	}
-	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ticketLine])
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
 	}
 	for i := range found {
 		if found[i].Kind == "incident" {
@@ -347,9 +358,6 @@ func (s *Service) tickets(w http.ResponseWriter, r *http.Request, p access.Perso
 			found[i].State = choiceLabel(reqTable, "state", found[i].State)
 			found[i].Priority = choiceLabel(reqTable, "priority", found[i].Priority)
 		}
-	}
-	if found == nil {
-		found = []ticketLine{}
 	}
 	httpapi.JSON(w, http.StatusOK, map[string]any{
 		"tickets":     found,
@@ -365,6 +373,28 @@ type newIncidentRequest struct {
 	Description      string `json:"description"`
 	Category         string `json:"category"`
 	Urgency          string `json:"urgency"`
+}
+
+// ours puts what is wrong with a field under the name that it has in the portal.
+// The form doesn't have the other fields, so the message says it for those.
+func ours(err error) error {
+	var known *httpapi.Error
+	if !errors.As(err, &known) || len(known.Fields) == 0 {
+		return err
+	}
+	names := map[string]string{"short_description": "shortDescription", "description": "description", "category": "category", "urgency": "urgency"}
+	fields, rest := map[string]string{}, []string{}
+	for _, name := range slices.Sorted(maps.Keys(known.Fields)) {
+		if name2, ok := names[name]; ok {
+			fields[name2] = known.Fields[name]
+		} else {
+			rest = append(rest, name+": "+known.Fields[name])
+		}
+	}
+	if len(rest) > 0 {
+		return httpapi.Fail(known.Status, strings.Join(rest, " "))
+	}
+	return httpapi.Invalid(fields)
 }
 
 func isValidActiveChoice(t *tables.Table, fieldName, value string) bool {
@@ -451,9 +481,9 @@ func (s *Service) createIncident(w http.ResponseWriter, r *http.Request, p acces
 	var id, number string
 	err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
 		var createErr error
-		id, createErr = records.Create(ctx, tx, c, incidentTable, values, p)
+		id, createErr = s.Records.Save(ctx, tx, c, incTable, "", values, false, p)
 		if createErr != nil {
-			return createErr
+			return ours(createErr)
 		}
 		return tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", id).Scan(&number)
 	})
@@ -537,6 +567,21 @@ func (s *Service) getIncident(w http.ResponseWriter, r *http.Request, p access.P
 		}
 		if err != nil {
 			return err
+		}
+		for name, value := range map[string]*string{
+			"number": &out.Number, "short_description": &out.ShortDescription, "description": &out.Description,
+			"state": &stateVal, "category": &catVal, "urgency": &urgVal, "priority": &priVal,
+			"caller_id": &out.Caller, "opened_by": &out.OpenedBy, "close_code": &closeCodeVal, "close_notes": &out.CloseNotes,
+		} {
+			if !p.Field(incTable.Field(name), tables.Read) {
+				*value = ""
+			}
+		}
+		if !p.Field(incTable.Field("resolved_at"), tables.Read) {
+			out.ResolvedAt = nil
+		}
+		if !p.Field(incTable.Field("closed_at"), tables.Read) {
+			out.ClosedAt = nil
 		}
 		out.StateValue = stateVal
 		out.State = choiceLabel(incTable, "state", stateVal)

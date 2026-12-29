@@ -89,10 +89,18 @@ func TestPortalIncidentLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("unexpected incident number %q", incNum)
 	}
 
-	// Staff posts a private work_note and a public comment, plus an internal file.
+	// Staff posts a private work_note and a public comment, and attaches an internal file.
 	incJournal := fmt.Sprintf("/api/servidora/1/records/incident/%s/journal", incID)
 	ada.want(201, "POST", incJournal, `{"field":"work_notes","body":"TOP_SECRET_STAFF_WORK_NOTE"}`)
 	ada.want(201, "POST", incJournal, `{"field":"comments","body":"We are checking the VPN gateway."}`)
+	incFiles := fmt.Sprintf("/api/servidora/1/records/incident/%s/files", incID)
+	ada.uploadRaw(201, incFiles, "router-secret.txt", []byte("SECRET\n"), map[string]string{"internal": "true"})
+	for _, path := range []string{incJournal, incFiles} {
+		raw, _ := json.Marshal(mei.want(200, "GET", path, "").body)
+		if strings.Contains(string(raw), "TOP_SECRET") || strings.Contains(string(raw), "router-secret") {
+			t.Fatalf("%s has what only staff may see: %s", path, raw)
+		}
+	}
 
 	// Mei views her incident through the portal API: sees her fields & derived priority (impact=3, urgency=1 -> priority 3 = Medium),
 	// and NEVER sees work_notes anywhere in the response.
@@ -192,4 +200,45 @@ func TestPortalWaitingApprovalsAndT4CreateEnforcement(t *testing.T) {
 	s.exec(`UPDATE tables_revision SET revision = revision + 1`)
 	equal(t, "canReportProblem after revoke", mei.want(200, "GET", portalPath+"/home", "").at("canReportProblem"), false)
 	mei.want(403, "POST", portalPath+"/incidents", `{"shortDescription":"Should be refused"}`)
+}
+
+// The portal never shows more than the rules of the tables allow, also not of
+// what someone reported.
+func TestPortalFollowsRules(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	sam := s.addUser("sam@example.com", "Sam Other", false)
+
+	mine := mei.want(201, "POST", portalPath+"/incidents", `{"shortDescription":"My keyboard","description":"Coffee","urgency":"1"}`).at("id").(string)
+	forSam := ada.want(201, "POST", nowPath+"incident", fmt.Sprintf(`{"short_description":"Sam's laptop","caller_id":%q,"opened_by":%q}`, sam, s.mei)).at("result", "sys_id").(string)
+	list := mei.want(200, "GET", portalPath+"/tickets", "")
+	equal(t, "reported for others too", list.at("total"), 2.0)
+	if got := mei.want(200, "GET", portalPath+"/tickets?offset=1", "").at("tickets").([]any); len(got) != 1 {
+		t.Errorf("after the first there are %d tickets, want 1", len(got))
+	}
+
+	// Only callers may read them now, and nobody but agents the summary.
+	ada.rules("incident", `{"action":"create"},{"action":"read","condition":"caller_id=javascript:gs.getUserID()"},{"action":"read","field":"category","role":"agent"}`)
+	list = mei.want(200, "GET", portalPath+"/tickets", "")
+	equal(t, "only as the caller", list.at("total"), 1.0)
+	equal(t, "her own", list.at("tickets", 0, "id"), mine)
+	equal(t, "hidden in the list", list.at("tickets", 0, "category"), "")
+	equal(t, "count", mei.want(200, "GET", portalPath+"/home", "").at("openTickets"), 1.0)
+	mei.want(404, "GET", portalPath+"/incidents/"+forSam, "")
+	equal(t, "hidden in the details", mei.want(200, "GET", portalPath+"/incidents/"+mine, "").at("category"), "")
+}
+
+// A problem from the portal goes through the same save and assignment rules as
+// any other incident.
+func TestPortalSavesLikeAnyone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	ada.want(200, "PUT", tablesPath+"/incident/save-rules", `{"rules":[{"name":"Say more","when":"create","action":"require","field":"description","active":true}]}`)
+	refused := mei.want(400, "POST", portalPath+"/incidents", `{"shortDescription":"Help"}`)
+	if refused.at("error", "fields", "description") == nil {
+		t.Errorf("the refusal doesn't name the field: %v", refused.body)
+	}
+	mei.want(201, "POST", portalPath+"/incidents", `{"shortDescription":"Help","description":"The screen is black"}`)
 }
