@@ -4,3 +4,10 @@ Copyright 2026 The Servidora Authors
 This product is an independent clean-room implementation. It is not affiliated
 with or endorsed by ServiceNow. "ServiceNow" is a trademark of ServiceNow, Inc.
 and is used here only nominatively to describe compatibility.
+
+The server, sign-in, email, web shell, build and test foundation is adapted from
+Gidora (https://github.com/occupysaas/gidora), commit
+8fbdf5e2f5da44d9308af10e8fd3e19bff8441af, under the Apache License 2.0.
+
+The web app includes the font Glacial Indifference, under the SIL Open Font
+License 1.1: see web/src/assets/fonts/OFL.txt.

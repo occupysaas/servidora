@@ -9,3 +9,5 @@ What we chose where the sources leave it open, or where the choice shapes the pr
 | 3 | 2026-12-28 | F3 | A field name is used once from the top table of a family down to any table. Tables beside each other may use the same name. | A name then means one field in every record. |
 | 4 | 2026-12-28 | F3 | Record ids are 16 bytes, written as 32 hexadecimal digits. T3 confirms the form. | Imported records keep their ids. |
 | 5 | 2026-12-28 | F3 | F4 copies its skeleton from Gidora. | It serves one company and its foundation is separate from its issues. |
+| 6 | 2026-12-28 | F4 | The app shell is Gidora's. | Its dialogs and colours already follow the UI guidelines. [Design](../superpowers/specs/2026-12-28-f4-skeleton-design.md) |
+| 7 | 2026-12-28 | F4 | Servidora's own API is under `/api/servidora/1`. | `/api/now` is kept for what follows ServiceNow's public documentation. |
