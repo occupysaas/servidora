@@ -68,7 +68,7 @@ var (
 	msgIDPattern     = regexp.MustCompile(`<([^<>\s]+)>`)
 	watermarkPattern = regexp.MustCompile(`Ref:MSG-[0-9a-fA-F]{16}`)
 	scriptStyleRe    = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
-	blockBreakRe     = regexp.MustCompile(`(?i)</?(p|div|br|li|tr|h[1-6]|blockquote)[^>]*>`)
+	blockBreakRe     = regexp.MustCompile(`(?i)</?(p|div|br|li|tr|h[1-6])[^>]*>`)
 	htmlTagRe        = regexp.MustCompile(`<[^>]+>`)
 	wroteRe          = regexp.MustCompile(`(?i)^(on .+ wrote\s*:|am .+ schrieb .+:|le .+ a écrit\s*:|em .+ escreveu\s*:|.+ כתב(?:/ה|ה)?\s*:)$`)
 	wroteStartRe     = regexp.MustCompile(`(?i)^(on|am|le|em) .*\d`)
@@ -116,15 +116,14 @@ func Parse(raw []byte) (*Parsed, error) {
 	p.InReplyTo = extractMsgIDs(msg.Header.Get("In-Reply-To"))
 	p.References = extractMsgIDs(msg.Header.Get("References"))
 
-	var plainParts []string
-	var htmlParts []string
 	seenParts := 0
 
-	var walk func(ct, cte, disp string, r io.Reader, depth int) error
-	walk = func(ct, cte, disp string, r io.Reader, depth int) error {
+	// walk returns the text of a part, and whether it was plain.
+	var walk func(ct, cte, disp string, r io.Reader, depth int) (string, bool)
+	walk = func(ct, cte, disp string, r io.Reader, depth int) (string, bool) {
 		if depth > maxMIMEParsing {
 			p.SkippedAttachments++
-			return nil
+			return "", true
 		}
 		seenParts++
 		if ct == "" {
@@ -140,34 +139,47 @@ func Parse(raw []byte) (*Parsed, error) {
 		if strings.HasPrefix(mediaType, "multipart/") {
 			boundary := params["boundary"]
 			if boundary == "" {
-				return nil
+				return "", true
 			}
 			mr := multipart.NewReader(r, boundary)
+			var texts []string
+			allPlain := true
+			add := func(text string, plain bool) {
+				if text == "" {
+					return
+				}
+				// The same text in several forms: plain is best.
+				if mediaType == "multipart/alternative" && len(texts) > 0 {
+					if plain && !allPlain {
+						texts, allPlain = []string{text}, true
+					}
+					return
+				}
+				texts, allPlain = append(texts, text), allPlain && plain
+			}
+			done := func() (string, bool) { return strings.Join(texts, "\n\n"), allPlain }
 			for {
 				if seenParts >= maxMIMEParts {
 					p.SkippedAttachments++
-					return nil
+					return done()
 				}
 				part, err := mr.NextPart()
 				if errors.Is(err, io.EOF) {
 					break
 				}
 				if err != nil {
-					return nil
+					return done()
 				}
-				err = walk(
+				add(walk(
 					part.Header.Get("Content-Type"),
 					part.Header.Get("Content-Transfer-Encoding"),
 					part.Header.Get("Content-Disposition"),
 					part,
 					depth+1,
-				)
+				))
 				_ = part.Close()
-				if err != nil {
-					return err
-				}
 			}
-			return nil
+			return done()
 		}
 
 		decodedReader := decodeTransfer(cte, r)
@@ -182,19 +194,19 @@ func Parse(raw []byte) (*Parsed, error) {
 		if isAttachment {
 			if fileName == "" {
 				p.SkippedAttachments++
-				return nil
+				return "", true
 			}
 			if len(p.Attachments) >= maxAttachments {
 				p.SkippedAttachments++
-				return nil
+				return "", true
 			}
 			data, err := io.ReadAll(io.LimitReader(decodedReader, journal.MaxFileBytes+1))
 			if err != nil || len(data) == 0 || int64(len(data)) > journal.MaxFileBytes {
 				p.SkippedAttachments++
-				return nil
+				return "", true
 			}
 			p.Attachments = append(p.Attachments, AttachmentPart{FileName: fileName, Data: data})
-			return nil
+			return "", true
 		}
 
 		if mediaType == "text/plain" || mediaType == "text/html" {
@@ -204,35 +216,25 @@ func Parse(raw []byte) (*Parsed, error) {
 			}
 			rawBody, err := io.ReadAll(io.LimitReader(decodedReader, 2<<20))
 			if err != nil {
-				return nil
+				return "", true
 			}
 			text := sanitizeText(string(rawBody))
-			if mediaType == "text/plain" {
-				if text != "" {
-					plainParts = append(plainParts, text)
-				}
-			} else if text != "" {
-				htmlParts = append(htmlParts, htmlToText(text))
+			if mediaType == "text/html" {
+				return htmlToText(text), false
 			}
+			return text, true
 		}
-		return nil
+		return "", true
 	}
 
-	if err := walk(
+	text, _ := walk(
 		msg.Header.Get("Content-Type"),
 		msg.Header.Get("Content-Transfer-Encoding"),
 		msg.Header.Get("Content-Disposition"),
 		msg.Body,
 		0,
-	); err != nil {
-		return nil, err
-	}
-
-	if len(plainParts) > 0 {
-		p.Text = strings.TrimSpace(strings.Join(plainParts, "\n\n"))
-	} else if len(htmlParts) > 0 {
-		p.Text = strings.TrimSpace(strings.Join(htmlParts, "\n\n"))
-	}
+	)
+	p.Text = strings.TrimSpace(text)
 	p.ReplyText = stripQuotedReply(p.Text)
 	p.Watermark = findWatermark(msg.Header.Get("X-Servidora-Watermark"), p.Subject, p.Text)
 	return p, nil
@@ -326,12 +328,35 @@ func findWatermark(headerVal, subject, body string) string {
 	return ""
 }
 
+// htmlToText leaves the text, with quotes as in a plain message.
 func htmlToText(s string) string {
 	s = scriptStyleRe.ReplaceAllString(s, "")
-	s = blockBreakRe.ReplaceAllString(s, "\n")
-	s = htmlTagRe.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
-	return sanitizeText(s)
+	var out strings.Builder
+	depth, end := 0, 0
+	write := func(text string) {
+		text = html.UnescapeString(text)
+		if depth > 0 {
+			text = strings.ReplaceAll(text, "\n", "\n> ")
+		}
+		out.WriteString(text)
+	}
+	for _, at := range htmlTagRe.FindAllStringIndex(s, -1) {
+		write(s[end:at[0]])
+		end = at[1]
+		tag := strings.ToLower(s[at[0]:at[1]])
+		switch {
+		case strings.HasPrefix(tag, "<blockquote"):
+			depth++
+			write("\n")
+		case strings.HasPrefix(tag, "</blockquote"):
+			depth = max(0, depth-1)
+			write("\n")
+		case blockBreakRe.MatchString(tag):
+			write("\n")
+		}
+	}
+	write(s[end:])
+	return sanitizeText(out.String())
 }
 
 func sanitizeLine(s string) string {

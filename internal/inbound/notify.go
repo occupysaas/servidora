@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
@@ -23,14 +24,12 @@ const (
 	outboxMaxTries = 17 // about two days with exponential backoff
 )
 
-// task is what a notification can say about a record, and whom it is for.
+// task is whom a notification about a record can be for.
 type task struct {
-	id, class                  string
-	number, short, description string
-	state, priority            string
-	caller, opener, assignee   string // names
-	callerID, openerID         string // empty if inactive
-	assigneeID, groupID, group string
+	id, class, state    string
+	callerID, openerID  string // empty if inactive
+	assigned            bool   // to a person, active or not
+	assigneeID, groupID string
 }
 
 type emailTemplate struct {
@@ -68,20 +67,17 @@ func ensureWatermark(ctx context.Context, tx pgx.Tx, recordID string, tableID in
 func loadTask(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string) (*tables.Table, task, error) {
 	var class int
 	t := task{id: id}
-	err := tx.QueryRow(ctx, `SELECT t.class, coalesce(t.number, ''), coalesce(t.short_description, ''), coalesce(t.description, ''),
-			coalesce(t.state, ''), coalesce(t.priority, ''),
-			coalesce(u.name, ''), CASE WHEN u.active THEN replace(u.id::text, '-', '') ELSE '' END,
-			coalesce(o.name, ''), CASE WHEN o.active THEN replace(o.id::text, '-', '') ELSE '' END,
-			coalesce(a.name, ''), CASE WHEN a.active THEN replace(a.id::text, '-', '') ELSE '' END,
-			coalesce(replace(t.assignment_group::text, '-', ''), ''), coalesce(g.name, '')
+	err := tx.QueryRow(ctx, `SELECT t.class, coalesce(t.state, ''), t.assigned_to IS NOT NULL,
+			CASE WHEN u.active THEN replace(u.id::text, '-', '') ELSE '' END,
+			CASE WHEN o.active THEN replace(o.id::text, '-', '') ELSE '' END,
+			CASE WHEN a.active THEN replace(a.id::text, '-', '') ELSE '' END,
+			coalesce(replace(t.assignment_group::text, '-', ''), '')
 		FROM records.task t
 		LEFT JOIN records.incident i ON i.id = t.id
 		LEFT JOIN users u ON u.id = i.caller_id
 		LEFT JOIN users o ON o.id = t.opened_by
 		LEFT JOIN users a ON a.id = t.assigned_to
-		LEFT JOIN records.sys_user_group g ON g.id = t.assignment_group
-		WHERE t.id = $1::uuid FOR KEY SHARE OF t`, id).Scan(&class, &t.number, &t.short, &t.description, &t.state, &t.priority,
-		&t.caller, &t.callerID, &t.opener, &t.openerID, &t.assignee, &t.assigneeID, &t.groupID, &t.group)
+		WHERE t.id = $1::uuid FOR KEY SHARE OF t`, id).Scan(&class, &t.state, &t.assigned, &t.callerID, &t.openerID, &t.assigneeID, &t.groupID)
 	if err != nil {
 		return nil, t, err
 	}
@@ -91,19 +87,6 @@ func loadTask(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string) (*ta
 	}
 	t.class = own.Name
 	return own, t, nil
-}
-
-func choiceLabel(t *tables.Table, fieldName, val string) string {
-	f := t.Field(fieldName)
-	if f == nil {
-		return val
-	}
-	for _, o := range f.Choices {
-		if o.Value == val {
-			return o.Label
-		}
-	}
-	return val
 }
 
 func loadTemplate(ctx context.Context, tx pgx.Tx, event string) (emailTemplate, bool, error) {
@@ -179,7 +162,7 @@ func (s *Service) After(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *ta
 	}
 	if incident && (assigned || isNew) && cfg.NotifyOnAssign {
 		to := []string{about.assigneeID}
-		if about.assignee == "" && about.groupID != "" {
+		if !about.assigned && about.groupID != "" {
 			rows, err := tx.Query(ctx, "SELECT replace(user_id::text, '-', '') FROM records.sys_user_grmember WHERE group_id = $1::uuid AND user_id IS NOT NULL", about.groupID)
 			if err != nil {
 				return err
@@ -292,6 +275,14 @@ func DeliverOne(ctx context.Context, db *pgxpool.Pool, sender *mail.Sender, site
 	}
 	if err == nil {
 		message.ID = messageID
+		// Writing it can take long enough for another server to try as well.
+		var mine pgconn.CommandTag
+		mine, err = db.Exec(ctx, "UPDATE email_outbox SET next_at = greatest(next_at, now() + interval '2 minutes') WHERE id = $1 AND tries = $2 AND status = 'queued'", id, tries)
+		if err == nil && mine.RowsAffected() == 0 {
+			return true, nil
+		}
+	}
+	if err == nil {
 		err = sender.Send(ctx, message)
 	}
 	if err == nil {
@@ -323,7 +314,8 @@ func (s *Service) write(ctx context.Context, id, event, recipient, actor string,
 	if err != nil {
 		return m, err
 	}
-	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+	// One snapshot, so that the text and the right to read it belong together.
+	err = pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		cfg, err := loadSettingsTx(ctx, tx)
 		if err != nil {
 			return err
@@ -347,7 +339,7 @@ func (s *Service) write(ctx context.Context, id, event, recipient, actor string,
 		if err != nil {
 			return err
 		}
-		own, about, err := loadTask(ctx, tx, c, id)
+		own, _, err := loadTask(ctx, tx, c, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errSuppressed("The record doesn't exist any more.")
 		} else if err != nil {
@@ -358,12 +350,11 @@ func (s *Service) write(ctx context.Context, id, event, recipient, actor string,
 		} else if !yes {
 			return errSuppressed("The recipient can't read the record.")
 		}
-		// see leaves out what the recipient can't read.
-		see := func(field, value string) string {
-			if f := own.Field(field); f == nil || !p.Field(f, tables.Read) {
-				return ""
-			}
-			return value
+		// Like in the record itself: nothing that the recipient can't read there.
+		values, err := records.ReadValuesFor(ctx, tx, c, own, id, []string{"number", "short_description", "description", "state",
+			"priority", "caller_id", "opened_by", "assigned_to", "assignment_group"}, p)
+		if err != nil {
+			return err
 		}
 		comment := ""
 		if entry != 0 {
@@ -382,25 +373,14 @@ func (s *Service) write(ctx context.Context, id, event, recipient, actor string,
 		if err != nil {
 			return err
 		}
-		caller := see("opened_by", about.opener)
-		if about.caller != "" {
-			caller = see("caller_id", about.caller)
-		}
-		number, short := see("number", about.number), see("short_description", about.short)
 		link := s.recordLink(own.Name, id)
-		values := map[string]string{
-			"number":            number,
-			"short_description": short,
-			"description":       see("description", about.description),
-			"state":             see("state", choiceLabel(own, "state", about.state)),
-			"priority":          see("priority", choiceLabel(own, "priority", about.priority)),
-			"caller":            caller,
-			"assigned_to":       see("assigned_to", about.assignee),
-			"assignment_group":  see("assignment_group", about.group),
-			"comment":           comment,
-			"actor":             actor,
-			"link":              link,
-			"watermark":         watermark,
+		values["caller"] = values["caller_id"]
+		if values["caller"] == "" {
+			values["caller"] = values["opened_by"]
+		}
+		values["comment"], values["actor"], values["link"], values["watermark"] = comment, actor, link, watermark
+		for _, name := range mail.TemplatePlaceholders {
+			values[name] += "" // also what the recipient can't read has a place
 		}
 		replyTo := cfg.ReplyTo
 		if replyTo == "" {
@@ -408,7 +388,7 @@ func (s *Service) write(ctx context.Context, id, event, recipient, actor string,
 		}
 		m = mail.Message{
 			To: u.Email, Language: "en", Subject: mail.RenderSubject(tmpl.Subject, values), BodyText: mail.RenderTemplate(tmpl.Body, values),
-			Quote: comment, Title: strings.TrimSpace(number + " " + short), Link: link, Button: mail.Phrase{Key: "email.open"},
+			Quote: comment, Title: strings.TrimSpace(values["number"] + " " + values["short_description"]), Link: link, Button: mail.Phrase{Key: "email.open"},
 			ReplyTo: replyTo, Watermark: watermark, Thread: threadPrefix + id,
 		}
 		return nil
