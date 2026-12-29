@@ -90,7 +90,8 @@ test('incident dialog creates and displays linked Gidora issues', async ({ page 
   await checkPage(page)
 
   await dialog(page).getByRole('button', { name: 'Create Gidora issue' }).click()
-  await expect(dialog(page).getByRole('link', { name: 'OPS-1' })).toBeVisible()
-  await expect(dialog(page).getByText('In Progress')).toBeVisible()
+  const gidora = dialog(page).getByRole('region', { name: 'Gidora issues' })
+  await expect(gidora.getByRole('link', { name: 'OPS-1' })).toBeVisible()
+  await expect(gidora.getByText('In Progress', { exact: true })).toBeVisible()
   await checkPage(page)
 })

@@ -54,6 +54,7 @@ watch(() => `${props.table}/${props.id}`, load, { immediate: true })
 const visible = computed(() => !!loadProblem.value || !!state.value?.configured || (state.value?.issues.length ?? 0) > 0)
 
 // Create Gidora issue modal
+const headingId = useId()
 const createFormId = useId()
 const { busy: creating, problems, failure, reset, save } = useSave(createFormId, ['projectKey', 'issueType', 'summary', 'description'])
 const createOpen = ref(false)
@@ -181,9 +182,9 @@ async function confirmUnlink() {
 </script>
 
 <template>
-  <section v-if="visible" class="mb-6 rounded border border-hair p-4">
+  <section v-if="visible" :aria-labelledby="headingId" class="mb-6 rounded border border-hair p-4">
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <h3 class="text-lg font-bold">{{ t('gidora.issuesTitle') }}</h3>
+      <h3 :id="headingId" class="text-lg font-bold">{{ t('gidora.issuesTitle') }}</h3>
       <AppButton v-if="state?.canCreate" variant="primary" @click="openCreate">{{ t('gidora.createIssue') }}</AppButton>
     </div>
 
@@ -204,7 +205,7 @@ async function confirmUnlink() {
               :href="safeLink(issue.issueUrl)"
               target="_blank"
               rel="noopener noreferrer"
-              class="font-bold text-accent underline hover:text-accent-hover"
+              class="inline-flex min-h-6 items-center font-bold text-accent underline hover:text-accent-hover"
             >{{ issue.issueKey }}</a>
             <span v-else class="font-bold">{{ issue.issueKey }}</span>
             <span

@@ -190,12 +190,11 @@ async function disconnect() {
         <h2 class="mb-2 text-base">{{ t('gidora.webhookTitle') }}</h2>
         <p class="mb-4 text-sm text-muted">{{ t('gidora.webhookIntro') }}</p>
         <FormField :label="t('gidora.webhookUrl')">
-          <input
-            type="text"
+          <TextInput
+            :model-value="loaded.webhookUrl"
             readonly
-            :value="loaded.webhookUrl"
             dir="ltr"
-            class="block h-11 w-full rounded border border-hair bg-tag px-3 font-mono text-sm text-ink"
+            class="bg-tag font-mono text-sm"
             @focus="($event.target as HTMLInputElement).select()"
           />
         </FormField>
