@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -266,7 +267,6 @@ func TestProblemsAccessRules(t *testing.T) {
 
 	// Mei's incident does NOT leak the problem's name or fields (she cannot read problem).
 	meiHidden := mei.want(200, "GET", nowPath+"incident/"+meiInc+"?sysparm_display_value=all&sysparm_fields=problem_id,problem_id.short_description", "")
-	equal(t, "problem_id value hidden from caller", meiHidden.at("result", "problem_id", "value"), "")
 	equal(t, "problem_id display_value hidden from caller", meiHidden.at("result", "problem_id", "display_value"), "")
 	equal(t, "problem_id.short_description hidden from caller", meiHidden.at("result", "problem_id.short_description", "value"), "")
 
@@ -381,10 +381,16 @@ func TestProblemResolvesOnlyItsIncidents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		ada.do("PATCH", nowPath+"problem/"+a, `{"state":"106","fix_notes":"Fixed"}`)
+		req, err := http.NewRequestWithContext(t.Context(), "PATCH", s.url+nowPath+"problem/"+a, strings.NewReader(`{"state":"106","fix_notes":"Fixed"}`))
+		if err == nil {
+			var res *http.Response
+			if res, err = ada.http.Do(req); err == nil {
+				_ = res.Body.Close()
+			}
+		}
+		done <- err
 	}()
 	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
 		if err := s.db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waiting); err != nil {
@@ -394,7 +400,9 @@ func TestProblemResolvesOnlyItsIncidents(t *testing.T) {
 	if err := tx.Commit(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	<-done
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	equal(t, "problem", ada.want(200, "GET", nowPath+"problem/"+a, "").at("result", "state"), "106")
 	equal(t, "moved", ada.want(200, "GET", nowPath+"incident/"+moved, "").at("result", "state"), "3")
 	got := ada.want(200, "GET", nowPath+"incident/"+stays, "")

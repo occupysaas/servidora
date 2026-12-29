@@ -243,7 +243,8 @@ func linkedChanges(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, rfc st
 // linkable says whether the person can add a record of the table t for a problem.
 func linkable(t *tables.Table, p access.Person) bool {
 	all, some, _ := p.Records(t, tables.Create)
-	return (all || len(some) > 0) && p.Field(t.Field("problem_id"), tables.Write)
+	link := t.Field("problem_id")
+	return (all || len(some) > 0) && p.Field(link, tables.Read) && p.Field(link, tables.Write)
 }
 
 // shareWorkaround posts the problem's workaround to all open linked incidents
