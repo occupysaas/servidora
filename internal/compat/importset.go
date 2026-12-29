@@ -138,21 +138,24 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 				return err
 			}
 			if existsTop {
-				if t != top {
-					existsSub, err := records.WithID(ctx, tx, t, low)
-					if err != nil {
-						return err
-					}
-					if !existsSub {
-						return refusedRow{httpapi.Fail(http.StatusConflict, "This record exists in another table.")}
-					}
-				}
 				readable, err := records.Readable(ctx, tx, c, t.Name, low, p)
 				if err != nil {
 					return err
 				}
 				if !readable {
-					return refusedRow{httpapi.Fail(http.StatusForbidden, "You can't update this record.")}
+					// Which table it is in is only for people who can read it there.
+					elsewhere, err := records.Readable(ctx, tx, c, top.Name, low, p)
+					if err != nil {
+						return err
+					}
+					inTable, err := records.WithID(ctx, tx, t, low)
+					if err != nil {
+						return err
+					}
+					if elsewhere && !inTable {
+						return refusedRow{httpapi.Fail(http.StatusConflict, "This record exists in another table.")}
+					}
+					return refusedRow{httpapi.Fail(http.StatusForbidden, "You can't use this sys_id.")}
 				}
 				existingID = low
 			} else {
@@ -232,6 +235,12 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 		summary, err := records.Summary(ctx, tx, c, t, targetID, p)
 		if err != nil {
 			return err
+		}
+		// Like the Table API: of a record that they can't read, people only get the ID.
+		if readable, err := records.Readable(ctx, tx, c, t.Name, targetID, p); err != nil {
+			return err
+		} else if !readable {
+			summary.DisplayName, summary.DisplayValue = "sys_id", ""
 		}
 		var rowID string
 		if err := tx.QueryRow(ctx, `INSERT INTO compat_import_rows (import_set, table_id, target_id, status, display_name, display_value, created_by)

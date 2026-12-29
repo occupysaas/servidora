@@ -212,6 +212,45 @@ func TestWriteOnly(t *testing.T) {
 	equal(t, "a field that they can read", mei.want(200, "GET", nowPath+"job/"+id, "").at("result", "sys_mod_count"), "3")
 }
 
+// What someone can't write or read doesn't show in what they save.
+func TestSavingTellsNothing(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	ada.role("other")
+	ada.want(201, "POST", tablesPath, `{"name":"x_note","label":"Note","fields":[
+		{"name":"name","label":"Name","type":"text"},
+		{"name":"about","label":"About","type":"reference","table":"incident"}]}`)
+	ada.rules("x_note", `{"action":"read","condition":"name=Open"},{"action":"create"},{"action":"write"}`)
+	ada.rules("incident", `{"action":"read"},{"action":"create"},{"action":"write","field":"impact","role":"other"}`)
+
+	// Leaving out the default is for people who may write the field.
+	for _, empty := range []string{`""`, `null`} {
+		id := mei.add("incident", `{"short_description":"Mine","impact":`+empty+`}`)
+		equal(t, "impact", ada.want(200, "GET", nowPath+"incident/"+id, "").at("result", "impact"), "3")
+	}
+	mei.want(403, "POST", nowPath+"incident", `{"short_description":"Mine","impact":"1"}`)
+
+	// An import tells no more about a record than the Table API.
+	const imports = "/api/now/import/x_note"
+	row := mei.want(201, "POST", imports, `{"name":"Closed"}`)
+	equal(t, "status", row.at("result", 0, "status"), "inserted")
+	equal(t, "hidden name", row.at("result", 0, "display_value"), nil)
+	equal(t, "own name", mei.want(201, "POST", imports, `{"name":"Open"}`).at("result", 0, "display_value"), "Open")
+	hidden := ada.add("incident", `{"short_description":"Hidden"}`)
+	ada.rules("incident", `{"action":"read","role":"other"},{"action":"create"}`)
+	ada.rules("change_request", `{"action":"read","role":"other"},{"action":"create"}`)
+	refusal := func(table string) any {
+		t.Helper()
+		return mei.want(201, "POST", "/api/now/import/"+table, `{"sys_id":"`+hidden+`","short_description":"Mine"}`).at("result", 0, "error_message")
+	}
+	equal(t, "same answer", refusal("incident"), refusal("change_request"))
+
+	// Their own ID is only known to them as a person.
+	mei.want(400, "POST", nowPath+"x_note", `{"name":"Open","about":"`+s.mei+`"}`)
+	mei.want(201, "POST", nowPath+"incident", `{"short_description":"Mine","caller_id":"`+s.mei+`"}`)
+}
+
 func TestLinks(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)

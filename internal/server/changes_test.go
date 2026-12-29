@@ -141,6 +141,18 @@ func TestHiddenFieldsOfChanges(t *testing.T) {
 		equal(t, "clash "+key, hidden.at("clashes", 0, key), "")
 		equal(t, "task "+key, hidden.at("tasks", 0, key), "")
 	}
+	// The order of tasks doesn't tell which are done or when they are planned.
+	first := hidden.at("tasks", 0, "id").(string)
+	late := bo.add("change_task", `{"short_description":"Plug in","planned_start_date":"2027-01-02 11:00:00","change_request":"`+id+`"}`)
+	ada.want(200, "PATCH", nowPath+"change_task/"+first, `{"state":"3"}`)
+	equal(t, "open one first", cy.want(200, "GET", changesPath+"/"+id, "").at("tasks", 0, "id"), late)
+	hide("task", "active")
+	hide("change_task", "planned_start_date")
+	hidden = cy.want(200, "GET", changesPath+"/"+id, "")
+	equal(t, "by ID", hidden.at("tasks", 0, "id"), min(first, late))
+	for i := range 2 {
+		equal(t, "active", hidden.at("tasks", i, "active"), true)
+	}
 	hide("change_request", "start_date")
 	hide("change_task", "change_request")
 	hidden = cy.want(200, "GET", changesPath+"/"+id, "")

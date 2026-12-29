@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -376,6 +377,13 @@ func TestSLAOfOwnTasks(t *testing.T) {
 		t.Error("the request closed, but its target goes on")
 	}
 
+	// Several targets, to look at their order.
+	for i := range 4 {
+		ada.want(201, "POST", slaPath+"/definitions", fmt.Sprintf(`{"name":"Extra %d","table":"sc_request","targetType":"response","durationSeconds":%d,"stopCondition":"state=3"}`, i, 3000-600*i))
+	}
+	more := mei.want(201, "POST", requestsPath, `{"items":[{"item":"`+laptop+`","answers":{"why":"Mine broke","size":"s"}}]}`).at("id").(string)
+	equal(t, "soonest first", mei.want(200, "GET", slaPath+"/tasks/"+more, "").at("targets", 0, "name"), "Extra 3")
+
 	// Fields that Mei can't read are left out, and what follows from them.
 	ada.want(201, "POST", nowPath+"sys_user_role", `{"name":"keeper"}`)
 	rules := ada.want(200, "GET", tablesPath+"/task_sla/rules", "").at("rules").([]any)
@@ -393,5 +401,12 @@ func TestSLAOfOwnTasks(t *testing.T) {
 		default:
 			t.Errorf("Mei sees %s", name)
 		}
+	}
+	var order []string
+	for _, target := range mei.want(200, "GET", slaPath+"/tasks/"+more, "").at("targets").([]any) {
+		order = append(order, target.(map[string]any)["sys_id"].(string))
+	}
+	if len(order) != 5 || !slices.IsSorted(order) {
+		t.Errorf("the order tells which target ends first: %v", order)
 	}
 }

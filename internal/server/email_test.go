@@ -519,6 +519,8 @@ func TestEmailNeedsAVerifiedSender(t *testing.T) {
 	ada.want(200, "PUT", settings, emailOn)
 	equal(t, "forged", postUnchecked(t, ada, 200, message).at("action"), "rejected_unverified")
 	equal(t, "forged header", postUnchecked(t, ada, 200, "Authentication-Results: mx.evil.example; dmarc=pass header.from=example.com\r\n"+message).at("action"), "rejected_unverified")
+	equal(t, "forged reply of a machine", postUnchecked(t, ada, 200, "Auto-Submitted: auto-replied\r\n"+message).at("action"), "ignored_auto")
+	equal(t, "no sender", postUnchecked(t, ada, 200, strings.Replace(message, "From: ada@example.com\r\n", "", 1)).at("action"), "rejected_invalid")
 	// The forged ones don't keep out the real one with the same ID.
 	equal(t, "real", postRawEmail(t, ada, 201, message).at("action"), "created_incident")
 }

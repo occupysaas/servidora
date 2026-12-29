@@ -151,14 +151,16 @@ func tasks(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p acces
 	if !p.Field(t.Field(changeTable), tables.Read) {
 		return nil, nil // whose tasks they are
 	}
-	visible, args, err := records.Visible(c, taskTable, p, id, maxTasks+1)
+	// An order by fields that they can't read would tell what is in them.
+	active := p.Field(t.Field("active"), tables.Read)
+	visible, args, err := records.Visible(c, taskTable, p, id, maxTasks+1, active, p.Field(t.Field("planned_start_date"), tables.Read))
 	if err != nil {
 		return nil, err
 	}
 	// The open ones first, because the change waits for them.
 	rows, err := tx.Query(ctx, `SELECT replace(k.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''), coalesce(t.state, ''), t.active
 		FROM records.change_task k JOIN records.task t ON t.id = k.id WHERE k.change_request = $1::uuid AND k.id IN (`+visible+`)
-		ORDER BY t.active DESC, k.planned_start_date NULLS LAST, k.id LIMIT $2`, args...)
+		ORDER BY CASE WHEN $3 THEN t.active END DESC, CASE WHEN $4 THEN k.planned_start_date END NULLS LAST, k.id LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +169,7 @@ func tasks(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p acces
 		k := &all[i]
 		k.Number, k.Name = p.Shown(t, "number", k.Number), p.Shown(t, "short_description", k.Name)
 		k.State = p.Shown(t, "state", label(t, k.State))
+		k.Active = k.Active || !active
 	}
 	return all, err
 }
