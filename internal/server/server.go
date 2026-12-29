@@ -21,6 +21,7 @@ import (
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
+	"github.com/occupysaas/servidora/internal/rules"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -97,7 +98,14 @@ func routes(c Config) (*http.ServeMux, error) {
 		}
 		return about, changes.Describe(ctx, tx, c, task, &about)
 	}
-	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
+	saveRules := &rules.Service{
+		DB:             c.DB,
+		Tables:         catalog,
+		CheckCondition: records.CheckCondition,
+		CheckValue:     records.CheckValue,
+	}
+	saveRules.Routes(mux, accounts)
+	data := &records.Service{Tables: catalog, Auth: accounts, Rules: saveRules, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
 		"task": func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
 			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
 				return err

@@ -20,7 +20,7 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 	if err != nil {
 		return "", err
 	}
-	return insert(ctx, tx, c, t, ch, p)
+	return (&Service{}).insert(ctx, tx, c, t, ch, p)
 }
 
 // Change changes a record.
@@ -30,7 +30,7 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 	if err != nil {
 		return err
 	}
-	_, err = update(ctx, tx, c, t, id, ch, p)
+	_, err = (&Service{}).update(ctx, tx, c, t, id, ch, p)
 	return err
 }
 

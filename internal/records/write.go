@@ -18,6 +18,7 @@ import (
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
+	"github.com/occupysaas/servidora/internal/rules"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -276,8 +277,21 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 	return s, "", nil
 }
 
+// CheckValue validates a literal value for field f and returns an error message,
+// or "" if valid.
+func CheckValue(f *tables.Field, raw string) string {
+	val, msg := check(f, raw)
+	if msg != "" {
+		return msg
+	}
+	if inactive(f, val) {
+		return "This choice is no longer offered."
+	}
+	return ""
+}
+
 // insert adds a record and returns its ID.
-func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
+func (svc *Service) insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
 	if err := fits(t, ch); err != nil {
 		return "", err
 	}
@@ -304,6 +318,9 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			return "", explain(err, level)
 		}
 	}
+	if err := svc.applySaveRules(ctx, tx, c, t, id, p, true); err != nil {
+		return "", err
+	}
 	// The conditions of a rule are about the record as it would be.
 	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
 		return "", errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
@@ -314,6 +331,140 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		}
 	}
 	return id, write(ctx, tx, id, ch.entries, who)
+}
+
+func (svc *Service) applySaveRules(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, isNew bool) error {
+	if svc == nil || svc.Rules == nil {
+		return nil
+	}
+	all, err := svc.Rules.LoadActiveForChain(ctx, tx, c, t)
+	if err != nil || len(all) == 0 {
+		return err
+	}
+	event := rules.WhenUpdate
+	if isNew {
+		event = rules.WhenCreate
+	}
+
+	var active []rules.Rule
+	for _, rl := range all {
+		if rl.When == rules.WhenBoth || rl.When == event {
+			active = append(active, rl)
+		}
+	}
+	if len(active) == 0 {
+		return nil
+	}
+
+	matches := func(cond string) (bool, error) {
+		if cond == "" {
+			return true, nil
+		}
+		q, err := parse(cond)
+		if err != nil {
+			return false, err
+		}
+		b := newBuilder(c, t, p)
+		b.strict = true
+		w, err := b.where(q)
+		if err != nil {
+			return false, err
+		}
+		if w == "" {
+			return true, nil
+		}
+		var ok bool
+		sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND (" + w + "))"
+		if err := tx.QueryRow(ctx, sql, b.args...).Scan(&ok); err != nil {
+			return false, err
+		}
+		return ok, nil
+	}
+
+	resolveVal := func(f *tables.Field, raw string) (string, error) {
+		switch {
+		case raw == tables.DefaultNow && f.Type == tables.DateTime:
+			var now time.Time
+			if err := tx.QueryRow(ctx, "SELECT date_trunc('second', now())").Scan(&now); err != nil {
+				return "", err
+			}
+			return now.UTC().Format(time.RFC3339), nil
+		case raw == tables.DefaultMe && f.Type == tables.Reference && f.Table == "sys_user":
+			return p.ID, nil
+		default:
+			return raw, nil
+		}
+	}
+
+	isEmpty := func(f *tables.Field) (bool, error) {
+		var empty bool
+		expr := fieldSQL(f, "a")
+		var checkSQL string
+		if f.Type == tables.Text || f.Type == tables.Choice {
+			checkSQL = "(" + expr + " IS NULL OR " + expr + " = '')"
+		} else {
+			checkSQL = "(" + expr + " IS NULL)"
+		}
+		err := tx.QueryRow(ctx, "SELECT "+checkSQL+" FROM "+source(t, "a")+" WHERE a.id = $1::uuid", id).Scan(&empty)
+		return empty, err
+	}
+
+	// Pass 1: default & set rules in deterministic order.
+	for _, rl := range active {
+		if rl.Action != rules.ActionDefault && rl.Action != rules.ActionSet {
+			continue
+		}
+		ok, err := matches(rl.Condition)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		if rl.Action == rules.ActionDefault {
+			empty, err := isEmpty(rl.FieldRef)
+			if err != nil {
+				return err
+			}
+			if !empty {
+				continue
+			}
+		}
+		val, err := resolveVal(rl.FieldRef, rl.Value)
+		if err != nil {
+			return err
+		}
+		s := set{field: rl.FieldRef, value: &val}
+		if _, err := tx.Exec(ctx, "UPDATE "+rl.FieldRef.Owner().SQL()+" SET "+rl.FieldRef.Column()+" = "+s.sql("$2")+" WHERE id = $1::uuid", id, val); err != nil {
+			return explain(err, rl.FieldRef.Owner())
+		}
+	}
+
+	// Pass 2: require rules evaluated against the post-default/set record state.
+	missing := map[string]string{}
+	for _, rl := range active {
+		if rl.Action != rules.ActionRequire {
+			continue
+		}
+		ok, err := matches(rl.Condition)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+		empty, err := isEmpty(rl.FieldRef)
+		if err != nil {
+			return err
+		}
+		if empty {
+			missing[rl.FieldRef.Name] = "Enter a value."
+		}
+	}
+	if len(missing) > 0 {
+		return httpapi.Invalid(missing)
+	}
+	return nil
 }
 
 // of is what the change writes to the columns of one table.
@@ -344,7 +495,7 @@ const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 // update changes a record. If nothing is different, the record stays as it is,
 // with the same person and time of its last change. It returns the fields that
 // were.
-func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
+func (svc *Service) update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
 	who := p.Email
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
 		return nil, err
@@ -439,6 +590,9 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		if err := logged(ctx, tx, c, t, []string{id}, history.RecordChanged, changed.values(), who); err != nil {
 			return nil, err
 		}
+	}
+	if err := svc.applySaveRules(ctx, tx, c, t, id, p, false); err != nil {
+		return nil, err
 	}
 	for _, s := range changed.sets {
 		if s.field.Name == "name" && s.field.Owner().Name == "sys_user_role" {
