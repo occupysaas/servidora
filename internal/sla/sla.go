@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,20 +48,23 @@ type Definition struct {
 	CancelCondition string `json:"cancelCondition,omitempty"`
 	Active          bool   `json:"active"`
 	Position        int    `json:"position"`
+
+	tableID int
 }
 
 // TaskTarget is the live representation of one attached task_sla record for a task.
 type TaskTarget struct {
-	ID              string `json:"sys_id"`
-	TaskID          string `json:"task"`
-	DefinitionID    string `json:"definitionId,omitempty"`
-	Name            string `json:"name"`
-	TargetType      string `json:"targetType"`
-	DurationSeconds int64  `json:"targetDurationSeconds"`
-	WarningPercent  int    `json:"warningPercent"`
+	ID           string `json:"sys_id"`
+	TaskID       string `json:"task"`
+	DefinitionID string `json:"definitionId,omitempty"`
+	// What the person may not read is left out.
+	Name            string `json:"name,omitempty"`
+	TargetType      string `json:"targetType,omitempty"`
+	DurationSeconds int64  `json:"targetDurationSeconds,omitempty"`
+	WarningPercent  int    `json:"warningPercent,omitempty"`
 	ScheduleName    string `json:"scheduleName,omitempty"`
-	Timezone        string `json:"timezone"`
-	LiveStatus
+	Timezone        string `json:"timezone,omitempty"`
+	*LiveStatus
 }
 
 // Service manages SLA schedules, definitions, attachment, evaluation, and refresh.
@@ -77,15 +81,6 @@ func (s *Service) now() time.Time {
 		return s.Now().UTC().Truncate(time.Second)
 	}
 	return time.Now().UTC().Truncate(time.Second)
-}
-
-// Changed runs inside the transaction of a task create/update to advance
-// existing targets and attach newly matching definitions.
-func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
-	if !isNew && len(fields) == 0 {
-		return nil
-	}
-	return s.Evaluate(ctx, tx, c, id, p)
 }
 
 // TaskSLAChanged refuses direct Table API creates or edits to task_sla records.
@@ -156,6 +151,20 @@ func (s *Service) Evaluate(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ta
 		return records.MatchesCondition(ctx, tx, c, own, taskID, cond, p)
 	}
 
+	// matches says whether a definition starts on the task, and starts paused.
+	matches := func(def Definition) (fits, paused bool, err error) {
+		if fits, err = condMatches(def.StartCondition, true); err != nil || !fits {
+			return false, false, err
+		}
+		for _, end := range []string{def.CancelCondition, def.StopCondition} {
+			if ended, err := condMatches(end, false); err != nil || ended {
+				return false, false, err
+			}
+		}
+		paused, err = condMatches(def.PauseCondition, false)
+		return err == nil, paused, err
+	}
+
 	stillActiveDef := map[string]bool{}
 	for _, r := range existing {
 		var snap Snapshot
@@ -205,36 +214,36 @@ func (s *Service) Evaluate(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ta
 		if stillActiveDef[def.ID] {
 			continue
 		}
-		startMatch, err := condMatches(def.StartCondition, true)
-		if err != nil || !startMatch {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		cancelMatch, err := condMatches(def.CancelCondition, false)
-		if err != nil || cancelMatch {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		stopMatch, err := condMatches(def.StopCondition, false)
-		if err != nil || stopMatch {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		pauseMatch, err := condMatches(def.PauseCondition, false)
+		// Nobody changes the definition or its schedule from here on. If someone just
+		// did, what counts is how it is now.
+		fits, paused, err := matches(def)
 		if err != nil {
 			return err
 		}
+		if !fits {
+			continue
+		}
+		latest, err := loadDefinitionTx(ctx, tx, def.ID, "FOR SHARE OF d")
+		if err != nil {
+			return err
+		}
+		if latest == nil || !latest.Active || !slices.Contains(tableIDs, latest.tableID) {
+			continue
+		}
+		def = *latest
+		if fits, paused, err = matches(def); err != nil {
+			return err
+		}
+		if !fits {
+			continue
+		}
 		var sched *Schedule
 		if def.ScheduleID != "" {
-			sched, err = loadScheduleTx(ctx, tx, def.ScheduleID)
-			if err != nil {
+			if sched, err = loadScheduleTx(ctx, tx, def.ScheduleID, "FOR SHARE"); err != nil {
 				return err
+			}
+			if sched == nil {
+				return fmt.Errorf("the schedule of service level target %s is gone", def.ID)
 			}
 		}
 		snap := Snapshot{
@@ -247,7 +256,7 @@ func (s *Service) Evaluate(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ta
 			CancelCondition: def.CancelCondition,
 			Schedule:        sched,
 		}
-		st, err := Attach(snap, now, pauseMatch)
+		st, err := Attach(snap, now, paused)
 		if err != nil {
 			return err
 		}
@@ -439,9 +448,11 @@ func loadActiveDefinitions(ctx context.Context, tx pgx.Tx, tableIDs []int) ([]De
 	return out, rows.Err()
 }
 
-func loadScheduleTx(ctx context.Context, tx pgx.Tx, id string) (*Schedule, error) {
+// loadScheduleTx reads a schedule with its hours and holidays. Unless tx sees a
+// single moment, lock is needed to get all parts as they were at the same time.
+func loadScheduleTx(ctx context.Context, tx pgx.Tx, id, lock string) (*Schedule, error) {
 	var s Schedule
-	err := tx.QueryRow(ctx, `SELECT replace(id::text, '-', ''), name, timezone FROM sla_schedules WHERE id = $1::uuid`, id).
+	err := tx.QueryRow(ctx, `SELECT replace(id::text, '-', ''), name, timezone FROM sla_schedules WHERE id = $1::uuid `+lock, id).
 		Scan(&s.ID, &s.Name, &s.Timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

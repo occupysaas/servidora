@@ -101,6 +101,13 @@ Conditions (`start_condition`, `pause_condition`, `stop_condition`,
   active targets that have crossed warning or breach, and
   `GET /api/servidora/1/sla/tasks/{id}` projects live values at `Now()`.
 
+Tasks that Servidora makes or changes itself, such as those of a request or a
+cancelled change, are evaluated the same way: `tables.Service.After` runs after
+every change of a record.
+
+A target that wouldn't end within 20 years, because its schedule is hardly ever
+open, is refused when the target or the schedule is saved.
+
 ### Access
 
 - Only administrators manage schedules (`/api/servidora/1/sla/schedules`) and
@@ -108,7 +115,10 @@ Conditions (`start_condition`, `pause_condition`, `stop_condition`,
 - Agents can read all `task_sla` records; other signed-in users can read
   `task_sla` records for tasks they opened (`task.opened_by=javascript:gs.getUserID()`).
 - `GET /api/servidora/1/sla/tasks/{id}` returns `404` if the caller cannot read
-  the task (never revealing whether a task exists).
+  the task (never revealing whether a task exists). It follows the read rules of
+  the fields of `task_sla`: names and time zones are left out one by one, and how
+  far a target is comes only if all its fields may be read, because each follows
+  from the others.
 
 ## Checks
 

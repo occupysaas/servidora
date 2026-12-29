@@ -19,12 +19,14 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/sla"
+	"github.com/occupysaas/servidora/internal/sophidora"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -41,6 +43,12 @@ type Config struct {
 	OIDC auth.OIDCConfig
 	// Proxies are the networks of proxies whose X-Forwarded-For is true.
 	Proxies []netip.Prefix
+	// Sophidora configures optional Sophidora wiki integration.
+	Sophidora sophidora.Config
+	// SophidoraClient overrides the HTTP client created from Sophidora, for tests.
+	SophidoraClient sophidora.API
+	// GidoraNetworks are extra private networks allowed for outbound Gidora calls.
+	GidoraNetworks gidora.Networks
 	// Now overrides the clock for service level target calculations in tests.
 	Now func() time.Time
 }
@@ -91,14 +99,17 @@ func routes(c Config) (*http.ServeMux, error) {
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	targets := &sla.Service{DB: c.DB, Tables: catalog, Auth: accounts, Now: c.Now}
+	catalog.After = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, _ []string, _ bool, who any) error {
+		if t.Chain()[0].Name != "task" {
+			return nil
+		}
+		return targets.Evaluate(ctx, tx, c, id, who.(access.Person))
+	}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
 		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
 			return err
 		}
-		if err := planned.Settled(ctx, tx, c, task, approved, p); err != nil {
-			return err
-		}
-		return targets.Evaluate(ctx, tx, c, task, p)
+		return planned.Settled(ctx, tx, c, task, approved, p)
 	}
 	answers.Describe = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (approvals.Subject, error) {
 		about, err := asked.Describe(ctx, tx, task)
@@ -112,10 +123,7 @@ func routes(c Config) (*http.ServeMux, error) {
 			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
 				return err
 			}
-			if err := planned.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
-				return err
-			}
-			return targets.Changed(ctx, tx, c, id, fields, isNew, p)
+			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
 		"task_sla":             targets.TaskSLAChanged,
@@ -130,6 +138,29 @@ func routes(c Config) (*http.ServeMux, error) {
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
+	wikiClient := c.SophidoraClient
+	wikiCfg := c.Sophidora
+	if wikiClient == nil && wikiCfg.Configured() {
+		var err error
+		wikiCfg, err = wikiCfg.Validate()
+		if err != nil {
+			return nil, err
+		}
+		wikiClient, err = sophidora.NewClient(wikiCfg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	(&sophidora.Service{
+		DB:           c.DB,
+		Tables:       catalog,
+		Auth:         accounts,
+		Client:       wikiClient,
+		BaseURL:      strings.TrimSuffix(strings.TrimSpace(wikiCfg.URL), "/"),
+		DefaultSpace: strings.TrimSpace(wikiCfg.DefaultSpace),
+		Origin:       accounts.Origin,
+	}).Routes(mux)
+	(&gidora.Service{DB: c.DB, Tables: catalog, Auth: accounts, URL: c.URL, Networks: c.GidoraNetworks}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {

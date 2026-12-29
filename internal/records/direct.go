@@ -22,8 +22,19 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 		return "", err
 	}
 	ch.own = true
-	id, _, err := insert(ctx, tx, c, t, ch, p)
-	return id, err
+	id, changed, err := insert(ctx, tx, c, t, ch, p)
+	if err != nil {
+		return "", err
+	}
+	return id, after(ctx, tx, c, t, id, changed, true, p)
+}
+
+// after goes on with what follows from every change, also from Servidora's own.
+func after(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, fields []string, isNew bool, p access.Person) error {
+	if c.After == nil || !isNew && len(fields) == 0 {
+		return nil
+	}
+	return c.After(ctx, tx, c, t, id, fields, isNew, p)
 }
 
 // Change changes a record.
@@ -34,8 +45,11 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 		return err
 	}
 	ch.own = true
-	_, err = update(ctx, tx, c, t, id, ch, p)
-	return err
+	changed, err := update(ctx, tx, c, t, id, ch, p)
+	if err != nil {
+		return err
+	}
+	return after(ctx, tx, c, t, id, changed, false, p)
 }
 
 // Save does what a request to the Table API does: it adds a record if id is
@@ -67,6 +81,9 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	}
 	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
 		err = follow(ctx, tx, c, id, changed, isNew, p)
+	}
+	if err == nil {
+		err = after(ctx, tx, c, t, id, changed, isNew, p)
 	}
 	return id, err
 }
