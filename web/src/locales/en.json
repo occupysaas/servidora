@@ -77,6 +77,8 @@
   "change.goesOn": "Goes on",
   "change.more": "{n} more",
   "change.moreClashes": "There are more.",
+  "change.moreOn": "{n} more on {day}",
+  "change.moreTasks": "There are more. “Related records” has all of them.",
   "change.new": "New change",
   "change.newTask": "New task",
   "change.next": "Next month",

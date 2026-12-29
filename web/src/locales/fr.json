@@ -77,6 +77,8 @@
   "change.goesOn": "Se poursuit",
   "change.more": "{n} de plus",
   "change.moreClashes": "Il y en a d’autres.",
+  "change.moreOn": "{n} de plus le {day}",
+  "change.moreTasks": "Il y en a d’autres. « Enregistrements liés » les montre tous.",
   "change.new": "Nouveau changement",
   "change.newTask": "Nouvelle tâche",
   "change.next": "Mois suivant",

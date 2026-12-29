@@ -78,11 +78,16 @@ func text(column string) string {
 // load reads a change that nobody else changes from now on. It is nil if the
 // task isn't a change.
 func load(ctx context.Context, tx pgx.Tx, id string) (*change, error) {
+	// First the lock, because a query that waits for it can see older values of
+	// the other table.
+	if _, err := tx.Exec(ctx, "SELECT FROM records.task WHERE id = $1::uuid FOR NO KEY UPDATE", id); err != nil {
+		return nil, err
+	}
 	var g change
 	err := tx.QueryRow(ctx, `SELECT c.stage, coalesce(t.state, ''), coalesce(c.type, ''), `+text("c.standard_change_template")+`, `+text("t.assignment_group")+`, coalesce(c.risk, ''),
 		`+text("t.opened_by")+`, `+text("c.requested_by")+`, coalesce(c.close_code, ''), coalesce(c.close_notes, ''),
 		coalesce(t.short_description, ''), coalesce(c.implementation_plan, ''), coalesce(c.backout_plan, ''), t.active, c.start_date, c.end_date, c.work_start, c.work_end, t.closed_at
-		FROM records.change_request c JOIN records.task t ON t.id = c.id WHERE c.id = $1::uuid FOR NO KEY UPDATE OF t`, id).
+		FROM records.change_request c JOIN records.task t ON t.id = c.id WHERE c.id = $1::uuid`, id).
 		Scan(&g.stage, &g.state, &g.kind, &g.template, &g.group, &g.risk, &g.openedBy, &g.requestedBy, &g.closeCode, &g.notes,
 			&g.title, &g.implementation, &g.backout, &g.active, &g.start, &g.end, &g.workStart, &g.workEnd, &g.closedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -123,6 +128,11 @@ func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id 
 	}
 	if g.state != g.stage {
 		return s.move(ctx, tx, c, id, g, p)
+	}
+	if g.state == done {
+		if err := g.result(); err != nil {
+			return err
+		}
 	}
 	if ended := g.state == done || g.state == cancelled; g.active == ended {
 		return conflict("Change the state instead of Active.")
@@ -187,7 +197,8 @@ func (s *Service) move(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id str
 		}
 		return conflict("The change can't go to this state from the one that it has.")
 	}
-	if g.stage == planned && g.state != cancelled {
+	// Also after the approval, because the group can be deleted by then.
+	if (g.stage == planned || g.stage == scheduled) && g.state != planned && g.state != cancelled {
 		if err := g.ready(); err != nil {
 			return err
 		}
@@ -210,15 +221,10 @@ func (s *Service) move(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id str
 		if open {
 			return conflict("Close the tasks of the change first.")
 		}
-		if g.state == done && (g.closeCode == "" || strings.TrimSpace(g.notes) == "") {
-			wrong := map[string]string{}
-			if g.closeCode == "" {
-				wrong["close_code"] = "Say how it went."
+		if g.state == done {
+			if err := g.result(); err != nil {
+				return err
 			}
-			if strings.TrimSpace(g.notes) == "" {
-				wrong["close_notes"] = "Say how it went."
-			}
-			return httpapi.Invalid(wrong)
 		}
 	}
 	return s.enter(ctx, tx, c, id, g, g.state, p)
@@ -246,10 +252,25 @@ func (g *change) ready() error {
 	return nil
 }
 
+// result says what is missing of how a closed change went.
+func (g *change) result() error {
+	wrong := map[string]string{}
+	if g.closeCode == "" {
+		wrong["close_code"] = "Say how it went."
+	}
+	if strings.TrimSpace(g.notes) == "" {
+		wrong["close_notes"] = "Say how it went."
+	}
+	if len(wrong) > 0 {
+		return httpapi.Invalid(wrong)
+	}
+	return nil
+}
+
 // enter gives a change a state with everything that belongs to it.
 func (s *Service) enter(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, g *change, state string, p access.Person) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	values := map[string]any{"state": state}
+	values := map[string]any{"state": state, "active": "true"}
 	if state == done || state == cancelled {
 		values["active"], values["closed_at"], values["closed_by"] = "false", now, p.ID
 	}

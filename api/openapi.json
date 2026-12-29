@@ -6067,6 +6067,7 @@
           "next",
           "approvals",
           "tasks",
+          "moreTasks",
           "clashes",
           "more"
         ],
@@ -6128,7 +6129,12 @@
                   "type": "boolean"
                 }
               }
-            }
+            },
+            "description": "At most 100, the open ones first."
+          },
+          "moreTasks": {
+            "type": "boolean",
+            "description": "Whether there are more tasks than these."
           },
           "clashes": {
             "type": "array",

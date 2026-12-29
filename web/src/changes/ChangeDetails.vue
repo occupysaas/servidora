@@ -98,6 +98,7 @@ async function addTask() {
         <bdi :class="task.active ? 'font-bold' : 'text-muted'">{{ task.state }}</bdi>
       </li>
     </ul>
+    <p v-if="change.moreTasks" class="text-muted">{{ t('change.moreTasks') }}</p>
     <template v-if="change.clashes.length">
       <h3 class="mt-4 font-bold">{{ t('change.clashes') }}</h3>
       <p class="text-muted">{{ t('change.clashesText') }}<template v-if="change.more"> {{ t('change.moreClashes') }}</template></p>

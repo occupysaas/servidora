@@ -77,6 +77,8 @@
   "change.goesOn": "Continua",
   "change.more": "mais {n}",
   "change.moreClashes": "Há mais.",
+  "change.moreOn": "mais {n} em {day}",
+  "change.moreTasks": "Há mais. “Registros relacionados” mostra todas.",
   "change.new": "Nova mudança",
   "change.newTask": "Nova tarefa",
   "change.next": "Próximo mês",

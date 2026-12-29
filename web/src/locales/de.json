@@ -77,6 +77,8 @@
   "change.goesOn": "Dauert an",
   "change.more": "{n} weitere",
   "change.moreClashes": "Es gibt noch mehr.",
+  "change.moreOn": "{n} weitere am {day}",
+  "change.moreTasks": "Es gibt noch mehr. Unter „Zugehörige Datensätze“ stehen alle.",
   "change.new": "Neue Änderung",
   "change.newTask": "Neue Aufgabe",
   "change.next": "Nächster Monat",

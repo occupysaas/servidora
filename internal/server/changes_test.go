@@ -9,6 +9,7 @@ import (
 const (
 	changesPath = "/api/servidora/1/changes"
 	chg         = nowPath + "change_request/"
+	maxShown    = 50 // clashes in one answer
 )
 
 // network has two agents of one group, and Mei, who isn't one.
@@ -77,6 +78,44 @@ func TestNormalChange(t *testing.T) {
 	equal(t, "started", end.at("result", "work_start") != "", true)
 	equal(t, "nothing more to choose", len(bo.want(200, "GET", changesPath+"/"+id, "").at("next").([]any)), 0)
 	bo.want(409, "PATCH", chg+id, `{"state":"-5"}`)
+	bo.want(400, "PATCH", chg+id, `{"close_notes":""}`)
+	bo.want(200, "PATCH", chg+id, `{"close_notes":"Works well"}`)
+}
+
+// What someone may not see is left out before the list ends.
+func TestHiddenClashes(t *testing.T) {
+	t.Parallel()
+	s, _, bo, _, group := network(t)
+	mei := s.signIn("mei@example.com")
+	add := func(more string) string {
+		return bo.add("change_request", strings.TrimSuffix(planOf(group, "2027-01-02 10:00:00", "2027-01-02 12:00:00"), "}")+more+"}")
+	}
+	hers := `,"opened_by":"` + s.mei + `"`
+	id := add(hers)
+	for range maxShown + 1 {
+		add("")
+	}
+	seen := add(hers)
+	found := mei.want(200, "GET", changesPath+"/"+id, "")
+	equal(t, "one", len(found.at("clashes").([]any)), 1)
+	equal(t, "hers", found.at("clashes", 0, "id"), seen)
+	equal(t, "no more", found.at("more"), false)
+	all := bo.want(200, "GET", changesPath+"/"+id, "")
+	equal(t, "full", len(all.at("clashes").([]any)), maxShown)
+	equal(t, "more", all.at("more"), true)
+}
+
+// An approved change without its group can't start.
+func TestChangeLosesGroup(t *testing.T) {
+	t.Parallel()
+	_, ada, bo, _, group := network(t)
+	template := ada.add("standard_change_template", `{"name":"Restart","implementation_plan":"Press the button","backout_plan":"Press it again"}`)
+	id := bo.add("change_request", strings.TrimSuffix(planOf(group, "2027-01-02 10:00:00", "2027-01-02 12:00:00"), "}")+`,"type":"standard","standard_change_template":"`+template+`"}`)
+	bo.want(200, "PATCH", chg+id, `{"state":"-2","active":"false"}`)
+	equal(t, "still active", bo.want(200, "GET", chg+id, "").at("result", "active"), "true")
+	ada.want(204, "DELETE", nowPath+"sys_user_group/"+group, "")
+	bo.want(400, "PATCH", chg+id, `{"state":"-1"}`)
+	bo.want(200, "PATCH", chg+id, `{"state":"-5"}`)
 }
 
 func TestOtherChanges(t *testing.T) {

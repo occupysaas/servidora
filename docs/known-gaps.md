@@ -52,3 +52,4 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | H1 | A change that repeats has to be made each time. | Standard changes take their plan from a template. |
 | H1 | The states of changes can't be edited in the administration. Neither can choices that a table has of its own for a field that it inherits. | |
 | H1 | Programs that count on ServiceNow's values for risk, type and result may need other ones. | The labels are the usual ones. X3 checks the values. |
+| H1 | If a group is deleted, it disappears from changes that were approved with it. | They can't start without a group. Make groups inactive, or set the change back to New. |

@@ -90,12 +90,8 @@ func routes(c Config) (*http.ServeMux, error) {
 		}
 		return planned.Settled(ctx, tx, c, task, approved, p)
 	}
-	answers.Describe = func(ctx context.Context, tx pgx.Tx, task string) (approvals.Subject, error) {
+	answers.Describe = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (approvals.Subject, error) {
 		about, err := asked.Describe(ctx, tx, task)
-		if err != nil {
-			return about, err
-		}
-		c, err := catalog.Load(ctx)
 		if err != nil {
 			return about, err
 		}

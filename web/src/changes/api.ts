@@ -10,6 +10,7 @@ export interface Change {
   next: { state: string; label: string }[]
   approvals: { name: string; state: State; reason?: string }[]
   tasks: { id: string; number: string; name: string; state: string; active: boolean }[]
+  moreTasks: boolean
   clashes: Clash[]
   more: boolean
 }

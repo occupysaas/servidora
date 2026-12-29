@@ -11,6 +11,7 @@ import AppButton from '../ui/AppButton.vue'
 import AppDialog from '../ui/AppDialog.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import LoadingSpinner from '../ui/LoadingSpinner.vue'
+import PageControl from '../ui/PageControl.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import { getPlanned, getSettings, most, setSettings, type Planned } from './api'
 import { daysOf, isMonth, monthAfter, nameOf, on } from './month'
@@ -43,8 +44,11 @@ async function load() {
   running?.abort()
   const { signal } = (running = new AbortController())
   problem.value = ''
-  const last = days.value.at(-1)!
-  const { data, error } = await getPlanned(days.value[0]!, new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1), signal)
+  const after = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+  const own = days.value.filter(inMonth)
+  let { data, error } = await getPlanned(days.value[0]!, after(days.value.at(-1)!), signal)
+  // The month itself matters more than the days around it.
+  if (data && data.length >= most) ({ data, error } = await getPlanned(own[0]!, after(own.at(-1)!), signal))
   if (signal.aborted) return
   if (data) found.value = data
   else problem.value = error?.message ?? t('error.text')
@@ -59,6 +63,10 @@ const busy = computed(() => cells.value.filter(({ day, changes }) => inMonth(day
 
 const link = (change: Planned) => `/records/change_request?open=change_request/${change.id}`
 const opened = ref<Date>()
+const size = 100
+const page = ref(1)
+watch(opened, () => (page.value = 1))
+const listed = computed(() => (opened.value ? on(found.value ?? [], opened.value) : []))
 const listing = computed({ get: () => !!opened.value, set: (is) => { if (!is) opened.value = undefined } })
 
 const form = ref<Form>()
@@ -106,7 +114,7 @@ async function choose() {
               <p class="mb-1 px-1" :class="{ 'text-muted': !inMonth(day), 'font-bold': inMonth(day) }"><time :datetime="`${nameOf(day)}-${String(day.getDate()).padStart(2, '0')}`" :aria-current="day.toDateString() === today.toDateString() ? 'date' : undefined" class="aria-[current=date]:rounded aria-[current=date]:bg-selected aria-[current=date]:px-2 aria-[current=date]:text-selected-ink">{{ n(day.getDate()) }}</time></p>
               <ul v-if="changes.length" class="grid grid-cols-[minmax(0,1fr)] gap-1">
                 <li v-for="change in changes.slice(0, inDay)" :key="change.id"><RouterLink :to="link(change)" class="flex min-h-6 items-center gap-1 rounded bg-tag px-1 text-sm hover:underline"><span class="shrink-0 text-muted rtl:data-on:-scale-x-100" :data-on="change.start < day || undefined" :aria-hidden="change.start < day">{{ change.start < day ? '→' : time(change, day) }}</span><span v-if="change.start < day" class="sr-only">{{ time(change, day) }}</span><span dir="auto" class="min-w-0 truncate">{{ change.name || change.number }}</span></RouterLink></li>
-                <li v-if="changes.length > inDay"><button type="button" class="min-h-6 cursor-pointer px-1 text-sm font-bold text-accent underline hover:text-accent-hover" @click="opened = day">{{ t('change.more', { n: n(changes.length - inDay) }) }}</button></li>
+                <li v-if="changes.length > inDay"><button type="button" class="min-h-6 cursor-pointer px-1 text-sm font-bold text-accent underline hover:text-accent-hover" :aria-label="t('change.moreOn', { n: n(changes.length - inDay), day: whole.format(day) })" @click="opened = day">{{ t('change.more', { n: n(changes.length - inDay) }) }}</button></li>
               </ul>
             </td>
           </tr>
@@ -120,14 +128,15 @@ async function choose() {
         <ul class="grid gap-2">
           <li v-for="change in changes.slice(0, inDay)" :key="change.id"><RouterLink :to="link(change)" class="block rounded border border-hair px-4 py-3 wrap-anywhere"><span class="text-muted">{{ time(change, day) }}, <bdi>{{ change.state }}</bdi></span><span class="block font-bold"><bdi>{{ change.name || change.number }}</bdi></span></RouterLink></li>
         </ul>
-        <AppButton v-if="changes.length > inDay" class="mt-2" @click="opened = day">{{ t('change.more', { n: n(changes.length - inDay) }) }}</AppButton>
+        <AppButton v-if="changes.length > inDay" class="mt-2" :aria-label="t('change.moreOn', { n: n(changes.length - inDay), day: whole.format(day) })" @click="opened = day">{{ t('change.more', { n: n(changes.length - inDay) }) }}</AppButton>
       </section>
     </div>
   </template>
   <AppDialog v-model:open="listing" wide :title="opened ? t('change.onDay', { day: whole.format(opened) }) : ''">
     <ul v-if="opened">
-      <li v-for="change in on(found ?? [], opened).slice(0, 100)" :key="change.id" class="border-b border-hair"><RouterLink :to="link(change)" class="flex min-h-11 flex-wrap items-center gap-x-4 py-1 wrap-anywhere hover:underline"><span class="text-muted">{{ time(change, opened) }}</span><bdi class="grow font-bold">{{ change.name || change.number }}</bdi><bdi>{{ change.state }}</bdi></RouterLink></li>
+      <li v-for="change in listed.slice(page * size - size, page * size)" :key="change.id" class="border-b border-hair"><RouterLink :to="link(change)" class="flex min-h-11 flex-wrap items-center gap-x-4 py-1 wrap-anywhere hover:underline"><span class="text-muted">{{ time(change, opened) }}</span><bdi class="grow font-bold">{{ change.name || change.number }}</bdi><bdi>{{ change.state }}</bdi></RouterLink></li>
     </ul>
+    <PageControl v-if="listed.length > size" v-model="page" :size="size" :total="listed.length" />
   </AppDialog>
   <RecordEditor v-if="form" v-model:open="adding" :form="form" @saved="(id) => router.push(`/records/change_request?open=change_request/${id}`)" />
   <RuleDialog v-model:open="ruling" :rule="rule" :text="t('change.whoText')" :nobody="t('change.administrators')" :send="setSettings" />

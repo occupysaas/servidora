@@ -112,7 +112,7 @@ type view struct {
 	CanAnswer bool `json:"canAnswer"`
 }
 
-func (s *Service) view(ctx context.Context, tx pgx.Tx, id string, p access.Person) (view, error) {
+func (s *Service) view(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person) (view, error) {
 	var v view
 	if !validID.MatchString(id) {
 		return v, errNoApproval
@@ -134,14 +134,18 @@ func (s *Service) view(ctx context.Context, tx pgx.Tx, id string, p access.Perso
 		return v, err
 	}
 	v.CanAnswer = answer && v.State == Requested
-	v.Subject, err = s.Describe(ctx, tx, task)
+	v.Subject, err = s.Describe(ctx, tx, c, task)
 	return v, err
 }
 
 func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) error {
+	c, err := s.Tables.Load(r.Context())
+	if err != nil {
+		return err
+	}
 	var v view
-	err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) (err error) {
-		v, err = s.view(r.Context(), tx, r.PathValue("id"), p)
+	err = pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) (err error) {
+		v, err = s.view(r.Context(), tx, c, r.PathValue("id"), p)
 		return err
 	})
 	if err != nil {
@@ -240,9 +244,13 @@ func (s *Service) look(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	c, err := s.Tables.Load(r.Context())
+	if err != nil {
+		return err
+	}
 	var v view
 	err = pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) (err error) {
-		v, err = s.view(r.Context(), tx, id, p)
+		v, err = s.view(r.Context(), tx, c, id, p)
 		return err
 	})
 	if errors.Is(err, errNoApproval) {

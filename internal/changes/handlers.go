@@ -19,7 +19,11 @@ import (
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
-const maxClashes = 50 // in one answer
+// In one answer.
+const (
+	maxClashes = 50
+	maxTasks   = 100
+)
 
 var validID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -70,6 +74,7 @@ type view struct {
 	Next      []step             `json:"next"`
 	Approvals []approvals.Answer `json:"approvals"`
 	Tasks     []taskView         `json:"tasks"`
+	MoreTasks bool               `json:"moreTasks"`
 	// Clashes are other changes that are planned for the same time.
 	Clashes []clash `json:"clashes"`
 	More    bool    `json:"more"` // clashes than these
@@ -120,9 +125,11 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		if v.Approvals, err = approvals.Answers(ctx, tx, id); err != nil {
 			return err
 		}
-		if v.Tasks, err = tasks(ctx, tx, c, id, p); err != nil {
+		all, err := tasks(ctx, tx, c, id, p)
+		if err != nil {
 			return err
 		}
+		v.Tasks, v.MoreTasks = append(v.Tasks, all[:min(len(all), maxTasks)]...), len(all) > maxTasks
 		return clashes(ctx, tx, c, id, p, &v)
 	})
 	if err != nil {
@@ -140,35 +147,37 @@ func firstOf(err, other error) error {
 }
 
 func tasks(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person) ([]taskView, error) {
+	visible, args, err := records.Visible(c, taskTable, p, id, maxTasks+1)
+	if err != nil {
+		return nil, err
+	}
+	// The open ones first, because the change waits for them.
 	rows, err := tx.Query(ctx, `SELECT replace(k.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''), coalesce(t.state, ''), t.active
-		FROM records.change_task k JOIN records.task t ON t.id = k.id WHERE k.change_request = $1::uuid ORDER BY k.planned_start_date NULLS LAST, k.id LIMIT 200`, id)
+		FROM records.change_task k JOIN records.task t ON t.id = k.id WHERE k.change_request = $1::uuid AND k.id IN (`+visible+`)
+		ORDER BY t.active DESC, k.planned_start_date NULLS LAST, k.id LIMIT $2`, args...)
 	if err != nil {
 		return nil, err
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[taskView])
-	if err != nil {
-		return nil, err
+	for i := range all {
+		all[i].State = label(c.Table(taskTable), all[i].State)
 	}
-	seen := []taskView{}
-	for _, k := range all {
-		if may, err := records.Readable(ctx, tx, c, taskTable, k.ID, p); err != nil {
-			return nil, err
-		} else if may {
-			k.State = label(c.Table(taskTable), k.State)
-			seen = append(seen, k)
-		}
-	}
-	return seen, nil
+	return all, err
 }
 
 // clashes finds other changes that aren't over and are planned for the same
 // time, those of the same people first.
 func clashes(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person, v *view) error {
+	visible, args, err := records.Visible(c, changeTable, p, id, maxClashes+1)
+	if err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT replace(o.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''), o.stage, o.start_date, o.end_date,
 			coalesce(t.assignment_group = mt.assignment_group, false) OR coalesce(t.assigned_to = mt.assigned_to, false) AS same
 		FROM records.change_request m JOIN records.task mt ON mt.id = m.id
 		JOIN records.change_request o ON o.end_date > m.start_date AND o.start_date < m.end_date AND o.id <> m.id JOIN records.task t ON t.id = o.id
-		WHERE m.id = $1::uuid AND mt.active AND m.stage <> '0' AND t.active AND o.stage <> '0' ORDER BY same DESC, o.start_date, o.id LIMIT $2`, id, maxClashes+1)
+		WHERE m.id = $1::uuid AND mt.active AND m.stage <> '0' AND t.active AND o.stage <> '0' AND o.id IN (`+visible+`)
+		ORDER BY same DESC, o.start_date, o.id LIMIT $2`, args...)
 	if err != nil {
 		return err
 	}
@@ -178,12 +187,8 @@ func clashes(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p acc
 	}
 	v.More = len(all) > maxClashes
 	for _, o := range all[:min(len(all), maxClashes)] {
-		if may, err := records.Readable(ctx, tx, c, changeTable, o.ID, p); err != nil {
-			return err
-		} else if may {
-			o.State = label(c.Table(changeTable), o.State)
-			v.Clashes = append(v.Clashes, o)
-		}
+		o.State = label(c.Table(changeTable), o.State)
+		v.Clashes = append(v.Clashes, o)
 	}
 	return nil
 }
@@ -259,6 +264,10 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, p access.P
 		return httpapi.Invalid(map[string]string{"authorize": "Send a rule, or null for administrators."})
 	}
 	err = records.Writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error {
+		// One after the other, so that the log is right.
+		if _, err := tx.Exec(r.Context(), "LOCK TABLE change_settings IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
 		if rule != nil {
 			if err := rule.Check(r.Context(), tx); err != nil {
 				return err

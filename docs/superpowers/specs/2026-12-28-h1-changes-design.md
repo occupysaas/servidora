@@ -19,7 +19,8 @@ how it went.
 | Standard | The same without Assess and Authorize | Nobody. Its plan comes from a template. |
 
 - **To leave New,** a change needs a short description, an assignment group and planned times. A normal
-  one also needs its risk, what is done and how to undo it.
+  one also needs its risk, what is done and how to undo it. This is checked again before the work starts,
+  because the group can be deleted in the meantime.
 - **Approvals** work as in [Q3](2026-12-28-q3-approvals-design.md), with deputies and answers by email.
   When enough people have approved, the change goes on by itself. A refusal sets it back to New, and the
   reason stays visible.
@@ -29,7 +30,7 @@ how it went.
   then needs its approvals again.
 - A change can be cancelled until it is closed. That also cancels its approvals and open tasks.
 - **Tasks** can be added until the review. They have to be closed before it starts.
-- Closing a change needs a result and notes.
+- Closing a change needs a result and notes. They can be corrected later, but not emptied.
 - The actual start and end are filled in when the work starts and ends, unless someone entered them.
 
 People with the new role `change_manager` keep the templates. Agents can use them.
@@ -37,7 +38,7 @@ People with the new role `change_manager` keep the templates. Agents can use the
 ## How clashes are found
 
 Two changes clash if their planned times overlap and neither is in review or over. Changes of the same
-group or person come first and are marked. Clashes are shown with the change and don't stop it. When
+group or person come first and are marked. At most 50 are shown, only those that the person may read. Clashes are shown with the change and don't stop it. When
 [H3](../../paths/h3-cmdb.md) brings configuration items, changes of the same item can be marked too.
 
 ## The pages
@@ -64,8 +65,8 @@ A list of all tasks shows each record with the label from its own table.
 
 ## Speed
 
-With 100,000 changes and as many tasks, finding the clashes of one takes 6 ms, and a full month of the
-calendar 13 ms. This was measured once in the database alone.
+With 100,000 changes and as many tasks, finding the clashes of one takes about 10 ms, and a full month of the
+calendar at most 13 ms. This was measured once in the database alone.
 
 ## Sources
 

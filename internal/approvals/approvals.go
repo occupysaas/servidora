@@ -51,7 +51,7 @@ type Service struct {
 	// same transaction.
 	Settled func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error
 	// Describe returns what someone has to know about a task to answer.
-	Describe func(ctx context.Context, tx pgx.Tx, task string) (Subject, error)
+	Describe func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (Subject, error)
 }
 
 // Rule says who approves.

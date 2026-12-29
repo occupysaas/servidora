@@ -95,3 +95,15 @@ test('an administrator chooses who authorizes', async ({ page }) => {
   await page.getByRole('button', { name: 'Today' }).click()
   await expect(page).not.toHaveURL(/month=/)
 })
+
+test('a full day has a list of its own', async ({ page }) => {
+  const day = `${3000 + (Date.now() % 6000)}-03-10`
+  const name = `Full ${unique()}`
+  for (let i = 0; i < 5; i++) await add(page, 'change_request', { short_description: `${name} ${i}`, start_date: `${day} 12:00:00`, end_date: `${day} 13:00:00` })
+  await open(page, `/changes?month=${day.slice(0, 7)}`)
+  await page.getByRole('button', { name: /^2 more on .*March 10/ }).click()
+  await expect(dialog(page).getByRole('link')).toHaveCount(5)
+  await checkPage(page)
+  await dialog(page).getByRole('link', { name: `${name} 4` }).click()
+  await expect(dialog(page).getByRole('heading').first()).toContainText('CHG')
+})

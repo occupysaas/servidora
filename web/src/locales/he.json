@@ -77,6 +77,8 @@
   "change.goesOn": "נמשך",
   "change.more": "עוד {n}",
   "change.moreClashes": "יש עוד.",
+  "change.moreOn": "עוד {n} ב־{day}",
+  "change.moreTasks": "יש עוד. כולן מופיעות תחת ״רשומות קשורות״.",
   "change.new": "שינוי חדש",
   "change.newTask": "משימה חדשה",
   "change.next": "החודש הבא",
