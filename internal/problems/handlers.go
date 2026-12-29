@@ -62,6 +62,9 @@ type view struct {
 	AwaitingCount int          `json:"awaitingCount"`
 	Changes       []linkedTask `json:"changes"`
 	MoreChanges   bool         `json:"moreChanges"`
+	// Whether the person can add an incident or a change for the problem.
+	NewIncident bool `json:"newIncident"`
+	NewChange   bool `json:"newChange"`
 }
 
 func choiceLabel(t *tables.Table, field, value string) string {
@@ -115,8 +118,10 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		if may, err := records.Readable(ctx, tx, c, problemTable, id, p); err != nil || !may {
 			return firstOf(err, missing)
 		}
-		v.State = choiceLabel(t, "state", state)
-		v.StateValue = state
+		seesState := p.Field(t.Field("state"), tables.Read)
+		if seesState {
+			v.State, v.StateValue = choiceLabel(t, "state", state), state
+		}
 		if p.Field(t.Field("known_error"), tables.Read) {
 			v.KnownError = knownError
 		}
@@ -127,9 +132,12 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 			return err
 		} else if may {
 			v.Write = true
-			for _, st := range next(state) {
-				v.Next = append(v.Next, step{State: st, Label: choiceLabel(t, "state", st)})
+			if seesState && p.Field(t.Field("state"), tables.Write) {
+				for _, st := range next(state) {
+					v.Next = append(v.Next, step{State: st, Label: choiceLabel(t, "state", st)})
+				}
 			}
+			v.NewIncident, v.NewChange = linkable(c.Table(incidentTable), p), linkable(c.Table(changeTable), p)
 		}
 		if err := linkedIncidents(ctx, tx, c, id, p, &v); err != nil {
 			return err
@@ -146,74 +154,96 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 	return nil
 }
 
+// linked reads tasks of the table t, without what the person can't read of them.
+func linked(ctx context.Context, tx pgx.Tx, t *tables.Table, p access.Person, sql string, args []any) (found []linkedTask, more bool, err error) {
+	rows, err := tx.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, false, err
+	}
+	found, err = pgx.AppendRows([]linkedTask{}, rows, pgx.RowToStructByPos[linkedTask])
+	if err != nil {
+		return nil, false, err
+	}
+	if len(found) > maxLinked {
+		found, more = found[:maxLinked], true
+	}
+	hidden := func(name string) bool {
+		f := t.Field(name)
+		return f == nil || !p.Field(f, tables.Read)
+	}
+	number, name, state, hold, active := hidden("number"), hidden("short_description"), hidden("state"), hidden("hold_reason"), hidden("active")
+	for i := range found {
+		item := &found[i]
+		item.State = choiceLabel(t, "state", item.StateValue)
+		if number {
+			item.Number = ""
+		}
+		if name {
+			item.Name = ""
+		}
+		if state {
+			item.State, item.StateValue = "", ""
+		}
+		if hold {
+			item.HoldReason = ""
+		}
+		item.Active = item.Active || active
+	}
+	return found, more, nil
+}
+
 func linkedIncidents(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person, v *view) error {
+	t := c.Table(incidentTable)
+	if !p.Field(t.Field("problem_id"), tables.Read) {
+		return nil
+	}
 	visible, args, err := records.Visible(c, incidentTable, p, id, maxLinked+1)
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT replace(i.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''),
-		coalesce(t.state, ''), coalesce(t.state, ''), coalesce(i.hold_reason, ''), t.active
+	v.Incidents, v.MoreIncidents, err = linked(ctx, tx, t, p, `SELECT replace(i.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''),
+		'', coalesce(t.state, ''), coalesce(i.hold_reason, ''), t.active
 		FROM records.incident i JOIN records.task t ON t.id = i.id
 		WHERE i.problem_id = $1::uuid AND i.id IN (`+visible+`)
-		ORDER BY t.active DESC, t.priority NULLS LAST, i.id LIMIT $2`, args...)
-	if err != nil {
+		ORDER BY t.active DESC, t.priority NULLS LAST, i.id LIMIT $2`, args)
+	if err != nil || !p.Field(t.Field("state"), tables.Read) {
 		return err
 	}
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[linkedTask])
-	if err != nil {
-		return err
-	}
-	incTable := c.Table(incidentTable)
-	canReadHold := p.Field(incTable.Field("hold_reason"), tables.Read)
-	v.MoreIncidents = len(all) > maxLinked
-	for _, item := range all[:min(len(all), maxLinked)] {
-		item.State = choiceLabel(incTable, "state", item.StateValue)
-		if !canReadHold {
-			item.HoldReason = ""
-		}
-		v.Incidents = append(v.Incidents, item)
-	}
-	countVis, countArgs, err := records.Visible(c, incidentTable, p, id)
+	visible, args, err = records.Visible(c, incidentTable, p, id)
 	if err != nil {
 		return err
 	}
 	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE t.state IN ('1', '2', '3')),
 		count(*) FILTER (WHERE t.state = '3' AND i.hold_reason = 'awaiting_problem')
 		FROM records.incident i JOIN records.task t ON t.id = i.id
-		WHERE i.problem_id = $1::uuid AND i.id IN (`+countVis+`)`, countArgs...).
+		WHERE i.problem_id = $1::uuid AND i.id IN (`+visible+`)`, args...).
 		Scan(&v.OpenIncidents, &v.AwaitingCount); err != nil {
 		return err
 	}
-	if !canReadHold {
+	if !p.Field(t.Field("hold_reason"), tables.Read) {
 		v.AwaitingCount = 0
 	}
 	return nil
 }
 
 func linkedChanges(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, rfc string, p access.Person, v *view) error {
-	visible, args, err := records.Visible(c, changeTable, p, id, rfc, maxLinked+1)
+	t := c.Table(changeTable)
+	visible, args, err := records.Visible(c, changeTable, p, id, rfc, p.Field(t.Field("problem_id"), tables.Read), maxLinked+1)
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT replace(ch.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''),
-		coalesce(t.state, ''), coalesce(t.state, ''), '', t.active
+	v.Changes, v.MoreChanges, err = linked(ctx, tx, t, p, `SELECT replace(ch.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''),
+		'', coalesce(t.state, ''), '', t.active
 		FROM records.change_request ch JOIN records.task t ON t.id = ch.id
-		WHERE (ch.problem_id = $1::uuid OR ($2 <> '' AND ch.id = nullif($2, '')::uuid)) AND ch.id IN (`+visible+`)
-		ORDER BY t.active DESC, ch.start_date NULLS LAST, ch.id LIMIT $3`, args...)
-	if err != nil {
-		return err
-	}
-	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[linkedTask])
-	if err != nil {
-		return err
-	}
-	chgTable := c.Table(changeTable)
-	v.MoreChanges = len(all) > maxLinked
-	for _, item := range all[:min(len(all), maxLinked)] {
-		item.State = choiceLabel(chgTable, "state", item.StateValue)
-		v.Changes = append(v.Changes, item)
-	}
-	return nil
+		WHERE ($3::boolean AND ch.problem_id = $1::uuid OR ch.id = nullif($2, '')::uuid) AND ch.id IN (`+visible+`)
+		ORDER BY t.active DESC, ch.start_date NULLS LAST, ch.id LIMIT $4`, args)
+	return err
+}
+
+// linkable says whether the person can add a record of the table t for a problem.
+func linkable(t *tables.Table, p access.Person) bool {
+	all, some, _ := p.Records(t, tables.Create)
+	return (all || len(some) > 0) && p.Field(t.Field("problem_id"), tables.Write)
 }
 
 // shareWorkaround posts the problem's workaround to all open linked incidents
@@ -221,10 +251,14 @@ func linkedChanges(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, rfc st
 func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	ctx, id := r.Context(), r.PathValue("id")
 	in, err := httpapi.Read[struct {
-		Internal bool `json:"internal"`
+		Internal *bool `json:"internal"`
 	}](w, r)
 	if err != nil {
 		return err
+	}
+	// Nothing goes to callers by mistake.
+	if in.Internal == nil {
+		return httpapi.Invalid(map[string]string{"internal": "Say whether only agents see it (true) or the callers too (false)."})
 	}
 	c, err := s.Tables.Load(ctx)
 	if err != nil {
@@ -235,7 +269,7 @@ func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p acce
 		return missing
 	}
 	field := "comments"
-	if in.Internal {
+	if *in.Internal {
 		field = "work_notes"
 	}
 	incTable := c.Table(incidentTable)
@@ -267,10 +301,14 @@ func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p acce
 		if strings.TrimSpace(prb.workaround) == "" {
 			return httpapi.Invalid(map[string]string{"workaround": "Enter a workaround before sharing it with incidents."})
 		}
+		visible, args, err := records.Visible(c, incidentTable, p, id)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT replace(i.id::text, '-', '')
 			FROM records.incident i JOIN records.task t ON t.id = i.id
-			WHERE i.problem_id = $1::uuid AND t.state IN ('1', '2', '3')
-			ORDER BY i.id FOR NO KEY UPDATE OF t`, id)
+			WHERE i.problem_id = $1::uuid AND t.state IN ('1', '2', '3') AND i.id IN (`+visible+`)
+			ORDER BY i.id FOR NO KEY UPDATE OF t, i`, args...)
 		if err != nil {
 			return err
 		}

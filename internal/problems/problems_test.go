@@ -44,7 +44,7 @@ func TestResolutionHelpers(t *testing.T) {
 		t.Errorf("callerResolutionNote = %q", note)
 	}
 
-	pWorkaround := &problem{number: "PRB0000008", workaround: "Clear cache", resolutionCode: "risk_accepted"}
+	pWorkaround := &problem{number: "PRB0000008", fixNotes: "Clear cache", resolutionCode: "risk_accepted"}
 	if got := incidentCloseCode(pWorkaround); got != "solved_workaround" {
 		t.Errorf("closeCode(risk_accepted) = %q, want solved_workaround", got)
 	}

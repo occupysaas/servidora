@@ -85,7 +85,7 @@ func (s *Service) SetSaveRules(ctx context.Context, by, table string, rules []Sa
 		if t == nil {
 			return errNoTable
 		}
-		if t.Protected() || t.Chain()[0].Name == "sysapproval_approver" {
+		if t.Protected() || t.Chain()[0].Name == "sysapproval_approver" || t.Chain()[0].Name == "task_sla" {
 			return httpapi.Invalid(map[string]string{"rules": "This table can't have save rules, because it decides who can do what."})
 		}
 		if len(rules) > maxRules {

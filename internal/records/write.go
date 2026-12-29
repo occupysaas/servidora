@@ -567,6 +567,11 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 	if err := logged(ctx, tx, c, t, ids, history.RecordDeleted, nil, who); err != nil {
 		return err
 	}
+	if c.Gone != nil {
+		if err := c.Gone(ctx, tx, ids); err != nil {
+			return err
+		}
+	}
 	changed := map[*tables.Table]map[string]bool{} // by topmost table: one change for each record
 	for _, other := range c.Tables {
 		for i := range other.Fields {
@@ -662,7 +667,13 @@ func empty(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, i
 // changes waited for each other.
 func writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error {
 	for try := 1; ; try++ {
-		err := pgx.BeginFunc(ctx, db, do)
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+			w := &work{Tx: tx}
+			if err := do(w); err != nil {
+				return err
+			}
+			return Follow(ctx, w)
+		})
 		var pg *pgconn.PgError
 		if try == 4 || !errors.As(err, &pg) || pg.Code != "40P01" {
 			return err

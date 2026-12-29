@@ -22,6 +22,9 @@ const RequestDetails = defineAsyncComponent(() => import('../requests/RequestDet
 const ChangeDetails = defineAsyncComponent(() => import('../changes/ChangeDetails.vue'))
 const ProblemDetails = defineAsyncComponent(() => import('../problems/ProblemDetails.vue'))
 const ItemMap = defineAsyncComponent(() => import('../cmdb/ItemMap.vue'))
+const IncidentArticles = defineAsyncComponent(() => import('../sophidora/IncidentArticles.vue'))
+const GidoraIssues = defineAsyncComponent(() => import('../gidora/GidoraIssues.vue'))
+const TaskSlas = defineAsyncComponent(() => import('../sla/TaskSlas.vue'))
 const emit = defineEmits<{ close: []; open: [table: string, id: string]; changed: [] }>()
 const { t } = useI18n()
 const { show, standard } = useFields()
@@ -58,9 +61,15 @@ watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
 const title = computed(() => (loaded.value ? `${loaded.value.form.label}: ${loaded.value.can.title}` : t('record.title')))
 /** Only items have relationships. */
 const mapped = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'cmdb_rel_ci' && r.field === 'parent'))
+const isA = (name: string) => !!loaded.value && [loaded.value.can.table, ...loaded.value.can.extends].includes(name)
+const isIncident = computed(() => isA('incident'))
+/** Tasks and tables that extend task can carry service level targets. */
+const hasSlas = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'task_sla' && r.field === 'task'))
 const tabs = computed(() => (loaded.value ? [
   { key: 'details', label: t('record.details') },
+  ...(hasSlas.value ? [{ key: 'slas', label: t('sla.title') }] : []),
   ...(mapped.value ? [{ key: 'map', label: t('map.title') }] : []),
+  ...(isIncident.value ? [{ key: 'articles', label: t('articles.title') }] : []),
   ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
   { key: 'history', label: t('history.title') },
 ] : []))
@@ -126,6 +135,7 @@ async function remove() {
           <AppButton v-if="loaded.can.delete" variant="danger" @click="deleting = true">{{ t('action.delete') }}</AppButton>
         </div>
         <ChangeDetails v-if="loaded.can.table === 'change_request'" :id="record!.id" :form="loaded.form" @moved="saved" @open="(table, id) => emit('open', table, id)" />
+        <GidoraIssues v-if="isA('incident') || isA('problem')" :table="loaded.can.table" :id="record!.id" :row="loaded.row" />
         <ProblemDetails v-if="loaded.can.table === 'problem'" :id="record!.id" :form="loaded.form" :row="loaded.row" @moved="saved" @open="(table, id) => emit('open', table, id)" />
         <section v-for="(part, i) in parts" :key="i">
         <h3 v-if="part.label" class="mb-3 border-b border-hair pb-1 text-lg font-bold"><bdi>{{ part.label }}</bdi></h3>
@@ -138,7 +148,9 @@ async function remove() {
         </section>
         <RequestDetails v-if="['sc_request', 'sc_req_item', 'sc_task'].includes(loaded.can.table)" :id="record!.id" inside @open="(table, id) => emit('open', table, id)" />
       </TabPanel>
+      <TabPanel v-if="hasSlas" tab="slas"><TaskSlas v-if="tab === 'slas'" :id="record!.id" /></TabPanel>
       <TabPanel v-if="mapped" tab="map"><ItemMap v-if="tab === 'map'" :id="record!.id" @open="(table, id) => emit('open', table, id)" /></TabPanel>
+      <TabPanel v-if="isIncident" tab="articles"><IncidentArticles v-if="tab === 'articles'" :id="record!.id" /></TabPanel>
       <TabPanel v-if="loaded.form.related.length" tab="related">
         <FormField class="max-w-md" :label="t('record.relatedFrom')"><SelectInput v-model="source" :options="sources" /></FormField>
         <EmptyState v-if="relatedFailed" :title="t('error.title')" :text="t('error.text')"><AppButton @click="loadRelated">{{ t('error.retry') }}</AppButton></EmptyState>

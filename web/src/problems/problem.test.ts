@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assessState, closedState, isReopen, otherOpenIncidents, resolvedState } from './api'
+import { assessState, closedState, isReopen, otherOpenIncidents, resolvedState, settlesIncidents } from './api'
 
 describe('problem workflow helpers', () => {
   it('recognizes reopen transitions from resolved and closed states', () => {
@@ -7,6 +7,11 @@ describe('problem workflow helpers', () => {
     expect(isReopen(closedState, assessState)).toBe(true)
     expect(isReopen('101', assessState)).toBe(false)
     expect(isReopen(resolvedState, closedState)).toBe(false)
+  })
+
+  it('knows which resolutions help the callers', () => {
+    expect(['fix_applied', 'risk_accepted', ''].every(settlesIncidents)).toBe(true)
+    expect(['duplicate', 'canceled'].some(settlesIncidents)).toBe(false)
   })
 
   it('computes non-awaiting open incident counts without going negative', () => {

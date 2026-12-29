@@ -4,7 +4,7 @@ Problems in Servidora are built on the table engine (`problem` extending `task`)
 with a small workflow package (`internal/problems`) that propagates resolutions
 and shared workarounds to linked incidents.
 
-## What `0018_problem.sql` defines
+## What `0022_problem.sql` defines
 
 1. **Table:** `problem` extending `task`, stored in `records.problem`, with
    auto-number prefix `PRB` (`PRB0000001`, ...).

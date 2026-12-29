@@ -7,12 +7,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -42,12 +44,17 @@ type Service struct {
 type problem struct {
 	number         string
 	state          string
+	mirror         string // problem_state
 	stage          string
 	resolutionCode string
 	fixNotes       string
 	workaround     string
-	knownError     bool
-	rfc            string
+}
+
+// settlesIncidents says whether incidents that wait for the problem are over with
+// it. A duplicate or a cancelled one doesn't help their callers.
+func settlesIncidents(resolutionCode string) bool {
+	return resolutionCode != "duplicate" && resolutionCode != "canceled"
 }
 
 func isSolved(state string) bool {
@@ -74,15 +81,13 @@ func next(state string) []string {
 	}
 }
 
+// load reads a problem and keeps it from changing. Other records are nil.
 func load(ctx context.Context, tx pgx.Tx, id string) (*problem, error) {
-	if _, err := tx.Exec(ctx, "SELECT FROM records.task WHERE id = $1::uuid FOR NO KEY UPDATE", id); err != nil {
-		return nil, err
-	}
 	var prb problem
-	err := tx.QueryRow(ctx, `SELECT coalesce(t.number, ''), coalesce(t.state, ''), p.stage, coalesce(p.resolution_code, ''),
-		coalesce(p.fix_notes, ''), coalesce(p.workaround, ''), p.known_error, coalesce(replace(p.rfc::text, '-', ''), '')
-		FROM records.problem p JOIN records.task t ON t.id = p.id WHERE p.id = $1::uuid`, id).
-		Scan(&prb.number, &prb.state, &prb.stage, &prb.resolutionCode, &prb.fixNotes, &prb.workaround, &prb.knownError, &prb.rfc)
+	err := tx.QueryRow(ctx, `SELECT coalesce(t.number, ''), coalesce(t.state, ''), coalesce(p.problem_state, ''), p.stage, coalesce(p.resolution_code, ''),
+		coalesce(p.fix_notes, ''), coalesce(p.workaround, '')
+		FROM records.problem p JOIN records.task t ON t.id = p.id WHERE p.id = $1::uuid FOR NO KEY UPDATE OF t, p`, id).
+		Scan(&prb.number, &prb.state, &prb.mirror, &prb.stage, &prb.resolutionCode, &prb.fixNotes, &prb.workaround)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -93,7 +98,8 @@ func load(ctx context.Context, tx pgx.Tx, id string) (*problem, error) {
 // When a problem enters Resolved or Closed from an unsolved state, linked open
 // incidents receive updates according to their hold state and the resolution code.
 func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
-	if !isNew && len(fields) == 0 {
+	// Most changes of tasks end here, without a query.
+	if !isNew && !slices.Contains(fields, "state") && !slices.Contains(fields, "problem_state") {
 		return nil
 	}
 	prb, err := load(ctx, tx, id)
@@ -101,14 +107,10 @@ func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id 
 		return err
 	}
 	if prb.state == "" {
-		return nil
+		return httpapi.Invalid(map[string]string{"state": "A problem always has a state."})
 	}
-	if isNew {
-		if prb.stage != prb.state {
-			_, err = tx.Exec(ctx, "UPDATE records.problem SET stage = $2 WHERE id = $1::uuid", id, prb.state)
-			return err
-		}
-		return nil
+	if prb.mirror == "" {
+		return httpapi.Invalid(map[string]string{"problem_state": "A problem always has a state."})
 	}
 	if prb.state == prb.stage {
 		return nil
@@ -116,7 +118,7 @@ func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id 
 	if _, err := tx.Exec(ctx, "UPDATE records.problem SET stage = $2 WHERE id = $1::uuid", id, prb.state); err != nil {
 		return err
 	}
-	if !isSolved(prb.stage) && isSolved(prb.state) {
+	if !isNew && !isSolved(prb.stage) && isSolved(prb.state) {
 		return propagateResolution(ctx, tx, c, id, prb, p)
 	}
 	return nil
@@ -126,18 +128,19 @@ type openIncident struct {
 	ID           string
 	State        string
 	HoldReason   string
-	CloseCode    string
 	CloseNotes   string
 	NoResolvedAt bool
 	NoResolvedBy bool
 }
 
 func propagateResolution(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, prb *problem, p access.Person) error {
+	// The lock is also on the incident itself: someone may be linking it to another
+	// problem right now, and then it isn't one of these any more.
 	rows, err := tx.Query(ctx, `SELECT replace(i.id::text, '-', ''), coalesce(t.state, ''), coalesce(i.hold_reason, ''),
-		coalesce(i.close_code, ''), coalesce(i.close_notes, ''), i.resolved_at IS NULL, i.resolved_by IS NULL
+		coalesce(i.close_notes, ''), i.resolved_at IS NULL, i.resolved_by IS NULL
 		FROM records.incident i JOIN records.task t ON t.id = i.id
 		WHERE i.problem_id = $1::uuid AND t.state IN ('1', '2', '3')
-		ORDER BY i.id FOR NO KEY UPDATE OF t`, id)
+		ORDER BY i.id FOR NO KEY UPDATE OF t, i`, id)
 	if err != nil {
 		return err
 	}
@@ -146,10 +149,9 @@ func propagateResolution(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id s
 		return err
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	nonSolution := prb.resolutionCode == "duplicate" || prb.resolutionCode == "canceled"
 	summary := resolutionSummary(prb)
 	for _, inc := range linked {
-		if nonSolution {
+		if !settlesIncidents(prb.resolutionCode) {
 			if err := records.Change(ctx, tx, c, incidentTable, inc.ID, map[string]any{"work_notes": closedNote(prb)}, p.Unlimited()); err != nil {
 				return err
 			}
@@ -163,15 +165,13 @@ func propagateResolution(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id s
 				"hold_reason":    "",
 				"comments":       callerResolutionNote(prb),
 				"work_notes":     agentResolutionNote(prb, true),
+				"close_code":     incidentCloseCode(prb),
 			}
 			if inc.NoResolvedAt {
 				values["resolved_at"] = now
 			}
 			if inc.NoResolvedBy {
 				values["resolved_by"] = p.ID
-			}
-			if inc.CloseCode == "" {
-				values["close_code"] = incidentCloseCode(prb)
 			}
 			if inc.CloseNotes == "" {
 				if summary != "" {

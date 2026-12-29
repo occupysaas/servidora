@@ -91,9 +91,10 @@ This settles the open decision in `docs/paths/h2-problems.md`:
 
 2. **Sharing a workaround before resolution (`POST /api/servidora/1/problems/{id}/workaround`):**
    - Anyone who may write the problem can push its non-empty `workaround` to all
-     open linked incidents they may write, as caller-visible `comments` (default)
-     or internal `work_notes` (`{"internal": true}`, requiring write access to
-     `work_notes`).
+     open linked incidents they may write, as caller-visible `comments`
+     or internal `work_notes`, requiring write access to that field. `internal` must
+     be in the request, so that nothing reaches callers by mistake. Incidents that
+     the person can't read are left out.
 
 ### Known-error list and UI
 

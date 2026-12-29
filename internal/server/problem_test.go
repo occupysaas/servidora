@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 const problemsPath = "/api/servidora/1/problems"
@@ -143,7 +144,7 @@ func TestProblemsLinkingResolutionAndWorkaround(t *testing.T) {
 	}
 
 	// Share workaround pushes caller-visible comments to the 2 open incidents only.
-	shared := ada.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
+	shared := ada.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 	equal(t, "shared count", shared.at("updated"), float64(2))
 	for _, id := range []string{incAwaiting, incActive} {
 		got := ada.want(200, "GET", nowPath+"incident/"+id+"?sysparm_display_value=all", "")
@@ -157,7 +158,7 @@ func TestProblemsLinkingResolutionAndWorkaround(t *testing.T) {
 
 	// Share workaround fails cleanly when a problem has no workaround.
 	emptyPrb := ada.want(201, "POST", nowPath+"problem", `{"short_description":"No workaround yet"}`).at("result", "sys_id").(string)
-	ada.want(400, "POST", problemsPath+"/"+emptyPrb+"/workaround", `{}`)
+	ada.want(400, "POST", problemsPath+"/"+emptyPrb+"/workaround", `{"internal":false}`)
 
 	// Solve the problem (state -> 106 Resolved) with fix_notes.
 	ada.want(200, "PATCH", nowPath+"problem/"+prbID, `{"state":"106","resolution_code":"fix_applied","fix_notes":"Aligned IKE rekey interval to 8h"}`)
@@ -209,21 +210,28 @@ func TestProblemsLinkingResolutionAndWorkaround(t *testing.T) {
 		t.Fatalf("re-resolved problem did not notify active incident: %q", gotActiveAgain.at("result", "work_notes", "display_value"))
 	}
 
-	// Duplicate/canceled resolution does NOT auto-resolve awaiting incidents, only posts work_notes.
-	dupPrb := ada.want(201, "POST", nowPath+"problem", `{"short_description":"Duplicate issue"}`).at("result", "sys_id").(string)
-	incDup := ada.want(201, "POST", nowPath+"incident", fmt.Sprintf(
-		`{"short_description":"Waiting on dup","state":"3","hold_reason":"awaiting_problem","problem_id":"%s"}`, dupPrb)).at("result", "sys_id").(string)
-	ada.want(200, "PATCH", nowPath+"problem/"+dupPrb, `{"state":"107","resolution_code":"duplicate"}`)
-	gotDup := ada.want(200, "GET", nowPath+"incident/"+incDup+"?sysparm_display_value=all", "")
-	equal(t, "duplicate problem leaves awaiting incident on hold", gotDup.at("result", "state", "value"), "3")
-	if !strings.Contains(gotDup.at("result", "work_notes", "display_value").(string), "duplicate") {
-		t.Fatalf("duplicate closure missing work_note: %q", gotDup.at("result", "work_notes", "display_value"))
+	// A resolution without a fix doesn't resolve awaiting incidents. It only adds work_notes.
+	for _, code := range []string{"duplicate", "canceled"} {
+		dupPrb := ada.want(201, "POST", nowPath+"problem", `{"short_description":"Duplicate issue"}`).at("result", "sys_id").(string)
+		incDup := ada.want(201, "POST", nowPath+"incident", fmt.Sprintf(
+			`{"short_description":"Waiting on dup","state":"3","hold_reason":"awaiting_problem","problem_id":"%s"}`, dupPrb)).at("result", "sys_id").(string)
+		ada.want(200, "PATCH", nowPath+"problem/"+dupPrb, `{"state":"107","resolution_code":"`+code+`"}`)
+		gotDup := ada.want(200, "GET", nowPath+"incident/"+incDup+"?sysparm_display_value=all", "")
+		equal(t, code+" problem leaves awaiting incident on hold", gotDup.at("result", "state", "value"), "3")
+		if !strings.Contains(gotDup.at("result", "work_notes", "display_value").(string), code) {
+			t.Fatalf("%s closure missing work_note: %q", code, gotDup.at("result", "work_notes", "display_value"))
+		}
 	}
 
 	// Deleting a problem clears incident.problem_id and change_request.problem_id cleanly.
 	ada.want(204, "DELETE", nowPath+"problem/"+prbID, "")
 	equal(t, "incident problem_id cleared", ada.want(200, "GET", nowPath+"incident/"+incActive, "").at("result", "problem_id"), "")
 	equal(t, "change problem_id cleared", ada.want(200, "GET", nowPath+"change_request/"+chgExtra, "").at("result", "problem_id"), "")
+	for table, id := range map[string]string{"incident": incActive, "change_request": chgExtra} {
+		last := ada.want(200, "GET", appPath+"/"+table+"/"+id+"/history", "")
+		equal(t, table+" history", last.at("changes", 0, "fields", 0, "field"), "problem_id")
+		equal(t, table+" old problem", last.at("changes", 0, "fields", 0, "old", "value"), prbID)
+	}
 }
 
 func TestProblemsAccessRules(t *testing.T) {
@@ -250,7 +258,7 @@ func TestProblemsAccessRules(t *testing.T) {
 	mei.want(403, "POST", nowPath+"problem", `{"short_description":"Unauthorized"}`)
 	mei.want(404, "GET", nowPath+"problem/"+prbID, "")
 	mei.want(404, "GET", problemsPath+"/"+prbID, "")
-	mei.want(404, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
+	mei.want(404, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
 	// Mei opens an incident; Bob links it to the problem and puts it On hold awaiting_problem.
 	meiInc := mei.want(201, "POST", nowPath+"incident", `{"short_description":"Cannot resolve hosts"}`).at("result", "sys_id").(string)
@@ -258,11 +266,12 @@ func TestProblemsAccessRules(t *testing.T) {
 
 	// Mei's incident does NOT leak the problem's name or fields (she cannot read problem).
 	meiHidden := mei.want(200, "GET", nowPath+"incident/"+meiInc+"?sysparm_display_value=all&sysparm_fields=problem_id,problem_id.short_description", "")
+	equal(t, "problem_id value hidden from caller", meiHidden.at("result", "problem_id", "value"), "")
 	equal(t, "problem_id display_value hidden from caller", meiHidden.at("result", "problem_id", "display_value"), "")
 	equal(t, "problem_id.short_description hidden from caller", meiHidden.at("result", "problem_id.short_description", "value"), "")
 
 	// When Bob shares the workaround and resolves the problem, Mei still receives the caller-visible comments.
-	bob.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
+	bob.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 	bob.want(200, "PATCH", nowPath+"problem/"+prbID, `{"state":"106","fix_notes":"Increased forwarder cache"}`)
 	meiView := mei.want(200, "GET", nowPath+"incident/"+meiInc+"?sysparm_display_value=all", "")
 	equal(t, "mei incident resolved", meiView.at("result", "state", "value"), "6")
@@ -284,13 +293,111 @@ func TestProblemsAccessRules(t *testing.T) {
 	viewerSummary := viewer.want(200, "GET", problemsPath+"/"+prbID, "")
 	equal(t, "viewer write false", viewerSummary.at("write"), false)
 	equal(t, "viewer next empty", len(viewerSummary.at("next").([]any)), 0)
-	viewer.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
+	viewer.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
 	// Field-level read restriction on workaround hides hasWorkaround and blocks sharing it.
 	ada.rules("problem", `{"action":"read","role":"agent"},{"action":"create","role":"agent"},{"action":"write","role":"agent"},{"action":"read","role":"problem_viewer"},{"action":"read","field":"workaround","role":"problem_viewer"}`)
 	equal(t, "bob hasWorkaround hidden by field rule", bob.want(200, "GET", problemsPath+"/"+prbID, "").at("hasWorkaround"), false)
-	bob.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
+	bob.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
 	// Admin can delete.
 	ada.want(204, "DELETE", nowPath+"problem/"+prbID, "")
+}
+
+// The page of a problem shows no more than the records themselves.
+func TestProblemsHideFields(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	agent := s.addUser("bob@example.com", "Bob Agent", false)
+	bob := s.signIn("bob@example.com")
+	role := ada.want(200, "GET", nowPath+"sys_user_role?sysparm_query=name=agent", "").at("result", 0, "sys_id").(string)
+	ada.want(201, "POST", nowPath+"sys_user_has_role", `{"user":"`+agent+`","role":"`+role+`"}`)
+	ada.role("other")
+
+	prb := ada.want(201, "POST", nowPath+"problem", `{"short_description":"Leak","workaround":"Use the other door"}`).at("result", "sys_id").(string)
+	add := func(name, group string) string {
+		t.Helper()
+		return ada.want(201, "POST", nowPath+"incident", `{"short_description":"`+name+`","category":"`+group+`","problem_id":"`+prb+`","state":"2"}`).at("result", "sys_id").(string)
+	}
+	seen, hidden := add("Seen", "software"), add("Hidden", "network")
+	notes := func(id, field string) string {
+		t.Helper()
+		return ada.want(200, "GET", nowPath+"incident/"+id+"?sysparm_display_value=all", "").at("result", field, "display_value").(string)
+	}
+
+	// Bob may change both, but read only one. The other doesn't stop sharing.
+	ada.rules("incident", `{"action":"read","role":"agent","condition":"category=software"},{"action":"write","role":"agent"},{"action":"create","role":"agent"}`)
+	for _, unclear := range []string{`{}`, `{"internal":null}`, `null`, `{"internal":"true"}`} {
+		bob.want(400, "POST", problemsPath+"/"+prb+"/workaround", unclear)
+	}
+	equal(t, "shared", bob.want(200, "POST", problemsPath+"/"+prb+"/workaround", `{"internal":true}`).at("updated"), 1.0)
+	equal(t, "no comment", notes(seen, "comments"), "")
+	if !strings.Contains(notes(seen, "work_notes"), "Use the other door") {
+		t.Errorf("work notes = %q", notes(seen, "work_notes"))
+	}
+	equal(t, "nothing for the hidden one", notes(hidden, "work_notes"), "")
+	v := bob.want(200, "GET", problemsPath+"/"+prb, "")
+	equal(t, "incidents", names(v.at("incidents"), "name"), "Seen")
+	equal(t, "open", v.at("openIncidents"), 1.0)
+	equal(t, "may add", v.at("newIncident"), true)
+
+	ada.rules("incident", `{"action":"read","role":"agent"},{"action":"write","role":"agent"},{"action":"read","field":"problem_id","role":"other"}`)
+	v = bob.want(200, "GET", problemsPath+"/"+prb, "")
+	equal(t, "links are hidden", len(v.at("incidents").([]any)), 0)
+	equal(t, "no count", v.at("openIncidents"), 0.0)
+	equal(t, "may not add", v.at("newIncident"), false)
+	equal(t, "Ada sees them", len(ada.want(200, "GET", problemsPath+"/"+prb, "").at("incidents").([]any)), 2)
+
+	// Without a state, nothing would go on.
+	bob.want(400, "PATCH", nowPath+"problem/"+prb, `{"state":""}`)
+	bob.want(400, "PATCH", nowPath+"problem/"+prb, `{"problem_state":""}`)
+}
+
+// An incident that someone links to another problem while this one is resolved
+// isn't resolved with it. The reason why one was resolved before doesn't stay.
+func TestProblemResolvesOnlyItsIncidents(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	problem := func(name string) string {
+		t.Helper()
+		return ada.want(201, "POST", nowPath+"problem", `{"short_description":"`+name+`"}`).at("result", "sys_id").(string)
+	}
+	a, b := problem("A"), problem("B")
+	waits := func() string {
+		t.Helper()
+		return ada.want(201, "POST", nowPath+"incident", `{"short_description":"Waits","state":"3","hold_reason":"awaiting_problem","close_code":"not_reproducible","problem_id":"`+a+`"}`).at("result", "sys_id").(string)
+	}
+	moved, stays := waits(), waits()
+
+	tx, err := s.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	for _, sql := range []string{"UPDATE records.task SET version = version + 1 WHERE id = $1::uuid", "UPDATE records.incident SET problem_id = '" + b + "' WHERE id = $1::uuid"} {
+		if _, err := tx.Exec(t.Context(), sql, moved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ada.do("PATCH", nowPath+"problem/"+a, `{"state":"106","fix_notes":"Fixed"}`)
+	}()
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := s.db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	equal(t, "problem", ada.want(200, "GET", nowPath+"problem/"+a, "").at("result", "state"), "106")
+	equal(t, "moved", ada.want(200, "GET", nowPath+"incident/"+moved, "").at("result", "state"), "3")
+	got := ada.want(200, "GET", nowPath+"incident/"+stays, "")
+	equal(t, "stays", got.at("result", "state"), "6")
+	equal(t, "why", got.at("result", "close_code"), "solved_permanently")
 }

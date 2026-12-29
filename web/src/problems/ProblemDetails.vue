@@ -17,6 +17,7 @@ import {
   isReopen,
   otherOpenIncidents,
   resolvedState,
+  settlesIncidents,
   shareWorkaround,
   type Problem,
   type ProblemStep,
@@ -46,23 +47,19 @@ const { busy, problems, failure, reset, save } = useSave(resolveFormId, ['resolu
 const label = (name: string) => props.form.fields.find((f) => f.name === name)?.label ?? name
 
 const resolving = ref(false)
-const resolutionStart = ref({ resolution_code: '', cause_notes: '', workaround: '', fix_notes: '' })
-const resolution = ref({ resolution_code: '', cause_notes: '', workaround: '', fix_notes: '' })
-const resolveDirty = computed(() =>
-  resolution.value.resolution_code !== resolutionStart.value.resolution_code ||
-  resolution.value.cause_notes !== resolutionStart.value.cause_notes ||
-  resolution.value.workaround !== resolutionStart.value.workaround ||
-  resolution.value.fix_notes !== resolutionStart.value.fix_notes,
-)
+type Resolution = 'resolution_code' | 'cause_notes' | 'workaround' | 'fix_notes'
+const noted: Resolution[] = ['cause_notes', 'workaround', 'fix_notes']
+const nothing: Record<Resolution, string> = { resolution_code: '', cause_notes: '', workaround: '', fix_notes: '' }
+const known = (name: Resolution) => props.row[name]?.value ?? ''
+/** Only what the person can read and change is in the form. */
+const editable = (name: Resolution) => !!props.row[name] && !!props.form.fields.find((f) => f.name === name)?.write
+const resolutionStart = ref({ ...nothing })
+const resolution = ref({ ...nothing })
+const resolveDirty = computed(() => (Object.keys(nothing) as Resolution[]).some((name) => resolution.value[name] !== resolutionStart.value[name]))
 watch(resolving, (is) => {
   if (!is) return
   reset()
-  resolutionStart.value = {
-    resolution_code: props.row.resolution_code?.value || 'fix_applied',
-    cause_notes: props.row.cause_notes?.value ?? '',
-    workaround: props.row.workaround?.value ?? '',
-    fix_notes: props.row.fix_notes?.value ?? '',
-  }
+  resolutionStart.value = { resolution_code: known('resolution_code') || 'fix_applied', cause_notes: known('cause_notes'), workaround: known('workaround'), fix_notes: known('fix_notes') }
   resolution.value = { ...resolutionStart.value }
 })
 const resolutionCodes = computed(() => [
@@ -81,7 +78,9 @@ function choose(step: ProblemStep) {
   if (step.state === resolvedState) resolving.value = true
   else void go(step.state)
 }
-const submitResolve = () => go(resolvedState, resolution.value)
+/** Sends only what is different, so that it doesn't undo what someone else wrote meanwhile. */
+const submitResolve = () =>
+  go(resolvedState, Object.fromEntries(Object.entries(resolution.value).filter(([name, value]) => editable(name as Resolution) && value !== known(name as Resolution))))
 
 async function toggleKnownError() {
   if (!data.value) return
@@ -127,26 +126,21 @@ const stepLabel = (step: ProblemStep) => {
 }
 
 const childForm = ref<Form>()
-const addingKind = ref<'incident' | 'change_request'>()
-const adding = computed({ get: () => !!addingKind.value, set: (is) => { if (!is) addingKind.value = undefined } })
-const addFailed = ref(false)
-const forms = new Map<string, Form>()
+const adding = ref(false)
+const fetching = ref('')
+const addFailed = ref('')
 async function addLinked(kind: 'incident' | 'change_request') {
-  addFailed.value = false
-  let target = forms.get(kind)
+  if (fetching.value) return
+  fetching.value = kind
+  addFailed.value = ''
+  const { data: target, error } = await getForm(kind)
+  fetching.value = ''
   if (!target) {
-    const reply = await getForm(kind)
-    if (reply.data) {
-      target = reply.data
-      forms.set(kind, target)
-    }
-  }
-  if (!target) {
-    addFailed.value = true
+    addFailed.value = error?.message ?? t('error.connection')
     return
   }
   childForm.value = target
-  addingKind.value = kind
+  adding.value = true
 }
 </script>
 
@@ -156,13 +150,13 @@ async function addLinked(kind: 'incident' | 'change_request') {
   <section v-else class="mb-6 rounded border border-hair p-4">
     <div class="flex flex-wrap items-center gap-2">
       <p class="grow text-lg">
-        <span class="text-muted">{{ t('problem.state') }}: </span>
-        <bdi class="font-bold">{{ data.state }}</bdi>
+        <template v-if="data.state"><span class="text-muted">{{ t('problem.state') }}: </span>
+        <bdi class="font-bold">{{ data.state }}</bdi></template>
         <span v-if="data.knownError" class="ms-2 inline-block rounded border border-rule bg-tag px-2 py-0.5 text-sm font-bold">{{ t('problem.knownError') }}</span>
       </p>
       <template v-if="data.write">
         <AppButton v-for="(step, i) in data.next" :key="step.state" :variant="i === 0 && !isReopen(data.stateValue, step.state) ? 'primary' : 'secondary'" :aria-busy="busy" @click="choose(step)">{{ stepLabel(step) }}</AppButton>
-        <AppButton :aria-busy="busy" @click="toggleKnownError">{{ t(data.knownError ? 'problem.unmarkKnownError' : 'problem.markKnownError') }}</AppButton>
+        <AppButton v-if="form.fields.find((f) => f.name === 'known_error')?.write" :aria-busy="busy" @click="toggleKnownError">{{ t(data.knownError ? 'problem.unmarkKnownError' : 'problem.markKnownError') }}</AppButton>
         <AppButton v-if="data.hasWorkaround && data.openIncidents > 0" @click="sharing = true">{{ t('problem.shareSubmit') }}</AppButton>
       </template>
     </div>
@@ -171,9 +165,9 @@ async function addLinked(kind: 'incident' | 'change_request') {
 
     <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
       <h3 class="font-bold">{{ t('problem.incidents') }}</h3>
-      <AppButton v-if="data.write" @click="addLinked('incident')">{{ t('problem.newIncident') }}</AppButton>
+      <AppButton v-if="data.newIncident" :aria-busy="fetching === 'incident'" @click="addLinked('incident')">{{ t('problem.newIncident') }}</AppButton>
     </div>
-    <div role="alert"><p v-if="addFailed" class="font-bold text-accent">{{ t('error.connection') }}</p></div>
+    <div role="alert"><p v-if="addFailed" class="font-bold text-accent">{{ addFailed }}</p></div>
     <ul v-if="data.incidents.length">
       <li v-for="inc in data.incidents" :key="inc.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-hair py-1 wrap-anywhere">
         <button type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'incident', inc.id)">
@@ -189,7 +183,7 @@ async function addLinked(kind: 'incident' | 'change_request') {
 
     <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
       <h3 class="font-bold">{{ t('problem.changes') }}</h3>
-      <AppButton v-if="data.write" @click="addLinked('change_request')">{{ t('problem.newChange') }}</AppButton>
+      <AppButton v-if="data.newChange" :aria-busy="fetching === 'change_request'" @click="addLinked('change_request')">{{ t('problem.newChange') }}</AppButton>
     </div>
     <ul v-if="data.changes.length">
       <li v-for="chg in data.changes" :key="chg.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-hair py-1 wrap-anywhere">
@@ -202,12 +196,10 @@ async function addLinked(kind: 'incident' | 'change_request') {
     <p v-if="data.moreChanges" class="text-muted">{{ t('problem.moreChanges') }}</p>
 
     <AppDialog v-model:open="resolving" :busy="busy" :dirty="resolveDirty" :title="t('problem.resolve')">
-      <p v-if="data.openIncidents > 0" class="mb-3 text-muted">{{ t('problem.resolveHint', { awaiting: data.awaitingCount, other: otherOpenIncidents(data) }) }}</p>
+      <p v-if="data.openIncidents > 0" class="mb-3 text-muted">{{ settlesIncidents(resolution.resolution_code) ? t('problem.resolveHint', { awaiting: data.awaitingCount, other: otherOpenIncidents(data) }) : t('problem.resolveHintNone', { count: data.openIncidents }) }}</p>
       <form :id="resolveFormId" novalidate @submit.prevent="submitResolve">
-        <FormField :label="label('resolution_code')" :error="problems.resolution_code"><SelectInput v-model="resolution.resolution_code" :options="resolutionCodes" /></FormField>
-        <FormField :label="label('cause_notes')" :error="problems.cause_notes"><TextArea v-model="resolution.cause_notes" maxlength="32000" /></FormField>
-        <FormField :label="label('workaround')" :error="problems.workaround"><TextArea v-model="resolution.workaround" maxlength="32000" /></FormField>
-        <FormField :label="label('fix_notes')" :error="problems.fix_notes"><TextArea v-model="resolution.fix_notes" maxlength="32000" /></FormField>
+        <FormField v-if="editable('resolution_code')" :label="label('resolution_code')" :error="problems.resolution_code"><SelectInput v-model="resolution.resolution_code" :options="resolutionCodes" /></FormField>
+        <FormField v-for="name in noted.filter(editable)" :key="name" :label="label(name)" :error="problems[name]"><TextArea v-model="resolution[name]" maxlength="32000" /></FormField>
         <div role="alert"><p v-if="failure && resolving" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
       </form>
       <template #footer="{ close }">

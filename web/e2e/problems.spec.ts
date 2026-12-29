@@ -19,6 +19,7 @@ test('a problem links incidents and changes, shares a workaround, and resolves w
     cause_notes: 'IKE timeout mismatch',
     workaround: 'Reconnect VPN client',
   })
+  const unknown = await add(page, 'problem', { short_description: `Not understood ${key}` })
   const awaitingInc = await add(page, 'incident', {
     short_description: `Waiting incident ${key}`,
     state: '3',
@@ -58,10 +59,18 @@ test('a problem links incidents and changes, shares a workaround, and resolves w
   await button(page, 'Go on to: Assess').click()
   await button(page, 'Resolve problem').click()
   await expect(dialog(page).getByText(/1 awaiting this problem will be resolved/)).toBeVisible()
+  await dialog(page).getByLabel('Resolution code').selectOption('Duplicate')
+  await expect(dialog(page).getByText(/None of them is resolved/)).toBeVisible()
+  await dialog(page).getByLabel('Resolution code').selectOption('Fix applied')
+  // What someone else writes meanwhile stays.
+  const patched = await page.request.patch(`/api/now/table/problem/${problem.sys_id}`, { data: { cause_notes: 'Written meanwhile' } })
+  expect(patched.status()).toBe(200)
   await dialog(page).getByLabel('Fix notes').fill('Aligned gateway IKE interval to 8h')
   await checkPage(page)
   await button(page, 'Resolve problem').click()
   await expect(dialog(page).getByText('Aligned gateway IKE interval to 8h')).toBeVisible()
+
+  await expect(dialog(page).getByText('Written meanwhile')).toBeVisible()
 
   // Verify the awaiting incident moved to Resolved and the active incident stayed In progress.
   const awaitingAfter = await (await page.request.get(`/api/now/table/incident/${awaitingInc.sys_id}?sysparm_display_value=all`)).json()
@@ -75,6 +84,7 @@ test('a problem links incidents and changes, shares a workaround, and resolves w
   await button(page, 'Close').click()
   await page.getByLabel('List', { exact: true }).selectOption({ label: 'Known errors' })
   await expect(page.getByRole('button', { name: problem.number })).toBeVisible()
+  await expect(page.getByRole('button', { name: unknown.number })).toHaveCount(0)
 })
 
 for (const [locale, theme] of [['de', 'dark'], ['he', 'light']] as const) {
