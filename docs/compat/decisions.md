@@ -23,3 +23,6 @@ What we chose where the sources leave it open, or where the choice shapes the pr
 | 17 | 2026-12-28 | T3 | A record is called by its field `name`, else `number`, else its first text. | The documentation has a setting for it, which T1 doesn't. |
 | 18 | 2026-12-28 | T3 | A change that changes nothing leaves `sys_mod_count` and `sys_updated_on` as they are. | Programs that copy changes would otherwise see records change all the time. |
 | 19 | 2026-12-28 | T3 | Errors are `{"error": {"message", "detail"}, "status": "failure"}`. | The documentation leaves the form open. ServiceNow's own client PySNC (MIT) names these three parts. |
+| 20 | 2026-12-28 | T2 | Servidora brings the tables `task`, `sys_user` and `sys_user_group` along. The names and those of their fields come from the examples in the Table API's documentation. Labels and choices are our own. | Programs look for these names. |
+| 21 | 2026-12-28 | T2 | The records of `sys_user` are the accounts. Passwords and who is an administrator can't be seen or changed there. | One list of people, and no way to become an administrator through records. |
+| 22 | 2026-12-28 | T2 | Numbers have a prefix and at least 7 digits. A number is lost if saving the record fails. | Counting without gaps would make everyone who creates a task wait for the others. |
