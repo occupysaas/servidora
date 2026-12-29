@@ -198,7 +198,7 @@ func TestQueries(t *testing.T) {
 	equal(t, "label", ada.numbers("state", "Closed"), "C")
 	equal(t, "query wins", ada.numbers("sysparm_query", "number=B", "number", "A"), "B")
 
-	for _, query := range []string{"callerDYNAMICx", "callerIN_HIERARCHYx", "openedRELATIVEGT@hour@ago@1", "caller=javascript:gs.getUserID()",
+	for _, query := range []string{"callerDYNAMICx", "callerIN_HIERARCHYx", "openedRELATIVEGT@hour@ago@1", "caller=javascript:gs.hasRole('x')",
 		"notesLIKEx", "costSAMEAStitle", "openedSAMEASdue@day", "costBETWEEN1", "caller=1^RLQUERYtask.caller,>=1^ENDRLQUERY"} {
 		answer := ada.want(400, "GET", nowPath+"job?sysparm_query="+url.QueryEscape(query), "")
 		equal(t, query, answer.at("status"), "failure")
@@ -285,10 +285,7 @@ func TestWrongRecords(t *testing.T) {
 	xml.header.Set("Content-Type", "application/xml")
 	xml.want(415, "POST", nowPath+"job", "<x/>")
 
-	// Only administrators, until there are roles.
-	person := s.signIn("mei@example.com")
 	for _, r := range [][2]string{{"GET", "job"}, {"POST", "job"}, {"GET", "job/" + id}, {"PUT", "job/" + id}, {"PATCH", "job/" + id}, {"DELETE", "job/" + id}} {
-		person.want(403, r[0], nowPath+r[1], "")
 		challenge := s.anonymous().want(401, r[0], nowPath+r[1], "").header.Get("WWW-Authenticate")
 		equal(t, "challenge", strings.HasPrefix(challenge, "Basic "), true)
 	}

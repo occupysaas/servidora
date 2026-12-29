@@ -77,7 +77,7 @@ func TestEveryType(t *testing.T) {
 }
 
 // builtIn is how many tables Servidora brings along.
-const builtIn = 3
+const builtIn = 7
 
 func TestExtend(t *testing.T) {
 	t.Parallel()
@@ -274,7 +274,7 @@ func TestChangesAtOnce(t *testing.T) {
 	if err != nil || len(c.Table("thing").Fields) != 8 {
 		t.Errorf("got %+v, %v", c.Table("thing"), err)
 	}
-	if n := one.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'records' AND indexname LIKE 'i%' AND tablename = 't4'"); n != "8" {
+	if n := one.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'records' AND indexname LIKE 'i%' AND tablename = 't8'"); n != "8" {
 		t.Errorf("there are %s indexes, want 8", n)
 	}
 }

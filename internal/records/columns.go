@@ -1,10 +1,14 @@
 package records
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -24,6 +28,8 @@ type column struct {
 	// record is the ID of the record that has the value.
 	record string
 	shown  string // for standard fields that people see differently
+	// hidden is for a field that the person can't read, or that a hidden one leads to.
+	hidden bool
 }
 
 // standard are the fields that every record has.
@@ -56,6 +62,15 @@ type builder struct {
 	joins   []string
 	joined  map[string]place
 	args    []any
+	base    string // the name of the records of table
+	names   *int   // counts, so that every other name is different
+	// who only sees what they may. In conditions of rules that is Servidora, and
+	// me is still the person.
+	who, me access.Person
+	// strict refuses what a query may leave out.
+	strict bool
+	// err is the first error of a rule. What it would have allowed isn't allowed.
+	err error
 }
 
 type place struct {
@@ -63,8 +78,112 @@ type place struct {
 	table *tables.Table
 }
 
-func newBuilder(c *tables.Catalog, t *tables.Table) *builder {
-	return &builder{catalog: c, table: t, joined: map[string]place{}}
+func newBuilder(c *tables.Catalog, t *tables.Table, p access.Person) *builder {
+	return &builder{catalog: c, table: t, joined: map[string]place{}, base: "a", names: new(int), who: p, me: p}
+}
+
+func (b *builder) name(kind string) string {
+	*b.names++
+	return fmt.Sprintf("%s%d", kind, *b.names)
+}
+
+// permit is true for the records of t, read under the name alias, with which the
+// person may do action. The records can also be of tables that extend t, and
+// those can have rules of their own.
+func (b *builder) permit(t *tables.Table, alias, action string) string {
+	if b.who.Everything() {
+		return "TRUE"
+	}
+	type group struct {
+		all        bool
+		conditions []string
+		from       *tables.Table
+		classes    []string
+	}
+	var groups []*group
+	for _, class := range b.catalog.Tables {
+		if !slices.Contains(class.Chain(), t) {
+			continue
+		}
+		all, conditions, from := b.who.Records(class, action)
+		at := slices.IndexFunc(groups, func(g *group) bool { return g.from == from && g.all == all })
+		if at < 0 {
+			at = len(groups)
+			groups = append(groups, &group{all, conditions, from, nil})
+		}
+		groups[at].classes = append(groups[at].classes, strconv.Itoa(class.ID))
+	}
+	var parts []string
+	for _, g := range groups {
+		sql := "TRUE"
+		if !g.all {
+			if len(g.conditions) == 0 {
+				continue
+			}
+			sql = b.fits(g.from, alias, g.conditions)
+		}
+		if len(groups) > 1 {
+			sql = "(" + alias + ".class IN (" + strings.Join(g.classes, ", ") + ") AND " + sql + ")"
+		}
+		parts = append(parts, sql)
+	}
+	if len(parts) == 0 {
+		return "FALSE"
+	}
+	return "(" + strings.Join(parts, " OR ") + ")"
+}
+
+// fits is true if the record under the name alias fits any of the conditions,
+// which are about fields of t.
+func (b *builder) fits(t *tables.Table, alias string, conditions []string) string {
+	rule := newBuilder(b.catalog, t, access.System)
+	rule.me, rule.strict, rule.names, rule.args, rule.base = b.me, true, b.names, b.args, b.name("r")
+	var any []string
+	for _, c := range conditions {
+		sql, err := rule.condition1(c)
+		if err != nil {
+			b.err = errors.Join(b.err, err)
+			continue
+		}
+		any = append(any, "("+sql+")")
+	}
+	b.args = rule.args
+	if len(any) == 0 {
+		return "FALSE"
+	}
+	return "EXISTS (SELECT" + rule.from() + " WHERE " + rule.base + ".id = " + alias + ".id AND (" + strings.Join(any, " OR ") + "))"
+}
+
+// condition1 reads the whole condition of a rule, or fails.
+func (b *builder) condition1(encoded string) (string, error) {
+	q, err := parse(encoded)
+	if err != nil {
+		return "", err
+	}
+	if q.skipped > 0 || len(q.order) > 0 || slices.ContainsFunc(q.groups, func(g [][]condition) bool { return len(g) == 0 }) {
+		return "", httpapi.Fail(http.StatusBadRequest, "This isn't a condition.")
+	}
+	return b.where(q)
+}
+
+// CheckCondition says what is wrong with the condition of a rule for t.
+func CheckCondition(c *tables.Catalog, t *tables.Table, condition string) error {
+	b := newBuilder(c, t, access.System)
+	b.strict = true
+	_, err := b.condition1(condition)
+	return err
+}
+
+// missing is the error for a field that a condition of a rule or query can't use.
+func (b *builder) missing(name string, col column) error {
+	switch {
+	case col.hidden:
+		// Finding or sorting records by the field would tell what is in it.
+		return httpapi.Fail(http.StatusForbidden, "You can't read the field "+name+".")
+	case b.strict:
+		return httpapi.Fail(http.StatusBadRequest, "There is no field "+name+".")
+	}
+	return nil
 }
 
 // source reads the records of t under the name alias, with the tables that t
@@ -107,15 +226,18 @@ func (b *builder) arg(v any) string {
 }
 
 func (b *builder) from() string {
-	return " FROM " + source(b.table, "a") + strings.Join(b.joins, "")
+	return " FROM " + source(b.table, b.base) + strings.Join(b.joins, "")
 }
 
 // column finds what a name leads to. It answers false if there is no such field.
 func (b *builder) column(name string) (column, bool, error) {
 	steps := strings.Split(name, ".")
-	at := place{"a", b.table}
+	at := place{b.base, b.table}
+	hidden := false
 	for i, step := range steps {
 		col, ok := b.in(at, step)
+		hidden = hidden || col.hidden
+		col.hidden = hidden
 		if !ok || i == len(steps)-1 {
 			return col, ok, nil
 		}
@@ -128,13 +250,21 @@ func (b *builder) column(name string) (column, bool, error) {
 			if i >= maxSteps || len(b.joins) >= maxJoins {
 				return column{}, false, httpapi.Fail(http.StatusBadRequest, "The request follows too many references: "+name)
 			}
-			next = place{fmt.Sprintf("j%d", len(b.joins)), col.target}
-			b.joins = append(b.joins, " LEFT JOIN "+joinable(source(col.target, next.alias))+" ON "+next.alias+".id = "+col.sql)
+			next = place{b.name("j"), col.target}
+			b.joins = append(b.joins, " LEFT JOIN "+joinable(source(col.target, next.alias))+" ON "+next.alias+".id = "+col.sql+b.only(col.target, next.alias))
 			b.joined[path] = next
 		}
 		at = next
 	}
 	return column{}, false, nil
+}
+
+// only is an addition to a join that leaves out records which the person can't read.
+func (b *builder) only(t *tables.Table, alias string) string {
+	if sql := b.permit(t, alias, tables.Read); sql != "TRUE" {
+		return " AND " + sql
+	}
+	return ""
 }
 
 func (b *builder) in(at place, name string) (column, bool) {
@@ -151,7 +281,7 @@ func (b *builder) in(at place, name string) (column, bool) {
 	if f == nil {
 		return column{}, false
 	}
-	return column{sql: fieldSQL(f, at.alias), kind: f.Type, field: f, target: b.catalog.Table(f.Table), record: at.alias + ".id"}, true
+	return column{sql: fieldSQL(f, at.alias), kind: f.Type, field: f, target: b.catalog.Table(f.Table), record: at.alias + ".id", hidden: !b.who.Field(f, tables.Read)}, true
 }
 
 // value is the stored value as text, or NULL if there is none.
@@ -172,14 +302,15 @@ func (c column) value() string {
 }
 
 // display is the value as people see it, as text.
-func (c column) display() string {
+func (b *builder) display(c column) string {
 	switch {
 	case c.shown != "":
 		return c.shown
 	case c.kind == tables.Choice:
 		return fmt.Sprintf("coalesce((SELECT label FROM field_choices WHERE field_id = %d AND value = %s), %s)", c.field.ID, c.sql, c.sql)
 	case c.kind == tables.Reference:
-		return fmt.Sprintf("(SELECT %s FROM %s WHERE d.id = %s)", title(c.target, "d"), source(c.target, "d"), c.sql)
+		d := b.name("d")
+		return fmt.Sprintf("(SELECT %s FROM %s WHERE %s.id = %s%s)", b.title(c.target, d), source(c.target, d), d, c.sql, b.only(c.target, d))
 	case c.kind == tables.Journal:
 		return fmt.Sprintf(`(SELECT CASE WHEN length(s) > %d THEN left(s, %d) || E'\n…' ELSE s END FROM (
 			SELECT string_agg(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' - ' || created_by || E'\n' || body, E'\n\n' ORDER BY id DESC)
@@ -191,7 +322,7 @@ func (c column) display() string {
 
 // title is what a record of t is called where another one points to it: its name,
 // its number, or else its first text.
-func title(t *tables.Table, alias string) string {
+func (b *builder) title(t *tables.Table, alias string) string {
 	id := "replace(" + alias + ".id::text, '-', '')"
 	var best *tables.Field
 	for _, f := range t.All() {
@@ -206,7 +337,7 @@ func title(t *tables.Table, alias string) string {
 			best = f
 		}
 	}
-	if best == nil {
+	if best == nil || !b.who.Field(best, tables.Read) {
 		return id
 	}
 	return "coalesce(" + fieldSQL(best, alias) + ", " + id + ")"

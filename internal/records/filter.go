@@ -2,6 +2,7 @@ package records
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,7 +38,7 @@ func (b *builder) where(q query) (string, error) {
 	if len(groups) == 0 {
 		return "", nil
 	}
-	return " WHERE " + strings.Join(groups, " OR "), nil
+	return strings.Join(groups, " OR "), nil
 }
 
 // order always ends with the ID, so that pages never overlap. IDs grow with
@@ -49,7 +50,13 @@ func (b *builder) order(q query) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !ok || col.kind == tables.Journal {
+		if !ok || col.hidden {
+			if err := b.missing(o.field, col); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if col.kind == tables.Journal {
 			continue
 		}
 		by := col.sql
@@ -57,14 +64,14 @@ func (b *builder) order(q query) (string, error) {
 			by = asNumber(col.sql) + map[bool]string{true: " DESC NULLS LAST"}[o.descending] + ", " + by
 		}
 		if col.kind == tables.Reference {
-			by = col.display()
+			by = b.display(col)
 		}
 		if o.descending {
 			by += " DESC NULLS LAST"
 		}
 		sql += by + ", "
 	}
-	return sql + "a.id", nil
+	return sql + b.base + ".id", nil
 }
 
 var comparisons = map[string]string{
@@ -77,8 +84,11 @@ var comparisons = map[string]string{
 // and NSAMEAS, a condition is never true for a field without a value.
 func (b *builder) condition(c condition) (string, bool, error) {
 	col, ok, err := b.column(c.field)
-	if err != nil || !ok {
+	if err != nil {
 		return "", false, err
+	}
+	if !ok || col.hidden {
+		return "", false, b.missing(c.field, col)
 	}
 	as := func(sql string) (string, bool, error) { return sql, true, nil }
 	if c.operator == "" || strings.HasPrefix(c.operator, "IN_") || col.kind == tables.Journal {
@@ -97,8 +107,11 @@ func (b *builder) condition(c condition) (string, bool, error) {
 			return "", false, unsupported(c.field + c.operator + c.value)
 		}
 		other, ok, err := b.column(c.value)
-		if err != nil || !ok {
+		if err != nil {
 			return "", false, err
+		}
+		if !ok || other.hidden {
+			return "", false, b.missing(c.value, other)
 		}
 		if family(col.kind) != family(other.kind) || other.kind == tables.Journal {
 			return "", false, unsupported("comparing " + c.field + " with " + c.value)
@@ -113,7 +126,7 @@ func (b *builder) condition(c condition) (string, bool, error) {
 	case "LIKE", "*", "NOT LIKE", "!*", "STARTSWITH", "ENDSWITH", "%":
 		text := col.value()
 		if col.kind == tables.Reference {
-			text = col.display()
+			text = b.display(col)
 		}
 		p := b.arg(c.value) + "::text"
 		switch c.operator {
@@ -128,8 +141,11 @@ func (b *builder) condition(c condition) (string, bool, error) {
 
 	case "IN", "NOT IN":
 		var known []string
+		if c.value == myGroups && col.kind == tables.Reference {
+			known, c.value = slices.Clone(b.me.Groups), ""
+		}
 		for _, v := range strings.Split(c.value, ",") {
-			text, ok, err := normal(col, v)
+			text, ok, err := b.normal(col, v)
 			if err != nil {
 				return "", false, err
 			}
@@ -179,7 +195,7 @@ func (b *builder) condition(c condition) (string, bool, error) {
 			}
 		}
 		if _, isID := recordID(c.value); col.kind == tables.Reference && !isID {
-			return as(col.display() + " " + comparisons[c.operator] + " " + b.arg(c.value) + "::text")
+			return as(b.display(col) + " " + comparisons[c.operator] + " " + b.arg(c.value) + "::text")
 		}
 	}
 	return b.compare(col, c.operator, c.value)
@@ -197,7 +213,7 @@ func (b *builder) between(col column, from, to string) (string, bool, error) {
 var wholeNumber = regexp.MustCompile(`^-?[0-9]{1,18}$`)
 
 func (b *builder) compare(col column, operator, value string) (string, bool, error) {
-	text, ok, err := normal(col, value)
+	text, ok, err := b.normal(col, value)
 	if err != nil {
 		return "", false, err
 	}
@@ -241,7 +257,10 @@ func cast(k tables.Type) string {
 
 // normal writes a value the way the database reads it. It answers false if no
 // field of this type can have the value.
-func normal(col column, value string) (string, bool, error) {
+func (b *builder) normal(col column, value string) (string, bool, error) {
+	if value == myself && (col.kind == tables.Reference || col.kind == identity) {
+		value = b.me.ID
+	}
 	if strings.HasPrefix(value, "javascript:") {
 		t, ok := scriptTime(value, time.Now())
 		if !ok || col.kind != tables.DateTime && col.kind != tables.Date {
@@ -271,6 +290,12 @@ func normal(col column, value string) (string, bool, error) {
 	}
 	return value, true, nil
 }
+
+// Scripts that stand for the person who asks.
+const (
+	myself   = "javascript:gs.getUserID()"
+	myGroups = "javascript:gs.getUser().getMyGroups()"
+)
 
 var daysAgo = regexp.MustCompile(`^javascript:gs\.daysAgo(Start|End)\(([0-9]{1,5})\)$`)
 

@@ -1157,7 +1157,7 @@
             }
           },
           "403": {
-            "description": "Only administrators can do this.",
+            "description": "The person may not do this, or not with one of the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1324,7 +1324,7 @@
             }
           },
           "403": {
-            "description": "Only administrators can do this.",
+            "description": "The person may not do this, or not with one of the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1476,7 +1476,7 @@
             }
           },
           "403": {
-            "description": "Only administrators can do this.",
+            "description": "The person may not do this, or not with one of the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1637,7 +1637,7 @@
             }
           },
           "403": {
-            "description": "Only administrators can do this.",
+            "description": "The person may not do this, or not with one of the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1818,7 +1818,7 @@
             }
           },
           "403": {
-            "description": "Only administrators can do this.",
+            "description": "The person may not do this, or not with one of the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1921,7 +1921,7 @@
             }
           },
           "403": {
-            "description": "Only administrators can do this.",
+            "description": "The person may not do this, or not with one of the fields.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1966,6 +1966,170 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/tables/{table}/rules": {
+      "get": {
+        "operationId": "getRules",
+        "summary": "Who may do what with the records of a table",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The table's own rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rules"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setRules",
+        "summary": "Replace all rules of a table. Without rules for an action, those of the table that it extends count",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Rules"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The table's own rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Rules"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The table is busy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -2535,6 +2699,51 @@
           },
           "status": {
             "const": "failure"
+          }
+        }
+      },
+      "Rule": {
+        "type": "object",
+        "description": "Allows something that is otherwise only for administrators.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "enum": [
+              "read",
+              "create",
+              "write",
+              "delete"
+            ]
+          },
+          "field": {
+            "type": "string",
+            "description": "Makes the rule one about this field, for reading or writing. As soon as a field has such a rule, only who has one can do it."
+          },
+          "role": {
+            "type": "string",
+            "description": "The name of a role. Without it, everyone who is signed in may."
+          },
+          "condition": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "An encoded query that a record must fit. Not for fields."
+          }
+        }
+      },
+      "Rules": {
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/Rule"
+            }
           }
         }
       }
