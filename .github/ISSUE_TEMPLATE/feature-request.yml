@@ -1,0 +1,25 @@
+name: Feature request
+description: Ask for something that is not on the roadmap yet.
+labels: ["feature-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Is it already an [idea for after 0.1.0](https://github.com/occupysaas/servidora/issues?q=is%3Aissue+label%3Aroadmap-vote)?
+        Then add a 👍 to that issue instead: votes there help set the order.
+
+        This page is public. Leave out names, addresses, credentials and customer data.
+  - type: textarea
+    id: what
+    attributes:
+      label: What do you need?
+      description: What you want to do, and what you use for it today.
+    validations:
+      required: true
+  - type: textarea
+    id: blocked
+    attributes:
+      label: What does it block?
+      description: For example, "we can't move without it" or "nice to have".
+    validations:
+      required: false

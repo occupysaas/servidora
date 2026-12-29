@@ -4,6 +4,8 @@ This page splits Servidora into items that several people and their agents can b
 
 **Only the "Needs" column decides the order.** An item can be claimed when everything it needs has merged. GitHub shows the same on each issue as "Blocked by".
 
+**What comes after these items is open to [votes](../voting.md).** An idea gets a brief here once the maintainer schedules it.
+
 ## Free on day one
 
 - [F1](f1-source-policy.md) Source policy and project rules (maintainer-only)

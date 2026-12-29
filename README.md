@@ -71,7 +71,8 @@ sign-on and email.
 - [Known gaps](docs/known-gaps.md): what doesn't work yet.
 - [Table API](docs/compat/table-api.md) and [the other APIs](docs/compat/more-apis.md).
 - [Changelog](CHANGELOG.md): what's new.
-- [Roadmap](docs/paths/README.md): what comes next.
+- [Roadmap](docs/paths/README.md): what is being built.
+- [Vote for what comes after 0.1.0](docs/voting.md) with a 👍.
 
 ## Upgrade
 

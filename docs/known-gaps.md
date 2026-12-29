@@ -1,6 +1,7 @@
 # Known gaps
 
 What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by itself.
+Some of it is among the ideas to [vote](voting.md) for.
 
 | Since | Gap | Until then |
 |---|---|---|
