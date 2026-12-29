@@ -197,7 +197,7 @@ func (s *Service) getCategory(w http.ResponseWriter, r *http.Request, p access.P
 	var cat scCategorySummary
 	err := s.DB.QueryRow(r.Context(), `SELECT replace(c.id::text, '-', ''), coalesce(c.name, ''), coalesce(c.description, ''), c.active,
 		(SELECT count(*) FROM records.sc_cat_item i WHERE i.category = c.id AND i.active AND ($2 OR i.role IS NULL OR i.role = ANY($1::text[]::uuid[])))
-		FROM records.sc_category c WHERE c.id = $3::uuid AND c.active`,
+		FROM records.sc_category c WHERE c.id = $3::uuid AND c.active AND ($2 OR EXISTS (SELECT 1`+visibleItemSQL+` AND i.category = $3::uuid))`,
 		p.Roles(), p.Everything(), id).Scan(&cat.SysID, &cat.Title, &cat.Description, &cat.Active, &cat.ItemsCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpapi.Fail(http.StatusNotFound, "There is no such category.")

@@ -45,7 +45,8 @@ const usage = `Usage:
   servidora add-user -email ADDRESS -name NAME [-admin] [-no-password]
                                                  add an account; asks for the password.
                                                  -no-password is for single sign-on only
-  servidora set-password -email ADDRESS          replace a password, and sign the person out everywhere
+  servidora set-password -email ADDRESS          replace a password, sign the person out everywhere
+                                                 and delete their API tokens
   servidora test-email -to ADDRESS               send a message, to check the settings for email
   servidora ingest-email                         read one raw email from stdin and process it
   servidora version                              print the version
@@ -375,7 +376,7 @@ func setPassword(ctx context.Context, args []string, in *os.File, out io.Writer)
 	if err := auth.SetPassword(ctx, db, *email, password); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(out, "The password was changed.")
+	_, err = fmt.Fprintln(out, "The password was changed. The person is signed out everywhere, and their API tokens no longer work.")
 	return err
 }
 

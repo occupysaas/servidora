@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -103,6 +104,49 @@ func TestHiddenClashes(t *testing.T) {
 	all := bo.want(200, "GET", changesPath+"/"+id, "")
 	equal(t, "full", len(all.at("clashes").([]any)), maxShown)
 	equal(t, "more", all.at("more"), true)
+}
+
+// What a rule hides on the record is hidden here too.
+func TestHiddenFieldsOfChanges(t *testing.T) {
+	t.Parallel()
+	_, ada, bo, cy, group := network(t)
+	plan := planOf(group, "2027-01-02 10:00:00", "2027-01-02 12:00:00")
+	id, other := bo.add("change_request", plan), bo.add("change_request", plan)
+	bo.add("change_task", `{"short_description":"Unplug","change_request":"`+id+`"}`)
+	ada.role("planner")
+	hide := func(table, field string) { // from all but administrators
+		kept := []string{}
+		for _, r := range ada.want(200, "GET", tablesPath+"/"+table+"/rules", "").at("rules").([]any) {
+			data, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kept = append(kept, string(data))
+		}
+		ada.rules(table, strings.Join(append(kept, `{"action":"read","field":"`+field+`","role":"planner"}`), ","))
+	}
+	seen := cy.want(200, "GET", changesPath+"/"+id, "")
+	equal(t, "clash", seen.at("clashes", 0, "name"), "New router")
+	equal(t, "same", seen.at("clashes", 0, "same"), true)
+	equal(t, "task", seen.at("tasks", 0, "name"), "Unplug")
+	for _, field := range []string{"number", "short_description", "state", "assignment_group"} {
+		hide("task", field)
+	}
+	hidden := cy.want(200, "GET", changesPath+"/"+id, "")
+	equal(t, "state", hidden.at("state"), "")
+	equal(t, "next", len(hidden.at("next").([]any)), 0)
+	equal(t, "still found", hidden.at("clashes", 0, "id"), other)
+	equal(t, "not the group", hidden.at("clashes", 0, "same"), false)
+	for _, key := range []string{"number", "name", "state"} {
+		equal(t, "clash "+key, hidden.at("clashes", 0, key), "")
+		equal(t, "task "+key, hidden.at("tasks", 0, key), "")
+	}
+	hide("change_request", "start_date")
+	hide("change_task", "change_request")
+	hidden = cy.want(200, "GET", changesPath+"/"+id, "")
+	equal(t, "no clashes", len(hidden.at("clashes").([]any)), 0)
+	equal(t, "no tasks", len(hidden.at("tasks").([]any)), 0)
+	equal(t, "administrator", ada.want(200, "GET", changesPath+"/"+id, "").at("clashes", 0, "name"), "New router")
 }
 
 // An approved change without its group can't start.

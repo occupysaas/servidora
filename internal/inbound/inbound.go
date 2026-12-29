@@ -325,7 +325,16 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg 
 	if id, err = s.Records.Save(ctx, tx, c, incident, "", values, false, person); err != nil {
 		return err
 	}
-	saved, skipped, err := saveInboundAttachments(ctx, tx, incident, id, msg.Attachments, person)
+	writable, err := records.Writable(ctx, tx, c, incident.Name, id, person)
+	if err != nil {
+		return err
+	}
+	files := msg.Attachments
+	if !journal.CanUploadFiles(incident, writable, person) {
+		files = nil
+		res.SkippedAttachments += len(msg.Attachments)
+	}
+	saved, skipped, err := saveInboundAttachments(ctx, tx, incident, id, files, person)
 	if err != nil {
 		return err
 	}

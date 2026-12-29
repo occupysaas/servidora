@@ -114,10 +114,10 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		if may, err = records.Readable(ctx, tx, c, changeTable, id, p); err != nil || !may {
 			return firstOf(err, missing)
 		}
-		v.State = label(t, stage)
+		v.State = p.Shown(t, "state", label(t, stage))
 		if may, err = records.Writable(ctx, tx, c, changeTable, id, p); err != nil {
 			return err
-		} else if may {
+		} else if may && v.State != "" && p.Field(t.Field("state"), tables.Write) {
 			for _, state := range next(kind, stage) {
 				v.Next = append(v.Next, step{state, label(t, state)})
 			}
@@ -147,6 +147,10 @@ func firstOf(err, other error) error {
 }
 
 func tasks(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person) ([]taskView, error) {
+	t := c.Table(taskTable)
+	if !p.Field(t.Field(changeTable), tables.Read) {
+		return nil, nil // whose tasks they are
+	}
 	visible, args, err := records.Visible(c, taskTable, p, id, maxTasks+1)
 	if err != nil {
 		return nil, err
@@ -160,7 +164,9 @@ func tasks(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p acces
 	}
 	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[taskView])
 	for i := range all {
-		all[i].State = label(c.Table(taskTable), all[i].State)
+		k := &all[i]
+		k.Number, k.Name = p.Shown(t, "number", k.Number), p.Shown(t, "short_description", k.Name)
+		k.State = p.Shown(t, "state", label(t, k.State))
 	}
 	return all, err
 }
@@ -168,12 +174,17 @@ func tasks(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p acces
 // clashes finds other changes that aren't over and are planned for the same
 // time, those of the same people first.
 func clashes(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person, v *view) error {
-	visible, args, err := records.Visible(c, changeTable, p, id, maxClashes+1)
+	t := c.Table(changeTable)
+	reads := func(field string) bool { return p.Field(t.Field(field), tables.Read) }
+	if !reads("start_date") || !reads("end_date") {
+		return nil // that they clash tells when they are
+	}
+	visible, args, err := records.Visible(c, changeTable, p, id, maxClashes+1, reads("assignment_group"), reads("assigned_to"))
 	if err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, `SELECT replace(o.id::text, '-', ''), coalesce(t.number, ''), coalesce(t.short_description, ''), o.stage, o.start_date, o.end_date,
-			coalesce(t.assignment_group = mt.assignment_group, false) OR coalesce(t.assigned_to = mt.assigned_to, false) AS same
+			$3 AND coalesce(t.assignment_group = mt.assignment_group, false) OR $4 AND coalesce(t.assigned_to = mt.assigned_to, false) AS same
 		FROM records.change_request m JOIN records.task mt ON mt.id = m.id
 		JOIN records.change_request o ON o.end_date > m.start_date AND o.start_date < m.end_date AND o.id <> m.id JOIN records.task t ON t.id = o.id
 		WHERE m.id = $1::uuid AND mt.active AND m.stage <> '0' AND t.active AND o.stage <> '0' AND o.id IN (`+visible+`)
@@ -187,7 +198,8 @@ func clashes(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p acc
 	}
 	v.More = len(all) > maxClashes
 	for _, o := range all[:min(len(all), maxClashes)] {
-		o.State = label(c.Table(changeTable), o.State)
+		o.Number, o.Name = p.Shown(t, "number", o.Number), p.Shown(t, "short_description", o.Name)
+		o.State = p.Shown(t, "state", label(t, o.State))
 		v.Clashes = append(v.Clashes, o)
 	}
 	return nil

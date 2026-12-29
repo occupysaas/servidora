@@ -599,6 +599,18 @@ func TestEmailReplies(t *testing.T) {
 	file := postRawEmail(t, ada, 200, "From: mei@example.com\r\nMessage-ID: <fourth@example.com>\r\nIn-Reply-To: <first@example.com>\r\nSubject: Re\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"+
 		"--b\r\nContent-Type: text/plain; name=photo.txt\r\n\r\nA photo\r\n--b\r\nContent-Type: text/html; name=page.html\r\n\r\n<script>1</script>\r\n--b--\r\n")
 	equal(t, "only a file", file.at("attachments"), float64(1))
+	// Whoever may not add files to incidents can't do it by email either.
+	ada.role("filer")
+	rules := []string{`{"action":"write","field":"comments","role":"filer"}`}
+	for _, r := range ada.want(200, "GET", tablesPath+"/task/rules", "").at("rules").([]any) {
+		data, _ := json.Marshal(r)
+		rules = append(rules, string(data))
+	}
+	ada.rules("task", strings.Join(rules, ","))
+	bare := postRawEmail(t, ada, 201, "From: mei@example.com\r\nMessage-ID: <with-file@example.com>\r\nSubject: Another\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"+
+		"--b\r\nContent-Type: text/plain\r\n\r\nSee the file\r\n--b\r\nContent-Type: text/plain; name=photo.txt\r\nContent-Disposition: attachment; filename=photo.txt\r\n\r\nA photo\r\n--b--\r\n")
+	equal(t, "without the file", bare.at("attachments"), float64(0))
+	equal(t, "skipped", bare.at("skippedAttachments"), float64(1))
 	seen, _ := json.Marshal(mei.want(200, "GET", "/api/servidora/1/records/incident/"+id+"/journal", "").body)
 	for text, want := range map[string]bool{"Old text": false, "Still none": true, "photo.txt": true, "page.html": false} {
 		if strings.Contains(string(seen), text) != want {

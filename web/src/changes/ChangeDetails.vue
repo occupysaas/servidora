@@ -94,7 +94,7 @@ async function addTask() {
     <div role="alert"><p v-if="failed" class="font-bold text-accent">{{ t('error.connection') }}</p></div>
     <ul v-if="change.tasks.length">
       <li v-for="task in change.tasks" :key="task.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-hair py-1 wrap-anywhere">
-        <button type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'change_task', task.id)"><bdi>{{ task.name || task.number }}</bdi></button>
+        <button type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'change_task', task.id)"><bdi>{{ task.name || task.number || '–' }}</bdi></button>
         <bdi :class="task.active ? 'font-bold' : 'text-muted'">{{ task.state }}</bdi>
       </li>
     </ul>
@@ -104,7 +104,7 @@ async function addTask() {
       <p class="text-muted">{{ t('change.clashesText') }}<template v-if="change.more"> {{ t('change.moreClashes') }}</template></p>
       <ul>
         <li v-for="other in change.clashes" :key="other.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-hair py-1 wrap-anywhere">
-          <span><button type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'change_request', other.id)"><bdi>{{ other.name || other.number }}</bdi></button><span class="block text-sm text-muted">{{ moment(other.start) }} – {{ moment(other.end) }}</span></span>
+          <span><button type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'change_request', other.id)"><bdi>{{ other.name || other.number || '–' }}</bdi></button><span class="block text-sm text-muted">{{ moment(other.start) }} – {{ moment(other.end) }}</span></span>
           <span v-if="other.same" class="font-bold text-accent">{{ t('change.same') }}</span>
         </li>
       </ul>

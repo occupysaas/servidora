@@ -262,6 +262,12 @@ type line struct {
 	OpenedAt         time.Time `json:"openedAt"`
 }
 
+// show turns the state into what people see, and leaves out what p may not read.
+func (l *line) show(t *tables.Table, p access.Person) {
+	l.Number, l.ShortDescription = p.Shown(t, "number", l.Number), p.Shown(t, "short_description", l.ShortDescription)
+	l.State = p.Shown(t, "state", states(t)(l.State))
+}
+
 // list has what the person asked for and what others asked for them.
 func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	offset := 0
@@ -276,14 +282,20 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) 
 	if err != nil {
 		return err
 	}
-	const mine = ` FROM (SELECT id FROM records.sc_request WHERE requested_for = $1::uuid
+	t := c.Table(requestTable)
+	visible, args, err := records.Visible(c, requestTable, p, p.ID)
+	if err != nil {
+		return err
+	}
+	mine := ` FROM (SELECT id FROM records.sc_request WHERE requested_for = $1::uuid
 		UNION SELECT a.id FROM records.task a JOIN records.sc_request q ON q.id = a.id WHERE a.opened_by = $1::uuid) m`
+	where := " WHERE m.id IN (" + visible + ")"
 	var total int
-	if err := s.Tables.DB.QueryRow(r.Context(), "SELECT count(*)"+mine, p.ID).Scan(&total); err != nil {
+	if err := s.Tables.DB.QueryRow(r.Context(), "SELECT count(*)"+mine+where, args...).Scan(&total); err != nil {
 		return err
 	}
 	rows, err := s.Tables.DB.Query(r.Context(), `SELECT replace(a.id::text, '-', ''), coalesce(a.number, ''), coalesce(a.short_description, ''), coalesce(a.state, ''), a.active, coalesce(a.opened_at, a.created_at)`+
-		mine+" JOIN records.task a ON a.id = m.id ORDER BY m.id DESC LIMIT $2 OFFSET $3", p.ID, page, offset)
+		mine+" JOIN records.task a ON a.id = m.id"+where+fmt.Sprintf(" ORDER BY m.id DESC LIMIT %d OFFSET %d", page, offset), args...)
 	if err != nil {
 		return err
 	}
@@ -291,9 +303,8 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) 
 	if err != nil {
 		return err
 	}
-	name := states(c.Table(requestTable))
 	for i := range found {
-		found[i].State = name(found[i].State)
+		found[i].show(t, p)
 	}
 	if found == nil {
 		found = []line{}
@@ -381,7 +392,9 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		if yes, err := records.Readable(ctx, tx, c, requestTable, out.ID, p); err != nil || !yes {
 			return errors.Join(err, map[bool]error{true: errNoRequest}[err == nil])
 		}
-		out.State = states(c.Table(requestTable))(out.State)
+		request, itemOf, taskOf, approvalOf := c.Table(requestTable), c.Table(itemTable), c.Table(taskTable), c.Table("sysapproval_approver")
+		out.show(request, p)
+		out.OpenedBy, out.RequestedFor = p.Shown(request, "opened_by", out.OpenedBy), p.Shown(request, "requested_for", out.RequestedFor)
 		out.Agent, _, _ = p.Records(c.Table(taskTable), tables.Read)
 		rows, err := tx.Query(ctx, `SELECT replace(a.id::text, '-', ''), coalesce(a.number, ''), coalesce(a.short_description, ''), coalesce(a.state, ''), a.active,
 			coalesce(d.answers, '[]'), coalesce(d.steps, '[]')
@@ -393,7 +406,8 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*itemView, error) {
 			i := &itemView{Tasks: []taskView{}, Upcoming: []string{}, Approvals: []approvalView{}}
 			err := row.Scan(&i.ID, &i.Number, &i.Name, &i.State, &i.Active, &i.Answers, &i.steps)
-			i.State = name(i.State)
+			i.Number, i.Name = p.Shown(itemOf, "number", i.Number), p.Shown(itemOf, "short_description", i.Name)
+			i.State = p.Shown(itemOf, "state", name(i.State))
 			return i, err
 		})
 		if err != nil {
@@ -414,7 +428,8 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		var t taskView
 		_, err = pgx.ForEachRow(rows, []any{&of, &step, &t.ID, &t.Number, &t.ShortDescription, &t.State, &t.Active}, func() error {
 			i := byID[of]
-			t.State = name(t.State)
+			t.Number, t.ShortDescription = p.Shown(taskOf, "number", t.Number), p.Shown(taskOf, "short_description", t.ShortDescription)
+			t.State = p.Shown(taskOf, "state", name(t.State))
 			i.Tasks, i.last = append(i.Tasks, t), max(i.last, step)
 			return nil
 		})
@@ -431,6 +446,8 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		}
 		var a approvalView
 		_, err = pgx.ForEachRow(rows, []any{&of, &a.Name, &a.State, &a.Reason}, func() error {
+			a.Name, a.State = p.Shown(approvalOf, "approver", a.Name), p.Shown(approvalOf, "state", a.State)
+			a.Reason = p.Shown(approvalOf, "comments", a.Reason)
 			byID[of].Approvals = append(byID[of].Approvals, a)
 			return nil
 		})
@@ -439,8 +456,9 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 	if err != nil {
 		return err
 	}
+	named := p.Field(c.Table(taskTable).Field("short_description"), tables.Read)
 	for _, i := range out.Items {
-		for n := i.last; i.Active && n < len(i.steps); n++ {
+		for n := i.last; named && i.Active && n < len(i.steps); n++ {
 			i.Upcoming = append(i.Upcoming, i.steps[n].ShortDescription)
 		}
 	}
