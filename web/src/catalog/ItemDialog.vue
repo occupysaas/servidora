@@ -12,6 +12,7 @@ import { carry, start, toSend, wrong, type Answers } from './answers'
 import { getItem, type Item } from './api'
 import QuestionForm from './QuestionForm.vue'
 import QuestionsDialog from './QuestionsDialog.vue'
+import RuleDialog from './RuleDialog.vue'
 import StepsDialog from './StepsDialog.vue'
 
 // One item with what it asks. Someone sends it, or collects more in the basket.
@@ -25,6 +26,7 @@ const answers = ref<Answers>({})
 const begun = ref<Answers>({})
 const arranging = ref(false)
 const planning = ref(false)
+const ruling = ref(false)
 const id = useId()
 const basket = useBasketStore()
 const problems = ref<Record<string, string>>({})
@@ -36,7 +38,7 @@ async function load() {
   const now = ++asked
   item.value = undefined
   problem.value = ''
-  arranging.value = planning.value = busy.value = false
+  arranging.value = planning.value = ruling.value = busy.value = false
   problems.value = {}
   failure.value = ''
   if (!props.id) return
@@ -114,6 +116,7 @@ function changed(now: Pick<Item, 'questions' | 'revision'>) {
       <div v-if="item.manage" class="mb-4 flex flex-wrap gap-2">
         <AppButton @click="arranging = true">{{ t('question.arrange') }}</AppButton>
         <AppButton @click="planning = true">{{ t('step.arrange') }}</AppButton>
+        <AppButton @click="ruling = true">{{ t('approval.arrange') }}</AppButton>
         <AppButton :to="`/records/sc_cat_item?open=sc_cat_item/${item.id}`">{{ t('catalog.editItem') }}</AppButton>
       </div>
       <p v-if="item.shortDescription" class="mb-2 font-bold wrap-anywhere" dir="auto">{{ item.shortDescription }}</p>
@@ -123,6 +126,7 @@ function changed(now: Pick<Item, 'questions' | 'revision'>) {
       <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
       <QuestionsDialog v-model:open="arranging" :item="item" @saved="changed" @stale="refresh" />
       <StepsDialog v-if="item.manage" v-model:open="planning" :item="item" @saved="item = { ...item, ...$event }" @stale="refresh" />
+      <RuleDialog v-if="item.manage" v-model:open="ruling" :item="item" @saved="item = { ...item, ...$event }" />
     </template>
     <template v-if="item && !problem" #footer>
       <AppButton :variant="entry ? 'primary' : 'secondary'" @click="collect">{{ t(entry ? 'action.save' : 'basket.add') }}</AppButton>

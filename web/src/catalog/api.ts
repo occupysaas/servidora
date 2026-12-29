@@ -1,10 +1,11 @@
 import { call } from '../api/client'
+import type { Rule } from '../approvals/api'
 import type { Field } from '../records/api'
 
 /** What an item asks. It has the same kinds as fields, without journals. */
 export type Question = Pick<Field, 'name' | 'label' | 'type' | 'mandatory' | 'maxLength' | 'decimals' | 'table' | 'choices'> & { hint?: string }
 export interface Summary { id: string; name: string; shortDescription: string; category: string }
-export interface Item extends Summary { description: string; questions: Question[]; revision: number; manage: boolean; /** Only for people who manage the catalog. */ steps?: Step[]; stepsRevision?: number }
+export interface Item extends Summary { description: string; questions: Question[]; revision: number; manage: boolean; /** Only for people who manage the catalog. */ steps?: Step[]; stepsRevision?: number; approval?: Rule }
 /** A task that opens after the one before it is closed. */
 export interface Step { shortDescription: string; description?: string; group?: string; groupName?: string }
 export interface Catalog {
