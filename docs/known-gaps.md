@@ -69,3 +69,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | H3 | The map shows at most 200 items, and 5 steps. | Open one of the items to see what is around it. |
 | S2 | A person can be assigned who isn't a member of the assignment group. | |
 | S2 | Rules don't share tasks out between the members of a group, and don't look at who is away. | The group decides who does it. |
+| S7 | Everyone sees the work queue in the menu, also people who don't work on tasks. For them it is empty. | |
+| S7 | If two people take a task within the same moment, the later one gets it. | The page shows who has it, and the history who had it. |
+| S7 | The work queue doesn't update by itself while someone looks at it. | Use Refresh, or come back to the tab. |

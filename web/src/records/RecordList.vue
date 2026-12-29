@@ -13,6 +13,7 @@ import { join, type Sort } from './query'
 // a record. A new `version` loads the page again.
 const props = defineProps<{ table: string; label: string; filter: string; sorts?: readonly Sort[]; columns: readonly Field[]; version?: number }>()
 const emit = defineEmits<{ open: [table: string, id: string]; sort: [sort: Sort] }>()
+defineSlots<{ /** Buttons after the first column. */ actions?(line: { row: Row }): unknown; /** Instead of the usual text without records. */ empty?(): unknown }>()
 const page = defineModel<number>('page', { required: true })
 const { t } = useI18n()
 const { show } = useFields()
@@ -53,7 +54,7 @@ const name = (row: Row) => (props.columns[0] && show(props.columns[0], row[props
 <template>
   <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
   <LoadingSpinner v-else-if="!rows || (loading && !rows.length)" />
-  <EmptyState v-else-if="!rows.length" :title="t('records.none')" :text="filter ? t('records.noneText') : undefined" quiet />
+  <slot v-else-if="!rows.length" name="empty"><EmptyState :title="t('records.none')" :text="filter ? t('records.noneText') : undefined" quiet /></slot>
   <div v-else class="relative" :aria-busy="loading">
     <div v-if="loading" class="absolute inset-x-0 top-14 z-10 flex justify-center"><LoadingSpinner class="rounded border border-rule bg-bg px-6 shadow-lg" /></div>
     <!-- Wide tables scroll by themselves, also with the keyboard. -->
@@ -61,20 +62,27 @@ const name = (row: Row) => (props.columns[0] && show(props.columns[0], row[props
       <table class="w-full border-collapse text-start">
         <thead>
           <tr data-sort-row class="border-b border-rule bg-tag">
-            <th v-for="field in columns" :key="field.name" scope="col" :aria-sort="sorted(field)" class="p-0 text-start whitespace-nowrap">
+            <template v-for="(field, i) in columns" :key="field.name">
+            <th scope="col" :aria-sort="sorted(field)" class="p-0 text-start whitespace-nowrap">
               <button v-if="field.type !== 'journal'" type="button" class="flex min-h-11 w-full cursor-pointer items-center gap-1 px-3 font-bold hover:text-accent focus-visible:-outline-offset-3" @click="order(field)">
                 <bdi>{{ field.label }}</bdi><span v-if="sorted(field)" aria-hidden="true">{{ sorted(field) === 'ascending' ? '▲' : '▼' }}</span>
               </button>
               <span v-else class="px-3"><bdi>{{ field.label }}</bdi></span>
             </th>
+            <th v-if="i === 0 && $slots.actions" scope="col" class="px-3 text-start">{{ t('records.actions') }}</th>
+            </template>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.sys_id!.value" class="border-b border-hair last:border-0 hover:bg-tag">
-            <td v-for="(field, i) in columns" :key="field.name" class="max-w-80 min-w-24 px-3 py-1 align-top">
+            <template v-for="(field, i) in columns" :key="field.name">
+            <td class="max-w-80 min-w-24 px-3 py-1 align-top">
               <button v-if="i === 0" type="button" class="min-h-9 max-w-80 cursor-pointer text-start font-bold text-accent underline wrap-break-word hover:text-accent-hover" @click="emit('open', row.sys_class_name!.value, row.sys_id!.value)"><bdi>{{ name(row) }}</bdi></button>
-              <div v-else class="py-1.5"><bdi class="line-clamp-2 wrap-anywhere">{{ show(field, row[field.name]) }}</bdi></div>
+              <div v-else class="py-1.5"><bdi :class="field.type === 'date_time' ? 'block' : 'line-clamp-2 wrap-anywhere'">{{ show(field, row[field.name]) }}</bdi></div>
             </td>
+            <!-- Next to the name, so that they are in sight on a phone too. -->
+            <td v-if="i === 0 && $slots.actions" class="px-3 py-1 align-top"><div class="flex gap-2 whitespace-nowrap max-sm:flex-col"><slot name="actions" :row="row" /></div></td>
+            </template>
           </tr>
         </tbody>
       </table>
