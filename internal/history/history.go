@@ -29,8 +29,11 @@ const (
 	QuestionsChanged       = "questions_changed"
 	StepsChanged           = "steps_changed"
 	ApprovalChanged        = "approval_changed" // of an item in the catalog
-	Imported               = "imported"         // a part of a file
-	RecordCreated          = "record_created"   // these two only where records decide who can do what
+	FlowCreated            = "flow_created"
+	FlowChanged            = "flow_changed"
+	FlowDeleted            = "flow_deleted"
+	Imported               = "imported"       // a part of a file
+	RecordCreated          = "record_created" // these two only where records decide who can do what
 	RecordChanged          = "record_changed"
 	RecordDeleted          = "record_deleted"
 )

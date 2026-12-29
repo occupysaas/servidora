@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/flows"
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/server"
 	"github.com/occupysaas/servidora/internal/store"
@@ -233,6 +234,7 @@ func run(ctx context.Context, ready func(address string)) error {
 			}
 		}
 	})
+	work.Go(func() { flows.Deliver(working, db, emails != nil) })
 	if emails != nil {
 		work.Go(func() { approvals.Deliver(working, db, emails, site) })
 	}

@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -67,6 +68,9 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	}
 	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
 		err = follow(ctx, tx, c, id, changed, isNew, p)
+	}
+	if err == nil && s.AfterChange != nil && (isNew || len(changed) > 0) {
+		err = s.AfterChange(ctx, tx, c, t, id, changed, isNew, p)
 	}
 	return id, err
 }
@@ -180,4 +184,79 @@ func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error
 // Writable says whether the person may change a record.
 func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, p access.Person) (bool, error) {
 	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
+}
+
+// Class returns the concrete table that a record belongs to, resolving child
+// classes when the record was accessed through a parent table.
+func Class(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string) (*tables.Table, error) {
+	var class int
+	if err := tx.QueryRow(ctx, "SELECT class FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
+		return nil, err
+	}
+	own := c.OfID(class)
+	if own == nil {
+		return nil, fmt.Errorf("no table has the number %d", class)
+	}
+	return own, nil
+}
+
+// Fits evaluates an encoded-query condition against one record with Servidora's
+// rights while keeping p as the current person for `me` checks.
+func Fits(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, condition string, p access.Person) (yes bool, err error) {
+	if condition == "" {
+		return true, nil
+	}
+	b := newBuilder(c, t, access.System)
+	b.me, b.strict = p, true
+	where, err := b.condition1(condition)
+	if err != nil {
+		return false, err
+	}
+	sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND (" + where + "))"
+	err = tx.QueryRow(ctx, sql, b.args...).Scan(&yes)
+	return yes, err
+}
+
+// ReadValues returns the display text of the named fields on one record.
+// Unknown or journal fields are left out.
+func ReadValues(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, names []string) (map[string]string, error) {
+	result := map[string]string{}
+	if len(names) == 0 {
+		return result, nil
+	}
+	b := newBuilder(c, t, access.System)
+	var cols []string
+	var kept []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		col, ok, err := b.column(name)
+		if err != nil || !ok || col.hidden || col.kind == tables.Journal {
+			continue
+		}
+		cols = append(cols, "coalesce("+b.display(col)+"::text, '')")
+		kept = append(kept, name)
+	}
+	if len(kept) == 0 {
+		return result, nil
+	}
+	vals := make([]string, len(kept))
+	into := make([]any, len(kept))
+	for i := range vals {
+		into[i] = &vals[i]
+	}
+	sql := "SELECT " + strings.Join(cols, ", ") + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid"
+	if b.err != nil {
+		return nil, b.err
+	}
+	if err := tx.QueryRow(ctx, sql, b.args...).Scan(into...); err != nil {
+		return nil, err
+	}
+	for i, name := range kept {
+		result[name] = vals[i]
+	}
+	return result, nil
 }

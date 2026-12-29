@@ -18,6 +18,7 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/flows"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
@@ -86,7 +87,11 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	workflows := &flows.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
+		if handled, err := workflows.Settled(ctx, tx, c, task, approved, p); err != nil || handled {
+			return err
+		}
 		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
 			return err
 		}
@@ -97,7 +102,10 @@ func routes(c Config) (*http.ServeMux, error) {
 		if err != nil {
 			return about, err
 		}
-		return about, changes.Describe(ctx, tx, c, task, &about)
+		if err := changes.Describe(ctx, tx, c, task, &about); err != nil {
+			return about, err
+		}
+		return about, workflows.Describe(ctx, tx, task, &about)
 	}
 	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
 		"task": func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
@@ -107,13 +115,14 @@ func routes(c Config) (*http.ServeMux, error) {
 			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
-	}}
+	}, AfterChange: workflows.AfterChange}
 	data.Routes(mux)
 	data.AppRoutes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
 	asked.Routes(mux)
 	answers.Routes(mux)
 	planned.Routes(mux)
+	workflows.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
