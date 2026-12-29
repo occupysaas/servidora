@@ -11,7 +11,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | F4 | Pull requests aren't checked against GitHub's list of vulnerable packages. That needs a public repository. | `security.yml` checks each week and when packages change on `main`. |
 | F4 | If a proxy isn't named in `SERVIDORA_PROXIES`, or someone on your own private network pretends to be one, wrong passwords are only counted for each account, not for each network. Counting them for the proxy would lock everyone out at once. | Name your proxies. The log warns when one isn't named. |
 | T1 | Tables and fields can't be deleted, renamed or hidden. | Change the label, for example to "Old". |
-| T1 | A field can't have a default value, and can't be unique. | |
+| T1 | A field can't be unique. | |
 | T3 | Only administrators can use records. | T4 brings roles. |
 | T3 | Times in "display" values are in UTC, not in the person's time zone. | |
 | T3 | The Table API answers and reads JSON only, not XML. | Programs ask for `application/json`. |
@@ -20,3 +20,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T3 | A value in a query can't contain `^`. | |
 | T3 | A journal shows its newest 100 entries, and at most 200,000 characters. | S5 shows all of them. |
 | T3 | Deleting a record can empty a mandatory field that points to it. | Programs see it as a change of that record. |
+| T2 | No table can extend `sys_user`. | Add fields to it. |
+| T2 | Only the fields that Servidora brings along have a value for new records that come without one. | |
+| T2 | Two records can have the same number if a program sends its own. | |

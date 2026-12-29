@@ -17,7 +17,7 @@ import (
 
 const (
 	maxPage    = 10_000 // records in one answer
-	maxColumns = 800    // fields of a record in one answer
+	maxColumns = 830    // fields of a record in one answer
 )
 
 var (
@@ -43,8 +43,8 @@ func (b *builder) outputs(v view) ([]output, error) {
 		for _, s := range standard {
 			names = append(names, s.name)
 		}
-		for i := range b.table.Fields {
-			names = append(names, b.table.Fields[i].Name)
+		for _, f := range b.table.All() {
+			names = append(names, f.Name)
 		}
 	}
 	var all []output

@@ -187,6 +187,16 @@ func SetPassword(ctx context.Context, db *pgxpool.Pool, email, password string) 
 	})
 }
 
+// SignOut takes away everything that a person is signed in with.
+func SignOut(ctx context.Context, tx pgx.Tx, id string) error {
+	for _, table := range []string{"sessions", "api_tokens", "known_browsers"} {
+		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE user_id = $1::uuid", id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func checkPassword(password string) error {
 	if n := utf8.RuneCountInString(password); n < minPassword || n > maxPassword {
 		return errors.New("the password must have at least 12 and at most 128 characters")

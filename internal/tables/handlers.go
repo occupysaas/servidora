@@ -23,9 +23,10 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 }
 
 type summary struct {
-	Name   string `json:"name"`
-	Label  string `json:"label"`
-	Fields int    `json:"fields"`
+	Name    string `json:"name"`
+	Label   string `json:"label"`
+	Extends string `json:"extends,omitempty"`
+	Fields  int    `json:"fields"`
 }
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) error {
@@ -63,7 +64,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) erro
 			continue
 		}
 		if total >= offset && len(found) < limit {
-			found = append(found, summary{t.Name, t.Label, len(t.Fields)})
+			found = append(found, summary{t.Name, t.Label, t.Extends, len(t.Fields)})
 		}
 		total++
 	}

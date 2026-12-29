@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -22,6 +23,8 @@ import (
 const (
 	maxTables  = 1000
 	maxFields  = 400
+	maxChain   = 800 // fields of a table and those that it extends
+	maxDepth   = 5   // tables above another
 	maxChoices = 1000
 	// For all tables together, because every server keeps them in memory.
 	allFields   = 20_000
@@ -35,7 +38,10 @@ const (
 	maxDecimals = 9
 )
 
-var validName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+var (
+	validName   = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	validPrefix = regexp.MustCompile(`^[A-Z]{1,10}$`)
+)
 
 // Create adds a table with its first fields, and returns it.
 func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
@@ -43,6 +49,9 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 	wrong := map[string]string{}
 	checkName(wrong, t.Name)
 	checkLabel(wrong, t.Label)
+	if t.Prefix != "" && !validPrefix.MatchString(t.Prefix) {
+		wrong["numberPrefix"] = "Use 1 to 10 capital letters A to Z."
+	}
 	if len(wrong) > 0 {
 		return nil, httpapi.Invalid(wrong)
 	}
@@ -53,13 +62,30 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 		if len(c.Tables) >= maxTables {
 			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("There can't be more than %d tables.", maxTables))
 		}
-		made := &Table{Name: t.Name, Label: t.Label}
-		if err := tx.QueryRow(ctx, "INSERT INTO tables (name, label) VALUES ($1, $2) RETURNING id", t.Name, t.Label).Scan(&made.ID); err != nil {
+		made := &Table{Name: t.Name, Label: t.Label, Prefix: t.Prefix, parent: c.Table(t.Extends)}
+		var parent *int
+		if t.Extends != "" {
+			if made.parent == nil {
+				return httpapi.Invalid(map[string]string{"extends": "There is no table with this name."})
+			}
+			if made.parent.Chain()[0].storage == "public.users" {
+				// Whoever signs in would have to be one of several kinds of people.
+				return httpapi.Invalid(map[string]string{"extends": "People can't have other kinds yet."})
+			}
+			if len(made.Chain()) > maxDepth+1 {
+				return httpapi.Invalid(map[string]string{"extends": fmt.Sprintf("There can't be more than %d tables above another.", maxDepth)})
+			}
+			parent = &made.parent.ID
+		}
+		if err := tx.QueryRow(ctx, "INSERT INTO tables (name, label, parent, prefix) VALUES ($1, $2, $3, nullif($4, '')) RETURNING id", t.Name, t.Label, parent, t.Prefix).Scan(&made.ID); err != nil {
 			return err
 		}
-		// Every record has these. class says which table it belongs to, for
-		// tables that extend another.
-		if _, err := tx.Exec(ctx, `CREATE TABLE `+made.SQL()+` (
+		if parent != nil {
+			// What every record has is in the topmost table.
+			if err := tx.alter(ctx, "CREATE TABLE "+made.SQL()+" (id uuid PRIMARY KEY REFERENCES "+made.parent.SQL()+" ON DELETE CASCADE)"); err != nil {
+				return err
+			}
+		} else if _, err := tx.Exec(ctx, `CREATE TABLE `+made.SQL()+` (
 			id uuid PRIMARY KEY DEFAULT uuidv7(),
 			class integer NOT NULL REFERENCES tables,
 			version integer NOT NULL DEFAULT 0,
@@ -75,7 +101,14 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 				return within(err, fmt.Sprintf("fields.%d.", i))
 			}
 		}
-		return nil
+		if t.Prefix == "" {
+			return nil
+		}
+		if f := made.Field("number"); f == nil || f.Type != Text || f.MaxLength < 30 {
+			return httpapi.Invalid(map[string]string{"numberPrefix": "This needs a text field called number with a length of 30 or more."})
+		}
+		_, err := tx.Exec(ctx, "CREATE SEQUENCE "+made.Sequence())
+		return err
 	})
 }
 
@@ -127,6 +160,9 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 		if old == nil {
 			return errNoField
 		}
+		if old.owner != t {
+			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("The field belongs to the table %q. Change it there.", old.owner.Name))
+		}
 		f, wrong := *old, map[string]string{}
 		if change.Label != nil {
 			f.Label = strings.TrimSpace(*change.Label)
@@ -141,6 +177,8 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 			switch {
 			case f.Type != Text:
 				wrong["maxLength"] = "Only text has a length."
+			case t.storage == "public.users" && old.storage != "":
+				wrong["maxLength"] = "This length can't change."
 			case f.MaxLength < old.MaxLength:
 				// Records may already have longer values.
 				wrong["maxLength"] = fmt.Sprintf("The length can only grow. It is %d now.", old.MaxLength)
@@ -268,6 +306,7 @@ func changeOnce(ctx context.Context, conn *pgxpool.Conn, do func(*edit, *Catalog
 
 func addField(ctx context.Context, tx *edit, c *Catalog, t *Table, f Field) error {
 	f.Label = strings.TrimSpace(f.Label)
+	f.Default, f.owner = "", t
 	column, err := checkField(c, t, &f)
 	if err != nil {
 		return err
@@ -276,8 +315,11 @@ func addField(ctx context.Context, tx *edit, c *Catalog, t *Table, f Field) erro
 		return httpapi.Fail(http.StatusConflict, fmt.Sprintf("A table can't have more than %d fields.", maxFields))
 	}
 	fields := 0
-	for _, t := range c.byName {
-		fields += len(t.Fields)
+	for _, other := range c.byName {
+		fields += len(other.Fields)
+		if slices.Contains(other.Chain(), t) && len(other.All()) >= maxChain {
+			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("The table %q can't have more than %d fields together with those that it extends.", other.Name, maxChain))
+		}
 	}
 	if fields >= allFields {
 		return httpapi.Fail(http.StatusConflict, fmt.Sprintf("All tables together can't have more than %d fields.", allFields))
@@ -324,6 +366,12 @@ func checkField(c *Catalog, t *Table, f *Field) (string, error) {
 	checkMandatory(wrong, *f)
 	if t.Field(f.Name) != nil {
 		wrong["name"] = "The table already has a field with this name."
+	}
+	// Below t too: a name means one field in every record.
+	for _, other := range c.byName {
+		if slices.Contains(other.Chain(), t) && other.Field(f.Name) != nil && wrong["name"] == "" {
+			wrong["name"] = fmt.Sprintf("The table %q, which extends this one, already has a field with this name.", other.Name)
+		}
 	}
 	column := ""
 	switch f.Type {

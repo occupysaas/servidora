@@ -2277,6 +2277,11 @@
               "$ref": "#/components/schemas/Choice"
             },
             "description": "For choice fields, in order."
+          },
+          "default": {
+            "type": "string",
+            "readOnly": true,
+            "description": "The value of a new record that comes without one. Only fields that Servidora brings along have it. \"now\" is the current time, and \"me\" is who creates the record."
           }
         }
       },
@@ -2333,6 +2338,15 @@
             "items": {
               "$ref": "#/components/schemas/Field"
             }
+          },
+          "extends": {
+            "type": "string",
+            "description": "The table that this one adds fields to. Its records are records of that table too. It can't change later."
+          },
+          "numberPrefix": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,10}$",
+            "description": "What the numbers of new records start with. The table needs a text field called number. Without a prefix, a table uses that of the table it extends."
           }
         }
       },
@@ -2359,7 +2373,17 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Field"
-            }
+            },
+            "description": "The table's own fields. Those of the table it extends are there."
+          },
+          "extends": {
+            "type": "string",
+            "description": "The table that this one adds fields to. Its records are records of that table too. It can't change later."
+          },
+          "numberPrefix": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,10}$",
+            "description": "What the numbers of new records start with. The table needs a text field called number. Without a prefix, a table uses that of the table it extends."
           }
         }
       },
@@ -2401,6 +2425,9 @@
                 },
                 "fields": {
                   "type": "integer"
+                },
+                "extends": {
+                  "type": "string"
                 }
               }
             }

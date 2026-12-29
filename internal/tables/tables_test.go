@@ -76,6 +76,57 @@ func TestEveryType(t *testing.T) {
 	}
 }
 
+// builtIn is how many tables Servidora brings along.
+const builtIn = 3
+
+func TestExtend(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	text := func(name string) []Field { return []Field{{Name: name, Label: "A", Type: Text}} }
+	low := must(t)(s.Create(t.Context(), Table{Name: "low", Label: "Low", Extends: "task", Prefix: "LOW", Fields: text("one")}))
+	if low.Extends != "task" || low.Prefix != "LOW" || len(low.Fields) != 1 || low.Field("number") == nil || low.All()[0].Name != "number" {
+		t.Errorf("got %+v", low)
+	}
+	must(t)(s.Create(t.Context(), Table{Name: "lower", Label: "Lower", Extends: "low", Fields: text("two")}))
+	must(t)(s.Create(t.Context(), Table{Name: "beside", Label: "Beside", Extends: "task", Fields: text("two")})) // not in one record with the other
+
+	// A name means one field in every record.
+	for table, name := range map[string]string{"lower": "number", "low": "two", "task": "two", "beside": "state"} {
+		_, err := s.AddField(t.Context(), table, text(name)[0])
+		refused(t, table+"."+name, err, "name")
+	}
+	for wrong, table := range map[string]Table{
+		"extends":       {Name: "a", Label: "A", Extends: "nothing"},
+		"numberPrefix":  {Name: "a", Label: "A", Prefix: "NUM"}, // has no field for it
+		"fields.0.name": {Name: "a", Label: "A", Extends: "low", Fields: text("one")},
+	} {
+		_, err := s.Create(t.Context(), table)
+		refused(t, wrong, err, wrong)
+	}
+	_, err := s.Create(t.Context(), Table{Name: "a", Label: "A", Extends: "task", Prefix: "x'"})
+	refused(t, "a wrong prefix", err, "numberPrefix")
+	_, err = s.Create(t.Context(), Table{Name: "a", Label: "A", Extends: "sys_user"})
+	refused(t, "another kind of person", err, "extends")
+	label := "B"
+	if _, err := s.ChangeField(t.Context(), "low", "number", FieldChange{Label: &label}); err == nil {
+		t.Error("a field changed through a table that only inherits it")
+	}
+	above := "lower"
+	for i := range 3 {
+		name := fmt.Sprintf("deep_%d", i)
+		must(t)(s.Create(t.Context(), Table{Name: name, Label: "Deep", Extends: above}))
+		above = name
+	}
+	_, err = s.Create(t.Context(), Table{Name: "deeper", Label: "Deeper", Extends: above})
+	refused(t, "a sixth level", err, "extends")
+
+	// What Servidora brings along can grow too, also with a reference to people.
+	person := must(t)(s.AddField(t.Context(), "sys_user", Field{Name: "boss", Label: "Boss", Type: Reference, Table: "sys_user", Default: "me"}))
+	if f := person.Field("boss"); f.Default != "" || s.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1", fmt.Sprintf("i%d", f.ID)) != "1" {
+		t.Errorf("got %+v", f)
+	}
+}
+
 func TestWrongDefinitions(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
@@ -123,10 +174,10 @@ func TestWrongDefinitions(t *testing.T) {
 
 	// None of that left anything behind.
 	c, err := s.Load(t.Context())
-	if err != nil || len(c.Tables) != 1 || len(c.Tables[0].Fields) != 1 {
+	if err != nil || len(c.Tables) != builtIn+1 || len(c.Table("thing").Fields) != 1 {
 		t.Errorf("the catalog is %+v, %v", c, err)
 	}
-	if n := s.scan(t, "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'records'"); n != "1" {
+	if n := s.scan(t, "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'records' AND tablename LIKE 't_'"); n != "1" {
 		t.Errorf("there are %s tables", n)
 	}
 }
@@ -223,7 +274,7 @@ func TestChangesAtOnce(t *testing.T) {
 	if err != nil || len(c.Table("thing").Fields) != 8 {
 		t.Errorf("got %+v, %v", c.Table("thing"), err)
 	}
-	if n := one.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'records' AND indexname LIKE 'i%'"); n != "8" {
+	if n := one.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'records' AND indexname LIKE 'i%' AND tablename = 't4'"); n != "8" {
 		t.Errorf("there are %s indexes, want 8", n)
 	}
 }
