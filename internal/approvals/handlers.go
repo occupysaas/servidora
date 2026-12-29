@@ -121,12 +121,12 @@ func (s *Service) view(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id str
 	if err != nil {
 		return v, err
 	}
-	var task string
+	var task, round string
 	if see {
-		err = tx.QueryRow(ctx, "SELECT "+lineColumns+`, coalesce(a.comments, ''), coalesce(d.name, ''), replace(t.id::text, '-', '')
+		err = tx.QueryRow(ctx, "SELECT "+lineColumns+`, coalesce(a.comments, ''), coalesce(d.name, ''), replace(t.id::text, '-', ''), coalesce(a.round::text, '')
 			FROM records.sysapproval_approver a JOIN records.task t ON t.id = a.sysapproval LEFT JOIN users v ON v.id = a.approver LEFT JOIN users o ON o.id = t.opened_by LEFT JOIN users d ON d.id = a.decided_by
 			WHERE a.id = $1::uuid`, id).
-			Scan(&v.ID, &v.Number, &v.Name, &v.OpenedBy, &v.Approver, &v.State, &v.AskedAt, &v.Reason, &v.DecidedBy, &task)
+			Scan(&v.ID, &v.Number, &v.Name, &v.OpenedBy, &v.Approver, &v.State, &v.AskedAt, &v.Reason, &v.DecidedBy, &task, &round)
 	}
 	if !see || errors.Is(err, pgx.ErrNoRows) {
 		return v, errNoApproval
@@ -134,7 +134,7 @@ func (s *Service) view(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id str
 		return v, err
 	}
 	v.CanAnswer = answer && v.State == Requested
-	v.Subject, err = s.Describe(ctx, tx, c, task)
+	v.Subject, err = s.Describe(ctx, tx, c, task, round)
 	return v, err
 }
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { listTables, type Summary as TableSummary } from '../admin/api'
+import { listTables } from '../admin/api'
 import { useCondition } from '../admin/condition'
 import { getForm, type Field } from '../records/api'
 import { useFields } from '../records/fields'
@@ -32,7 +32,6 @@ const { standard, moment } = useFields()
 const open = computed({ get: () => !!props.flowId, set: (is) => { if (!is) emit('close') } })
 const flow = ref<Flow>()
 const fields = ref<Field[]>([])
-const allTables = ref<TableSummary[]>([])
 const draft = ref<FlowStep[]>([])
 const problem = ref('')
 
@@ -41,6 +40,8 @@ const deleting = ref(false)
 const deleteError = ref('')
 const savingSteps = ref(false)
 const stepError = ref('')
+/** Someone else saved this flow. What is here stays until the person loads theirs. */
+const stale = ref(false)
 
 const stepTarget = ref<{ path: BranchPath; index: number }>()
 const stepOpen = computed({ get: () => !!stepTarget.value, set: (is) => { if (!is) stepTarget.value = undefined } })
@@ -57,23 +58,7 @@ const { describe } = useCondition(() => conditionFields.value)
 const dirty = computed(() => !!flow.value && JSON.stringify(draft.value) !== JSON.stringify(flow.value.steps))
 const tabs = computed(() => (flow.value ? [{ key: 'steps', label: t('flow.tab.steps') }, { key: 'runs', label: t('flow.tab.runs') }] : []))
 
-const extendsTask = (name: string): boolean => {
-  const byName = new Map(allTables.value.map((tb) => [tb.name, tb]))
-  let cur: string | undefined = name
-  for (let i = 0; i < 20 && cur; i++) {
-    if (cur === 'task') return true
-    cur = byName.get(cur)?.extends
-  }
-  return false
-}
-
-const isTaskTable = computed(() => (flow.value ? extendsTask(flow.value.table) : false))
-const taskTables = computed(() => {
-  const found = allTables.value
-    .filter((tb) => extendsTask(tb.name))
-    .map((tb) => ({ value: tb.name, label: `${tb.label} (${tb.name})` }))
-  return found.length ? found : [{ value: 'task', label: 'Task (task)' }]
-})
+const isTaskTable = ref(false)
 
 const editingStep = computed(() => {
   if (!stepTarget.value) return undefined
@@ -81,7 +66,7 @@ const editingStep = computed(() => {
   return branch[stepTarget.value.index]
 })
 
-const canNestAtTarget = computed(() => (stepTarget.value ? stepTarget.value.path.length + 1 < MAX_NEST_DEPTH : true))
+const canNestAtTarget = computed(() => (stepTarget.value ? stepTarget.value.path.length < MAX_NEST_DEPTH : true))
 
 let loadReq = 0
 async function load(quiet = false) {
@@ -90,19 +75,22 @@ async function load(quiet = false) {
   problem.value = ''
   stepError.value = ''
   if (!props.flowId) return
-  const [fRes, tRes] = await Promise.all([getFlow(props.flowId), listTables('', 0, 100)])
+  const fRes = await getFlow(props.flowId)
   if (now !== loadReq) return
   if (!fRes.data) {
     flow.value = undefined
     problem.value = fRes.error?.message ?? t('error.text')
     return
   }
-  const formRes = await getForm(fRes.data.table)
+  // Only tables that extend task can have approvals.
+  const [formRes, tRes] = await Promise.all([getForm(fRes.data.table), listTables(fRes.data.table, 0, 100, undefined, 'task')])
   if (now !== loadReq) return
-  flow.value = fRes.data
+  const { data } = fRes
+  flow.value = data
   draft.value = cloneSteps(fRes.data.steps)
   fields.value = formRes.data?.fields ?? []
-  allTables.value = tRes.data?.tables ?? []
+  isTaskTable.value = !!tRes.data?.tables.some((tb) => tb.name === data.table)
+  stale.value = false
 }
 
 let runsAbort: AbortController | undefined
@@ -120,7 +108,7 @@ async function loadRuns() {
 }
 
 watch(() => props.flowId, () => {
-  editingMeta.value = deleting.value = false
+  editingMeta.value = deleting.value = stale.value = false
   stepTarget.value = undefined
   chosenRunId.value = undefined
   runStatus.value = ''
@@ -164,7 +152,8 @@ async function saveSteps() {
   savingSteps.value = false
   if (status === 409) {
     stepError.value = error?.message ?? t('error.text')
-    return void load(true)
+    stale.value = true
+    return
   }
   if (!data) {
     stepError.value = [error?.message ?? t('error.connection'), ...Object.values(error?.fields ?? {})].join(' ')
@@ -176,8 +165,10 @@ async function saveSteps() {
 }
 
 function onMetaSaved(updated: Flow) {
+  // Steps that aren't saved yet stay.
+  const edited = dirty.value
   flow.value = updated
-  draft.value = cloneSteps(updated.steps)
+  if (!edited) draft.value = cloneSteps(updated.steps)
   emit('changed')
 }
 
@@ -229,6 +220,7 @@ const statusOptions = computed(() => [
         </section>
 
         <div role="alert"><p v-if="stepError" class="mb-3 font-bold text-accent">{{ stepError }}</p></div>
+        <AppButton v-if="stale" class="mb-3" @click="load(true)">{{ t('flow.loadLatest') }}</AppButton>
 
         <StepList
           :steps="draft"
@@ -285,7 +277,7 @@ const statusOptions = computed(() => [
         </div>
       </TabPanel>
 
-      <FlowMetaDialog v-model:open="editingMeta" :flow="flow" @saved="onMetaSaved" @stale="load(true)" />
+      <FlowMetaDialog v-model:open="editingMeta" :flow="flow" @saved="onMetaSaved" @stale="stale = true" />
       <StepEditor
         v-model:open="stepOpen"
         :step="editingStep"
@@ -293,7 +285,6 @@ const statusOptions = computed(() => [
         :fields="fields"
         :condition-fields="conditionFields"
         :is-task-table="isTaskTable"
-        :task-tables="taskTables"
         :can-nest="canNestAtTarget"
         @done="onDoneStep"
       />

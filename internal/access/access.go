@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -26,7 +25,9 @@ type Person struct {
 var System = Person{system: true}
 
 // Load finds out which roles and groups a person has. A role can come from a group.
-func Load(ctx context.Context, db *pgxpool.Pool, u auth.User) (Person, error) {
+func Load(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, u auth.User) (Person, error) {
 	p := Person{User: u, roles: map[string]bool{}}
 	rows, err := db.Query(ctx, `SELECT replace(group_id::text, '-', ''), false FROM records.sys_user_grmember m
 			JOIN records.sys_user_group g ON g.id = m.group_id AND g.active WHERE user_id = $1::uuid

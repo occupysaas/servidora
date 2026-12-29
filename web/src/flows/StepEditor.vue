@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { findTaskTables } from '../admin/api'
 import { useCondition } from '../admin/condition'
 import { focusError } from '../app/focus'
 import type { Rule as ApprovalRule } from '../approvals/api'
@@ -12,6 +13,7 @@ import AppButton from '../ui/AppButton.vue'
 import AppDialog from '../ui/AppDialog.vue'
 import CheckBox from '../ui/CheckBox.vue'
 import FormField from '../ui/FormField.vue'
+import SearchInput from '../ui/SearchInput.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import TextArea from '../ui/TextArea.vue'
 import TextInput from '../ui/TextInput.vue'
@@ -24,7 +26,6 @@ const props = defineProps<{
   fields: readonly Field[]
   conditionFields: readonly Field[]
   isTaskTable: boolean
-  taskTables: readonly { value: string; label: string }[]
   canNest: boolean
 }>()
 const open = defineModel<boolean>('open', { required: true })
@@ -203,7 +204,7 @@ function submit() {
 
       <template v-else-if="kind === 'create_task'">
         <FormField :label="t('flow.taskTable')">
-          <SelectInput v-model="taskTable" :options="taskTables" />
+          <SearchInput v-model="taskTable" :options="[{ value: taskTable, label: taskTable }]" :search="findTaskTables" />
         </FormField>
         <FormField :label="t('step.label')" :hint="t('flow.templateHint')" :error="problems.shortDescription">
           <TextInput v-model="shortDescription" dir="auto" autocomplete="off" />

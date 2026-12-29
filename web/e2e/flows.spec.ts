@@ -46,6 +46,13 @@ test('an administrator builds a flow, triggers it, and inspects its run log', as
   await dialog(page).getByLabel('Minutes to wait').fill('10')
   await button(page, 'Save').click()
 
+  // Changing the settings meanwhile keeps the steps that aren't saved yet.
+  await button(page, 'Edit settings').click()
+  await dialog(page).getByLabel('Description').fill('Tells people')
+  await button(page, 'Save').click()
+  await expect(dialog(page).getByText('Tells people')).toBeVisible()
+  await expect(dialog(page).getByText('Pause briefly')).toBeVisible()
+
   await button(page, 'Save steps').click()
   await expect(button(page, 'Save steps')).toBeDisabled()
   await checkPage(page)

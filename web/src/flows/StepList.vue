@@ -5,7 +5,7 @@ import type { Field } from '../records/api'
 import AppButton from '../ui/AppButton.vue'
 import IconButton from '../ui/IconButton.vue'
 import type { FlowStep } from './api'
-import { MAX_NEST_DEPTH, type BranchPath } from './steps'
+import type { BranchPath } from './steps'
 
 defineOptions({ name: 'StepList' })
 
@@ -79,7 +79,7 @@ function summarize(step: FlowStep): string {
             :depth="depth + 1"
             :fields="fields"
             :condition-fields="conditionFields"
-            :can-add="canAdd && depth < MAX_NEST_DEPTH"
+            :can-add="canAdd"
             @edit="(p, at) => emit('edit', p, at)"
             @move="(p, from, to) => emit('move', p, from, to)"
             @remove="(p, at) => emit('remove', p, at)"
@@ -93,7 +93,7 @@ function summarize(step: FlowStep): string {
             :depth="depth + 1"
             :fields="fields"
             :condition-fields="conditionFields"
-            :can-add="canAdd && depth < MAX_NEST_DEPTH"
+            :can-add="canAdd"
             @edit="(p, at) => emit('edit', p, at)"
             @move="(p, from, to) => emit('move', p, from, to)"
             @remove="(p, at) => emit('remove', p, at)"

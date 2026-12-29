@@ -220,11 +220,13 @@ func (s *Service) actions(w http.ResponseWriter, r *http.Request, p access.Perso
 		return errNoRecord
 	}
 	var found struct {
-		Table  string `json:"table"`
-		Title  string `json:"title"`
-		Write  bool   `json:"write"`
-		Delete bool   `json:"delete"`
+		Table   string   `json:"table"`
+		Extends []string `json:"extends"`
+		Title   string   `json:"title"`
+		Write   bool     `json:"write"`
+		Delete  bool     `json:"delete"`
 	}
+	found.Extends = []string{}
 	err = pgx.BeginTxFunc(r.Context(), s.Tables.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		b := newBuilder(c, t, p)
 		sql := "SELECT (SELECT name FROM tables WHERE id = a.class), " + b.title(t, "a") + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND " + b.permit(t, "a", tables.Read)
@@ -246,6 +248,13 @@ func (s *Service) actions(w http.ResponseWriter, r *http.Request, p access.Perso
 	})
 	if err != nil {
 		return err
+	}
+	if own := c.Table(found.Table); own != nil {
+		for _, up := range own.Chain() {
+			if up != own {
+				found.Extends = append(found.Extends, up.Name)
+			}
+		}
 	}
 	httpapi.JSON(w, http.StatusOK, found)
 	return nil

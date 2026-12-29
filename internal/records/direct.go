@@ -23,8 +23,11 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 		return "", err
 	}
 	ch.own = true
-	id, _, err := insert(ctx, tx, c, t, ch, p)
-	return id, err
+	id, changed, err := insert(ctx, tx, c, t, ch, p)
+	if err != nil {
+		return "", err
+	}
+	return id, after(ctx, tx, c, t, id, changed, true, p)
 }
 
 // Change changes a record.
@@ -35,8 +38,11 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 		return err
 	}
 	ch.own = true
-	_, err = update(ctx, tx, c, t, id, ch, p)
-	return err
+	changed, err := update(ctx, tx, c, t, id, ch, p)
+	if err != nil {
+		return err
+	}
+	return after(ctx, tx, c, t, id, changed, false, p)
 }
 
 // Save does what a request to the Table API does: it adds a record if id is
@@ -44,22 +50,31 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 // follows from the change. With shown, values are what people see. It returns the
 // ID.
 func (s *Service) Save(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, shown bool, p access.Person) (string, error) {
-	return s.put(ctx, tx, c, t, id, "", values, shown, p)
+	return s.put(ctx, tx, c, t, id, "", values, shown, false, p)
 }
 
 // Import is Save for a new record that keeps the ID it had elsewhere, if there is
 // one. Nobody else may have it here.
 func (s *Service) Import(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, keep string, values map[string]any, p access.Person) (string, error) {
-	return s.put(ctx, tx, c, t, "", keep, values, true, p)
+	return s.put(ctx, tx, c, t, "", keep, values, true, false, p)
 }
 
-func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown bool, p access.Person) (string, error) {
+// Step is Create or Change with what follows from it in requests and changes, as
+// if a person had done it. Flows use it.
+func (s *Service) Step(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, id, "", values, false, true, p)
+}
+
+func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown, own bool, p access.Person) (string, error) {
+	if !own {
+		afresh(tx)
+	}
 	isNew := id == ""
 	ch, err := read(ctx, tx, c, t, values, shown, isNew, p)
 	if err != nil {
 		return "", err
 	}
-	ch.id = keep
+	ch.id, ch.own = keep, own
 	var changed []string
 	if isNew {
 		id, changed, err = insert(ctx, tx, c, t, ch, p)
@@ -69,8 +84,11 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
 		err = follow(ctx, tx, c, id, changed, isNew, p)
 	}
-	if err == nil && s.AfterChange != nil && (isNew || len(changed) > 0) {
-		err = s.AfterChange(ctx, tx, c, t, id, changed, isNew, p)
+	if err == nil {
+		err = after(ctx, tx, c, t, id, changed, isNew, p)
+	}
+	if err == nil && !own {
+		err = Follow(ctx, tx)
 	}
 	return id, err
 }
@@ -200,9 +218,10 @@ func Class(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 	return own, nil
 }
 
-// Fits evaluates an encoded-query condition against one record with Servidora's
-// rights while keeping p as the current person for `me` checks.
-func Fits(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, condition string, p access.Person) (yes bool, err error) {
+// MatchesCondition says whether record id of t fits an encoded-query condition.
+// An empty condition always matches. Conditions are evaluated with Servidora's
+// rights while keeping p for scripts such as javascript:gs.getUserID().
+func MatchesCondition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, condition string, p access.Person) (yes bool, err error) {
 	if condition == "" {
 		return true, nil
 	}

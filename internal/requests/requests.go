@@ -91,7 +91,7 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request, p access.Person) 
 		return err
 	}
 	var id, number string
-	err = pgx.BeginFunc(ctx, s.Tables.DB, func(tx pgx.Tx) error {
+	err = records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 		wrong := map[string]string{}
 		if in.For == "" {
 			in.For = p.ID
@@ -367,7 +367,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		rows, err = tx.Query(ctx, `SELECT replace(a.sysapproval::text, '-', ''), coalesce(d.name, u.name, ''), coalesce(a.state, ''), coalesce(a.comments, '')
 			FROM records.sysapproval_approver a LEFT JOIN users u ON u.id = a.approver LEFT JOIN users d ON d.id = a.decided_by
 			
-			WHERE a.round IN (SELECT DISTINCT ON (task_id) id FROM approval_rounds WHERE task_id = ANY($1::text[]::uuid[]) ORDER BY task_id, id DESC)
+			WHERE a.round IN (SELECT DISTINCT ON (task_id) id FROM approval_rounds WHERE task_id = ANY($1::text[]::uuid[]) AND NOT by_flow ORDER BY task_id, id DESC)
 			AND a.state <> 'cancelled' ORDER BY a.id`, ids)
 		if err != nil {
 			return err

@@ -61,3 +61,6 @@ CREATE TABLE flow_run_steps (
     at        timestamptz NOT NULL DEFAULT date_trunc('second', now())
 );
 CREATE INDEX flow_run_steps_run ON flow_run_steps (run_id, id);
+
+-- An approval that a flow asked for is not the one that the task itself needs.
+ALTER TABLE approval_rounds ADD COLUMN by_flow boolean NOT NULL DEFAULT false;

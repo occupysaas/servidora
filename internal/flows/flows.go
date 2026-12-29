@@ -74,6 +74,10 @@ const (
 	maxPage            = 100
 	maxFlowDepth       = 5
 	maxStepsExecuted   = 200
+	// maxChain is how many steps of all flows together can follow from one change.
+	maxChain = 1000
+	// taskDeleted is the state of a task that a run waited for until someone deleted it.
+	taskDeleted = "deleted"
 )
 
 var (
@@ -89,6 +93,7 @@ type Service struct {
 	Tables    *tables.Service
 	Auth      *auth.Service
 	Approvals *approvals.Service
+	Records   *records.Service
 }
 
 // Step is one declarative action, branch, wait, approval, or task in a flow.
@@ -297,10 +302,6 @@ func (v *stepValidator) checkFlow(in *FlowInput) (*tables.Table, bool, error) {
 }
 
 func (v *stepValidator) checkSteps(steps []Step, prefix string, depth int) error {
-	if depth > maxNestDepth {
-		v.wrong[prefix] = fmt.Sprintf("Conditions can be nested at most %d levels deep.", maxNestDepth)
-		return nil
-	}
 	for i := range steps {
 		v.total++
 		if v.total > maxSteps {
@@ -450,6 +451,10 @@ func (v *stepValidator) checkStep(s *Step, at string, depth int) error {
 		}
 
 	case StepCondition:
+		if depth > maxNestDepth {
+			bad("kind", fmt.Sprintf("Conditions can be nested at most %d levels deep.", maxNestDepth))
+			return nil
+		}
 		s.Field, s.Value = "", ""
 		s.TaskTable, s.ShortDescription, s.Description, s.AssignmentGroup, s.AssignmentGroupName, s.AssignedTo, s.AssignedToName, s.Priority, s.WaitForClose = "", "", "", "", "", "", "", "", false
 		s.Approval, s.OnReject = nil, ""
@@ -627,17 +632,17 @@ func (s *Service) Delete(ctx context.Context, by, id string) error {
 		}
 		// Cancel open approval rounds started by waiting runs of this flow.
 		if s.Approvals != nil {
-			rows, err := tx.Query(ctx, `SELECT replace(record_id::text, '-', '') FROM flow_runs
-				WHERE flow_id = $1::uuid AND status = 'waiting' AND waiting_kind = 'approval' ORDER BY id FOR UPDATE`, id)
+			rows, err := tx.Query(ctx, `SELECT waiting_round_id::text FROM flow_runs
+				WHERE flow_id = $1::uuid AND status = 'waiting' AND waiting_kind = 'approval' AND waiting_round_id IS NOT NULL ORDER BY id FOR UPDATE`, id)
 			if err != nil {
 				return err
 			}
-			tasks, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			rounds, err := pgx.CollectRows(rows, pgx.RowTo[string])
 			if err != nil {
 				return err
 			}
-			for _, task := range tasks {
-				if err := s.Approvals.Cancel(ctx, tx, c, task, systemPerson(by)); err != nil {
+			for _, round := range rounds {
+				if err := s.Approvals.CancelRound(ctx, tx, c, round, systemPerson(by)); err != nil {
 					return err
 				}
 			}

@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
@@ -187,7 +187,7 @@ func logStep(ctx context.Context, tx pgx.Tx, runID, stepID, stepName, stepKind, 
 
 // AfterChange resumes waiting flow runs and triggers matching active flows
 // inside the same transaction as the record write.
-func (s *Service) AfterChange(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, fields []string, isNew bool, p access.Person) error {
+func (s *Service) AfterChange(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, isNew bool, p access.Person) error {
 	if t.Protected() || t.Chain()[0].Name == "sysapproval_approver" {
 		return nil
 	}
@@ -195,6 +195,16 @@ func (s *Service) AfterChange(ctx context.Context, tx pgx.Tx, c *tables.Catalog,
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	} else if err != nil {
+		return err
+	}
+
+	// A run that this change lets finish doesn't start again because of it.
+	rows, err := tx.Query(ctx, "SELECT replace(flow_id::text, '-', '') FROM flow_runs WHERE record_id = $1::uuid AND status IN ('running', 'waiting')", id)
+	if err != nil {
+		return err
+	}
+	busy, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
 		return err
 	}
 
@@ -219,7 +229,7 @@ func (s *Service) AfterChange(ctx context.Context, tx pgx.Tx, c *tables.Catalog,
 	for i, level := range own.Chain() {
 		chainIDs[i] = level.ID
 	}
-	rows, err := tx.Query(ctx, `SELECT replace(id::text, '-', ''), name, trigger_condition, steps, revision
+	rows, err = tx.Query(ctx, `SELECT replace(id::text, '-', ''), name, trigger_condition, steps, revision
 		FROM flows WHERE active AND table_id = ANY($1) AND trigger_event IN ($2, 'both') ORDER BY id`, chainIDs, event)
 	if err != nil {
 		return err
@@ -235,7 +245,10 @@ func (s *Service) AfterChange(ctx context.Context, tx pgx.Tx, c *tables.Catalog,
 	}
 	depth := flowDepth(ctx)
 	for _, f := range candidates {
-		fits, err := records.Fits(ctx, tx, c, own, id, f.Condition, p)
+		if slices.Contains(busy, f.ID) {
+			continue
+		}
+		fits, err := records.MatchesCondition(ctx, tx, c, own, id, f.Condition, p)
 		if err != nil {
 			slog.Warn("flow trigger condition failed", "flow", f.ID, "error", err)
 			continue
@@ -291,7 +304,7 @@ func (s *Service) resumeConditionWaits(ctx context.Context, tx pgx.Tx, c *tables
 		return err
 	}
 	for _, w := range waiters {
-		fits, err := records.Fits(ctx, tx, c, own, id, w.Cond, p)
+		fits, err := records.MatchesCondition(ctx, tx, c, own, id, w.Cond, p)
 		if err != nil {
 			slog.Warn("flow wait condition failed", "run", w.ID, "error", err)
 			continue
@@ -367,24 +380,19 @@ func (s *Service) resumeTaskWaits(ctx context.Context, tx pgx.Tx, c *tables.Cata
 	return nil
 }
 
-// Settled resumes a flow run waiting on a Q3 approval round. It returns true
-// when the approval round belonged to a flow run so request/change handlers do
-// not double-process it.
-func (s *Service) Settled(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) (bool, error) {
+// Settled resumes the flow run that waits for an approval round.
+func (s *Service) Settled(ctx context.Context, tx pgx.Tx, c *tables.Catalog, round string, approved bool, p access.Person) error {
 	var runID string
-	err := tx.QueryRow(ctx, `SELECT replace(r.id::text, '-', '')
-		FROM flow_runs r JOIN approval_rounds a ON a.id = r.waiting_round_id
-		WHERE r.record_id = $1::uuid AND r.status = 'waiting' AND r.waiting_kind = 'approval'
-		  AND a.state IN ('approved', 'rejected')
-		ORDER BY r.id LIMIT 1 FOR UPDATE OF r`, task).Scan(&runID)
+	err := tx.QueryRow(ctx, `SELECT replace(id::text, '-', '') FROM flow_runs
+		WHERE waiting_round_id = $1::uuid AND status = 'waiting' AND waiting_kind = 'approval' FOR UPDATE`, round).Scan(&runID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return nil
 	} else if err != nil {
-		return false, err
+		return err
 	}
 	r, err := loadRunForUpdate(ctx, tx, runID)
 	if err != nil {
-		return true, err
+		return err
 	}
 	outcome := approvals.Rejected
 	if approved {
@@ -397,26 +405,24 @@ func (s *Service) Settled(ctx context.Context, tx pgx.Tx, c *tables.Catalog, tas
 	if err := logStep(ctx, tx, r.id, stepID, findStepName(r.steps, stepID), StepApproval, StatusCompleted, map[string]any{
 		"outcome": outcome, "decidedBy": p.Email,
 	}); err != nil {
-		return true, err
+		return err
 	}
 	if !approved && onReject != RejectContinue {
 		r.status = StatusCompleted
 		r.cursor = []frame{}
-		return true, saveRun(ctx, tx, r, "")
+		return saveRun(ctx, tx, r, "")
 	}
 	r.status = StatusRunning
 	if err := saveRun(ctx, tx, r, ""); err != nil {
-		return true, err
+		return err
 	}
-	return true, s.advance(withFlowDepth(ctx, flowDepth(ctx)+1), tx, c, r.id, p)
+	return s.advance(withFlowDepth(ctx, flowDepth(ctx)+1), tx, c, r.id, p)
 }
 
-// Describe enriches an approval subject with the flow name when the approval
-// belongs to a waiting flow run.
-func (s *Service) Describe(ctx context.Context, tx pgx.Tx, task string, about *approvals.Subject) error {
+// Describe adds the name of the flow that asks in a round, if one does.
+func (s *Service) Describe(ctx context.Context, tx pgx.Tx, round string, about *approvals.Subject) error {
 	var flowName string
-	err := tx.QueryRow(ctx, `SELECT f.name FROM flow_runs r JOIN flows f ON f.id = r.flow_id
-		WHERE r.record_id = $1::uuid AND r.status = 'waiting' AND r.waiting_kind = 'approval' ORDER BY r.id DESC LIMIT 1`, task).Scan(&flowName)
+	err := tx.QueryRow(ctx, "SELECT f.name FROM flow_runs r JOIN flows f ON f.id = r.flow_id WHERE r.waiting_round_id = nullif($1, '')::uuid LIMIT 1", round).Scan(&flowName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	} else if err != nil {
@@ -424,6 +430,15 @@ func (s *Service) Describe(ctx context.Context, tx pgx.Tx, task string, about *a
 	}
 	about.Facts = append(about.Facts, approvals.Fact{Label: "Flow", Type: tables.Text, Value: flowName})
 	return nil
+}
+
+// Gone ends the runs of records that are about to be deleted.
+func (s *Service) Gone(ctx context.Context, tx pgx.Tx, ids []string) error {
+	_, err := tx.Exec(ctx, `UPDATE flow_runs SET status = 'cancelled', cursor = '[]', waiting_kind = '', waiting_step_id = '', waiting_condition = '',
+		waiting_round_id = NULL, waiting_task_id = NULL, waiting_on_reject = '', resume_at = NULL, error_message = 'Trigger record was deleted.',
+		updated_at = date_trunc('second', clock_timestamp()), finished_at = date_trunc('second', clock_timestamp())
+		WHERE record_id = ANY($1::text[]::uuid[]) AND status IN ('running', 'waiting')`, ids)
+	return err
 }
 
 // CancelRun cancels a waiting flow run and any open approval round it started.
@@ -444,7 +459,7 @@ func (s *Service) CancelRun(ctx context.Context, by, runID string) (Run, error) 
 			return httpapi.Fail(http.StatusConflict, "Only a running or waiting flow run can be cancelled.")
 		}
 		if r.waitingKind == "approval" && s.Approvals != nil {
-			if err := s.Approvals.Cancel(ctx, tx, c, r.recordID, systemPerson(by)); err != nil {
+			if err := s.Approvals.CancelRound(ctx, tx, c, r.waitingRoundID, systemPerson(by)); err != nil {
 				return err
 			}
 		}
@@ -488,7 +503,7 @@ func (s *Service) resumeOneDue(ctx context.Context) (bool, error) {
 	err = records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 		var runID string
 		err := tx.QueryRow(ctx, `SELECT replace(id::text, '-', '') FROM flow_runs
-			WHERE status = 'waiting' AND waiting_kind = 'duration' AND resume_at <= now()
+			WHERE status = 'waiting' AND (waiting_kind = 'duration' AND resume_at <= now() OR waiting_kind = 'task' AND waiting_task_id IS NULL)
 			ORDER BY resume_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&runID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -505,12 +520,18 @@ func (s *Service) resumeOneDue(ctx context.Context) (bool, error) {
 			var u auth.User
 			if err := tx.QueryRow(ctx, "SELECT replace(id::text, '-', ''), email, name, administrator FROM users WHERE id = $1::uuid AND active", r.triggeredByID).
 				Scan(&u.ID, &u.Email, &u.Name, &u.Administrator); err == nil {
-				if loaded, err := access.Load(ctx, s.Tables.DB, u); err == nil {
-					p = loaded
+				if p, err = access.Load(ctx, tx, u); err != nil {
+					return err
 				}
+			} else if !errors.Is(err, pgx.ErrNoRows) {
+				return err
 			}
 		}
-		stepID := r.waitingStepID
+		stepID, kind, detail := r.waitingStepID, StepWait, map[string]any{"waitKind": WaitDuration}
+		if r.waitingKind == "task" {
+			// Someone deleted the task, so nothing is left to wait for.
+			kind, detail, r.lastTaskState = StepCreateTask, map[string]any{"taskState": taskDeleted}, taskDeleted
+		}
 		r.waitingKind, r.waitingStepID, r.resumeAt = "", "", nil
 		t := c.OfID(r.tableID)
 		if t == nil {
@@ -525,7 +546,7 @@ func (s *Service) resumeOneDue(ctx context.Context) (bool, error) {
 		if !exists {
 			r.status = StatusCancelled
 			r.cursor = []frame{}
-			if err := logStep(ctx, tx, r.id, stepID, findStepName(r.steps, stepID), StepWait, StatusCancelled, map[string]any{"reason": "Trigger record was deleted."}); err != nil {
+			if err := logStep(ctx, tx, r.id, stepID, findStepName(r.steps, stepID), kind, StatusCancelled, map[string]any{"reason": "Trigger record was deleted."}); err != nil {
 				return err
 			}
 			return saveRun(ctx, tx, r, "Trigger record was deleted.")
@@ -534,7 +555,7 @@ func (s *Service) resumeOneDue(ctx context.Context) (bool, error) {
 		if err := saveRun(ctx, tx, r, ""); err != nil {
 			return err
 		}
-		if err := logStep(ctx, tx, r.id, stepID, findStepName(r.steps, stepID), StepWait, StatusCompleted, map[string]any{"waitKind": WaitDuration}); err != nil {
+		if err := logStep(ctx, tx, r.id, stepID, findStepName(r.steps, stepID), kind, StatusCompleted, detail); err != nil {
 			return err
 		}
 		return s.advance(withFlowDepth(ctx, 1), tx, c, r.id, p)
@@ -542,16 +563,13 @@ func (s *Service) resumeOneDue(ctx context.Context) (bool, error) {
 	return did, err
 }
 
-// Deliver runs the background timer worker that wakes up duration waits until
-// ctx is cancelled. Several servers can run it safely via SKIP LOCKED.
-func Deliver(ctx context.Context, db *pgxpool.Pool, email bool) {
-	catalog := &tables.Service{DB: db, CheckCondition: records.CheckCondition, CheckValue: records.CheckValue}
-	answers := &approvals.Service{Tables: catalog, Email: email}
-	svc := &Service{Tables: catalog, Approvals: answers}
+// Run goes on with runs whose time has come, until ctx ends. Several servers can
+// do it safely.
+func (s *Service) Run(ctx context.Context) {
 	every := time.NewTicker(5 * time.Second)
 	defer every.Stop()
 	for {
-		if _, err := svc.ResumeDue(ctx); err != nil && ctx.Err() == nil {
+		if _, err := s.ResumeDue(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("resume waiting flows", "error", err)
 		}
 		select {
@@ -622,6 +640,10 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, c *tables.Catalog, run
 			return failRun(nil, fmt.Errorf("flow stopped after exceeding the step limit (%d)", maxStepsExecuted))
 		}
 
+		if records.Spend(tx) > maxChain {
+			return failRun(nil, fmt.Errorf("flow stopped because one change led to more than %d steps", maxChain))
+		}
+
 		step := list[top.Index]
 		// Push continuation for the next step in this block.
 		r.cursor = append(r.cursor, frame{Path: top.Path, Index: top.Index + 1})
@@ -632,9 +654,16 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, c *tables.Catalog, run
 		if err != nil {
 			return err
 		}
-		paused, nextFrame, follow, stepErr := s.execStep(ctx, sp, c, own, r, step, p)
+		paused, nextFrame, stepErr := s.execStep(ctx, sp, c, own, r, step, p)
 		if stepErr != nil {
-			_ = sp.Rollback(ctx)
+			if err := sp.Rollback(ctx); err != nil {
+				return err
+			}
+			// Nothing is wrong with the flow then. The whole change is tried again.
+			var pg *pgconn.PgError
+			if ctx.Err() != nil || errors.As(stepErr, &pg) && (pg.Code == "40P01" || pg.Code == "40001") {
+				return stepErr
+			}
 			return failRun(&step, stepErr)
 		}
 		if err := sp.Commit(ctx); err != nil {
@@ -647,16 +676,13 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, c *tables.Catalog, run
 			if err := saveRun(ctx, tx, r, ""); err != nil {
 				return err
 			}
-			if follow != nil {
-				return follow(tx)
-			}
-			return nil
+			return records.Follow(ctx, tx)
 		}
-		if follow != nil {
+		if step.Kind == StepUpdateRecord || step.Kind == StepCreateTask {
 			if err := saveRun(ctx, tx, r, ""); err != nil {
 				return err
 			}
-			if err := follow(tx); err != nil {
+			if err := records.Follow(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -667,7 +693,7 @@ func (s *Service) advance(ctx context.Context, tx pgx.Tx, c *tables.Catalog, run
 	return saveRun(ctx, tx, r, "")
 }
 
-func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, r *runState, step Step, p access.Person) (paused bool, next *frame, follow func(pgx.Tx) error, err error) {
+func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, r *runState, step Step, p access.Person) (paused bool, next *frame, err error) {
 	all := p.Unlimited()
 	if all.Email == "" {
 		all.Email = r.triggeredBy
@@ -676,7 +702,7 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 	case StepUpdateRecord:
 		f := own.Field(step.Field)
 		if f == nil {
-			return false, nil, nil, fmt.Errorf("field %q does not exist on %s", step.Field, own.Name)
+			return false, nil, fmt.Errorf("field %q does not exist on %s", step.Field, own.Name)
 		}
 		val := step.Value
 		switch {
@@ -685,16 +711,13 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 		case val == tables.DefaultMe && f.Type == tables.Reference:
 			val = p.ID
 		}
-		if err := records.Change(ctx, tx, c, own.Name, r.recordID, map[string]any{step.Field: val}, all); err != nil {
-			return false, nil, nil, err
+		if _, err := s.Records.Step(ctx, tx, c, own, r.recordID, map[string]any{step.Field: val}, all); err != nil {
+			return false, nil, err
 		}
 		if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusCompleted, map[string]any{"field": step.Field, "value": val}); err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
-		fieldName := step.Field
-		return false, nil, func(outer pgx.Tx) error {
-			return s.AfterChange(ctx, outer, c, own, r.recordID, []string{fieldName}, false, p)
-		}, nil
+		return false, nil, nil
 
 	case StepCreateTask:
 		targetName := step.TaskTable
@@ -703,12 +726,12 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 		}
 		target := c.Table(targetName)
 		if target == nil || target.Protected() || target.Chain()[0].Name != "task" {
-			return false, nil, nil, fmt.Errorf("invalid task table %q", targetName)
+			return false, nil, fmt.Errorf("invalid task table %q", targetName)
 		}
 		tokens := extractTemplateFields(step.ShortDescription, step.Description)
 		vals, err := records.ReadValues(ctx, tx, c, own, r.recordID, tokens)
 		if err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
 		shortDesc := interpolateTemplate(step.ShortDescription, vals)
 		desc := interpolateTemplate(step.Description, vals)
@@ -727,61 +750,55 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 		}
 		if step.AssignmentGroup != "" {
 			if ok, err := records.Readable(ctx, tx, c, "sys_user_group", step.AssignmentGroup, all); err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			} else if ok {
 				fields["assignment_group"] = step.AssignmentGroup
 			}
 		}
 		if step.AssignedTo != "" {
 			if ok, err := records.Readable(ctx, tx, c, "sys_user", step.AssignedTo, all); err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			} else if ok {
 				fields["assigned_to"] = step.AssignedTo
 			}
 		}
-		taskID, err := records.Create(ctx, tx, c, target.Name, fields, all)
+		taskID, err := s.Records.Step(ctx, tx, c, target, "", fields, all)
 		if err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
 		detail := map[string]any{"taskId": taskID, "taskTable": target.Name, "shortDescription": shortDesc, "waitForClose": step.WaitForClose}
-		triggerTask := func(outer pgx.Tx) error {
-			return s.AfterChange(ctx, outer, c, target, taskID, []string{"short_description"}, true, p)
-		}
 		if step.WaitForClose {
 			r.status = StatusWaiting
 			r.waitingKind = "task"
 			r.waitingStepID = step.ID
 			r.waitingTaskID = taskID
 			if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusWaiting, detail); err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			}
-			return true, nil, triggerTask, nil
+			return true, nil, nil
 		}
 		if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusCompleted, detail); err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
-		return false, nil, triggerTask, nil
+		return false, nil, nil
 
 	case StepApproval:
 		if s.Approvals == nil {
-			return false, nil, nil, errors.New("approvals service is not configured")
+			return false, nil, errors.New("approvals service is not configured")
 		}
 		if own.Chain()[0].Name != "task" {
-			return false, nil, nil, errors.New("approval steps only work on tables that extend task")
+			return false, nil, errors.New("approval steps only work on tables that extend task")
 		}
 		if step.Approval == nil {
-			return false, nil, nil, errors.New("approval rule is missing")
+			return false, nil, errors.New("approval rule is missing")
 		}
 		by, person, err := approvalSubjectUsers(ctx, tx, r.recordID)
 		if err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
-		if err := s.Approvals.Ask(ctx, tx, c, r.recordID, *step.Approval, by, person, all); err != nil {
-			return false, nil, nil, err
-		}
-		var roundID string
-		if err := tx.QueryRow(ctx, "SELECT id::text FROM approval_rounds WHERE task_id = $1::uuid ORDER BY id DESC LIMIT 1", r.recordID).Scan(&roundID); err != nil {
-			return false, nil, nil, err
+		roundID, err := s.Approvals.AskInFlow(ctx, tx, c, r.recordID, *step.Approval, by, person, all)
+		if err != nil {
+			return false, nil, err
 		}
 		onReject := step.OnReject
 		if onReject == "" {
@@ -795,9 +812,9 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 		if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusWaiting, map[string]any{
 			"roundId": roundID, "who": step.Approval.Who, "onReject": onReject,
 		}); err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
-		return true, nil, nil, nil
+		return true, nil, nil
 
 	case StepCondition:
 		var matched bool
@@ -809,9 +826,9 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 		case CheckLastApproval:
 			matched = r.lastApproval == step.ApprovalOutcome
 		default:
-			matched, err = records.Fits(ctx, tx, c, own, r.recordID, step.Condition, p)
+			matched, err = records.MatchesCondition(ctx, tx, c, own, r.recordID, step.Condition, p)
 			if err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			}
 		}
 		branch := "else"
@@ -823,30 +840,30 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 		if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusCompleted, map[string]any{
 			"check": check, "matched": matched, "branch": branch,
 		}); err != nil {
-			return false, nil, nil, err
+			return false, nil, err
 		}
 		if len(branchSteps) > 0 {
 			// Parent continuation frame was already pushed as the top of r.cursor with Index = current + 1.
 			parent := r.cursor[len(r.cursor)-1]
 			childPath := append(slices.Clone(parent.Path), stepRef{Index: parent.Index - 1, Branch: branch})
-			return false, &frame{Path: childPath, Index: 0}, nil, nil
+			return false, &frame{Path: childPath, Index: 0}, nil
 		}
-		return false, nil, nil, nil
+		return false, nil, nil
 
 	case StepWait:
 		switch step.WaitKind {
 		case WaitCondition:
-			matched, err := records.Fits(ctx, tx, c, own, r.recordID, step.Condition, p)
+			matched, err := records.MatchesCondition(ctx, tx, c, own, r.recordID, step.Condition, p)
 			if err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			}
 			if matched {
 				if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusCompleted, map[string]any{
 					"waitKind": WaitCondition, "matchedImmediately": true,
 				}); err != nil {
-					return false, nil, nil, err
+					return false, nil, err
 				}
-				return false, nil, nil, nil
+				return false, nil, nil
 			}
 			r.status = StatusWaiting
 			r.waitingKind = WaitCondition
@@ -855,14 +872,14 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 			if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusWaiting, map[string]any{
 				"waitKind": WaitCondition, "condition": step.Condition,
 			}); err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			}
-			return true, nil, nil, nil
+			return true, nil, nil
 
 		case WaitDuration:
 			var resumeAt time.Time
 			if err := tx.QueryRow(ctx, "SELECT date_trunc('second', now()) + make_interval(mins => $1)", step.DurationMinutes).Scan(&resumeAt); err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			}
 			r.status = StatusWaiting
 			r.waitingKind = WaitDuration
@@ -871,15 +888,15 @@ func (s *Service) execStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ow
 			if err := logStep(ctx, tx, r.id, step.ID, step.Name, step.Kind, StatusWaiting, map[string]any{
 				"waitKind": WaitDuration, "durationMinutes": step.DurationMinutes, "resumeAt": resumeAt.UTC().Format(time.RFC3339),
 			}); err != nil {
-				return false, nil, nil, err
+				return false, nil, err
 			}
-			return true, nil, nil, nil
+			return true, nil, nil
 		default:
-			return false, nil, nil, fmt.Errorf("unknown wait kind %q", step.WaitKind)
+			return false, nil, fmt.Errorf("unknown wait kind %q", step.WaitKind)
 		}
 
 	default:
-		return false, nil, nil, fmt.Errorf("unknown step kind %q", step.Kind)
+		return false, nil, fmt.Errorf("unknown step kind %q", step.Kind)
 	}
 }
 

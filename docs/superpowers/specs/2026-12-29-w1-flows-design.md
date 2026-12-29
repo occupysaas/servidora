@@ -65,10 +65,19 @@ and transactional consistency with records and approvals.
      wall-clock sleeps.
   3. `approval`: starts a Q3 approval round on the trigger task and stores
      `waiting_round_id`; resumed inside `approvals.Service.Settled` in the same
-     transaction. Flow-owned rounds are handled by `flows.Settled` before
-     request/change handlers so they never collide.
+     transaction. Rounds of flows are marked (`approval_rounds.by_flow`), so they
+     never count as the approval that a request or a change needs, and the other
+     way round. Cancelling a run ends only its own round.
   4. `create_task` (`waitForClose`): stores `waiting_task_id`; resumed inside
-     `AfterChange` when that task closes (`active = false` or state `3`/`4`).
+     `AfterChange` when that task closes (`active = false` or state `3`/`4`). If
+     someone deletes the task, the background worker goes on with the run.
+
+Flows run after the change that started them is complete, still in its
+transaction (`records.Follow`), so that they don't see half of an order. Changes
+that Servidora makes itself start flows too. What a flow does to a record has the
+same consequences as if a person had done it, such as the next task of a request.
+A change that lets a run finish doesn't start the same flow again. When the record
+of a run is deleted, the run is cancelled.
 
 ### Cycle, depth and safety guards
 
@@ -88,6 +97,7 @@ and transactional consistency with records and approvals.
   - Cross-flow recursion depth is bounded to `maxFlowDepth = 5` via context; if
     exceeded, a matching flow records a `failed` run explaining the cycle guard
     without rolling back the triggering record write.
+  - All flows together may take 1,000 steps because of one change.
   - Per-run step execution budget is capped at 200 executed steps.
   - Each step executes inside a PostgreSQL savepoint (`tx.Begin`) so a runtime
     error marks the flow run `failed` with the exact error message in

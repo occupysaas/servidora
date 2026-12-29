@@ -5,10 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/occupysaas/servidora/internal/approvals"
-	"github.com/occupysaas/servidora/internal/flows"
-	"github.com/occupysaas/servidora/internal/records"
-	"github.com/occupysaas/servidora/internal/tables"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const flowsPath = "/api/servidora/1/flows"
@@ -50,6 +47,12 @@ func TestFlowsAccessAndValidation(t *testing.T) {
 		deep = fmt.Sprintf(`{"name":"d%d","kind":"condition","condition":"priority=1","thenSteps":[%s]}`, i, deep)
 	}
 	ada.want(400, "POST", flowsPath, `{"name":"Too deep","table":"task","steps":[`+deep+`]}`)
+	fits := `{"name":"inside","kind":"update_record","field":"description","value":"x"}`
+	for i := 5; i >= 1; i-- {
+		fits = fmt.Sprintf(`{"name":"d%d","kind":"condition","condition":"priority=1","thenSteps":[%s]}`, i, fits)
+	}
+	ada.want(201, "POST", flowsPath, `{"name":"Five levels","table":"incident","active":false,"steps":[`+fits+`]}`)
+	equal(t, "found by its table", ada.want(200, "GET", flowsPath+"?search=INCID&limit=1", "").at("total"), 1.0)
 
 	// Create valid flow, update with optimistic concurrency, check admin log, and delete.
 	created := ada.want(201, "POST", flowsPath, `{
@@ -87,7 +90,7 @@ func TestFlowsAccessAndValidation(t *testing.T) {
 	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM admin_log WHERE action IN ('flow_created', 'flow_changed', 'flow_deleted')").Scan(&logCount); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "admin log entries", logCount, 3)
+	equal(t, "admin log entries", logCount, 4)
 }
 
 func TestFlowsStepsConditionsTasksAndWaits(t *testing.T) {
@@ -296,9 +299,7 @@ func TestFlowsDurationWaitAndCycleGuard(t *testing.T) {
 	if _, err := s.db.Exec(t.Context(), "UPDATE flow_runs SET resume_at = now() - interval '1 minute' WHERE id = $1::uuid", runID); err != nil {
 		t.Fatal(err)
 	}
-	cat := &tables.Service{DB: s.db, CheckCondition: records.CheckCondition, CheckValue: records.CheckValue}
-	worker := &flows.Service{Tables: cat, Approvals: &approvals.Service{Tables: cat}}
-	n, err := worker.ResumeDue(t.Context())
+	n, err := connect(Config{DB: s.db}).workflows.ResumeDue(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,4 +364,121 @@ func TestFlowsInheritanceAndRejectStop(t *testing.T) {
 	equal(t, "stopped as completed", run.at("status"), "completed")
 	equal(t, "last approval rejected", run.at("lastApproval"), "rejected")
 	equal(t, "update_record skipped on reject stop", ada.want(200, "GET", nowPath+"incident/"+incID, "").at("result", "description"), "")
+}
+
+// flow makes one and returns its ID.
+func (c *client) flow(name, table, event, condition, steps string) string {
+	c.site.t.Helper()
+	return c.want(201, "POST", flowsPath, fmt.Sprintf(`{"name":%q,"table":%q,"triggerEvent":%q,"triggerCondition":%q,"steps":[%s]}`, name, table, event, condition, steps)).at("id").(string)
+}
+
+func (c *client) runs(flow, status string) []any {
+	c.site.t.Helper()
+	return c.want(200, "GET", flowsPath+"/"+flow+"/runs?status="+status, "").at("runs").([]any)
+}
+
+// The approval that a flow asks for isn't the one that the item needs, and
+// ending one leaves the other alone.
+func TestFlowApprovalsStandAlone(t *testing.T) {
+	t.Parallel()
+	s, ada, mei, laptop, _ := shelf(t)
+	boID := strings.ReplaceAll(s.addUser("bo@example.com", "Bo Lind", false), "-", "")
+	bo := s.signIn("bo@example.com")
+	ada.want(200, "PUT", catalogPath+"/"+laptop+"/approval", `{"approval":{"who":"person","id":"`+strings.ReplaceAll(s.ada, "-", "")+`"}}`)
+	ask := `{"id":"ask","name":"Ask Bo","kind":"approval","approval":{"who":"person","id":"` + boID + `"},"onReject":"continue"}`
+	first := ada.flow("First", "sc_req_item", "create", "", ask)
+	second := ada.flow("Second", "sc_req_item", "create", "", ask)
+
+	id := mei.want(201, "POST", requestsPath, `{"items":[{"item":"`+laptop+`","answers":{"why":"Mine broke","size":"s"}}]}`).at("id").(string)
+	equal(t, "first waits", len(ada.runs(first, "waiting")), 1)
+	equal(t, "second waits", len(ada.runs(second, "waiting")), 1)
+	open := func(c *client) []any {
+		t.Helper()
+		return c.want(200, "GET", "/api/servidora/1/approvals", "").at("approvals").([]any)
+	}
+	equal(t, "asked of Bo", len(open(bo)), 2)
+
+	// Cancelling one flow's run leaves the other and the request alone.
+	ada.want(200, "POST", flowRunsPath+"/"+ada.runs(first, "waiting")[0].(map[string]any)["id"].(string)+"/cancel", "")
+	equal(t, "asked of Bo", len(open(bo)), 1)
+	bo.want(204, "POST", "/api/servidora/1/approvals/"+open(bo)[0].(map[string]any)["id"].(string), `{"approve":true}`)
+	equal(t, "second is done", len(ada.runs(second, "completed")), 1)
+	view := ada.want(200, "GET", requestsPath+"/"+id, "")
+	equal(t, "no task before Ada approves", len(view.at("items", 0, "tasks").([]any)), 0)
+
+	// Saving the item doesn't take Bo's answer for Ada's.
+	item := view.at("items", 0, "id").(string)
+	ada.want(200, "PATCH", nowPath+"sc_req_item/"+item, `{"state":"2"}`)
+	equal(t, "still no task", len(ada.want(200, "GET", requestsPath+"/"+id, "").at("items", 0, "tasks").([]any)), 0)
+	ada.want(204, "POST", "/api/servidora/1/approvals/"+open(ada)[0].(map[string]any)["id"].(string), `{"approve":true}`)
+	equal(t, "task", len(ada.want(200, "GET", requestsPath+"/"+id, "").at("items", 0, "tasks").([]any)), 1)
+}
+
+// Flows start for tasks that Servidora makes, and what they do counts like what
+// people do.
+func TestFlowsAndRequests(t *testing.T) {
+	t.Parallel()
+	_, ada, mei, laptop, _ := shelf(t)
+	ada.flow("Do it", "sc_task", "create", "", `{"name":"Close","kind":"update_record","field":"state","value":"3"}`)
+	id := mei.want(201, "POST", requestsPath, `{"items":[{"item":"`+laptop+`","answers":{"why":"Mine broke","size":"s"}}]}`).at("id").(string)
+	equal(t, "all done", mei.tale(id), "Done; Laptop Done: Order it=Done Hand it over=Done []")
+}
+
+func TestFlowsEndAndLimits(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	task := func(name string) string {
+		t.Helper()
+		return ada.want(201, "POST", nowPath+"task", `{"short_description":"`+name+`"}`).at("result", "sys_id").(string)
+	}
+
+	// The change that lets a run finish doesn't start another.
+	once := ada.flow("Once", "task", "update", "short_description=Once", `{"id":"w","name":"Urgent","kind":"wait","waitKind":"condition","condition":"priority=1"},{"id":"t","name":"Tell","kind":"create_task","shortDescription":"Told"}`)
+	id := task("Once")
+	ada.want(200, "PATCH", nowPath+"task/"+id, `{"description":"Hello"}`)
+	equal(t, "waits", len(ada.runs(once, "waiting")), 1)
+	ada.want(200, "PATCH", nowPath+"task/"+id, `{"priority":"1"}`)
+	equal(t, "runs", len(ada.runs(once, "")), 1)
+	equal(t, "tasks", len(ada.want(200, "GET", nowPath+"task?sysparm_query=short_description=Told", "").at("result").([]any)), 1)
+
+	// Without the task that it waits for, a run goes on. Without its record, it ends.
+	child := ada.flow("Child", "task", "create", "short_description=Parent", `{"id":"c","name":"Make","kind":"create_task","shortDescription":"Child","waitForClose":true},{"id":"d","name":"Say","kind":"update_record","field":"description","value":"Went on"}`)
+	parent := task("Parent")
+	waiting := ada.runs(child, "waiting")
+	equal(t, "waits for the task", len(waiting), 1)
+	ada.want(204, "DELETE", nowPath+"task/"+waiting[0].(map[string]any)["waitingTaskId"].(string), "")
+	one := s.db.Config()
+	one.MaxConns = 1 // it needs no second connection
+	db, err := pgxpool.NewWithConfig(t.Context(), one)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if n, err := connect(Config{DB: db}).workflows.ResumeDue(t.Context()); err != nil || n != 1 {
+		t.Fatalf("resumed %d: %v", n, err)
+	}
+	equal(t, "went on", ada.want(200, "GET", nowPath+"task/"+parent, "").at("result", "description"), "Went on")
+	gone := task("Parent")
+	ada.want(204, "DELETE", nowPath+"task/"+gone, "")
+	equal(t, "ended", len(ada.runs(child, "cancelled")), 1)
+
+	// Ten steps that each make ten tasks, and so on, stop.
+	steps := make([]string, 10)
+	for i := range steps {
+		steps[i] = fmt.Sprintf(`{"id":"s%d","name":"More","kind":"create_task","shortDescription":"Many"}`, i)
+	}
+	many := ada.flow("Many", "task", "create", "short_description=Many", strings.Join(steps, ","))
+	task("Many")
+	var made int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM records.task WHERE short_description = 'Many'").Scan(&made); err != nil {
+		t.Fatal(err)
+	}
+	if made < 100 || made > 1001 {
+		t.Errorf("one task led to %d", made)
+	}
+	var told bool
+	if err := s.db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM flow_runs WHERE flow_id = $1::uuid AND status = 'failed' AND error_message LIKE '%more than 1000 steps%')", many).Scan(&told); err != nil || !told {
+		t.Errorf("no run says why it stopped: %v", err)
+	}
 }

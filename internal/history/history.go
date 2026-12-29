@@ -29,6 +29,9 @@ const (
 	QuestionsChanged       = "questions_changed"
 	StepsChanged           = "steps_changed"
 	ApprovalChanged        = "approval_changed" // of an item in the catalog
+	GidoraChanged          = "gidora_changed"   // settings for the Gidora connection
+	SLAScheduleChanged     = "sla_schedule_changed"
+	SLADefinitionChanged   = "sla_definition_changed"
 	FlowCreated            = "flow_created"
 	FlowChanged            = "flow_changed"
 	FlowDeleted            = "flow_deleted"

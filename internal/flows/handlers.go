@@ -2,11 +2,9 @@ package flows
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -26,90 +24,34 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+auth.Path+"/flow-runs/{id}/cancel", s.Auth.RequireAdministrator(s.cancelRun))
 }
 
-func paging(r *http.Request) (offset, limit int, err error) {
-	q := r.URL.Query()
-	offset, limit = 0, maxPage
-	wrong := map[string]string{}
-	for _, p := range []struct {
-		name  string
-		to    *int
-		least int
-		most  int
-	}{{"offset", &offset, 0, 1 << 30}, {"limit", &limit, 1, maxPage}} {
-		if !q.Has(p.name) {
-			continue
-		}
-		n, convErr := strconv.Atoi(q.Get(p.name))
-		if convErr != nil || n < p.least || n > p.most {
-			wrong[p.name] = "Enter a whole number from " + strconv.Itoa(p.least) + " to " + strconv.Itoa(p.most) + "."
-			continue
-		}
-		*p.to = n
-	}
-	if len(wrong) > 0 {
-		return 0, 0, httpapi.Invalid(wrong)
-	}
-	return offset, limit, nil
-}
-
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) error {
-	offset, limit, err := paging(r)
+	page, err := httpapi.ReadPage(r)
 	if err != nil {
 		return err
 	}
-	c, err := s.Tables.Load(r.Context())
-	if err != nil {
-		return err
-	}
-	q := r.URL.Query()
-	search := strings.ToLower(strings.TrimSpace(q.Get("search")))
-	tableFilter := strings.TrimSpace(q.Get("table"))
-	var tableID *int
-	if tableFilter != "" {
-		t := c.Table(tableFilter)
-		if t == nil {
-			httpapi.JSON(w, http.StatusOK, map[string]any{"flows": []Summary{}, "total": 0})
-			return nil
-		}
-		tableID = &t.ID
-	}
-
-	rows, err := s.Tables.DB.Query(r.Context(), `SELECT replace(id::text, '-', ''), name, description, table_id, trigger_event, trigger_condition, steps, active, revision, updated_at
-		FROM flows WHERE ($1::int IS NULL OR table_id = $1) ORDER BY lower(name), id`, tableID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-
-	found := []Summary{}
-	total := 0
-	for rows.Next() {
-		var item Summary
-		var tid int
-		var raw []byte
-		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &tid, &item.TriggerEvent, &item.TriggerCondition, &raw, &item.Active, &item.Revision, &item.UpdatedAt); err != nil {
+	table := strings.TrimSpace(r.URL.Query().Get("table"))
+	const which = ` FROM flows f JOIN tables t ON t.id = f.table_id WHERE ($2 = '' OR t.name = $2)
+		AND (strpos(lower(f.name), lower($1)) > 0 OR strpos(t.name, lower($1)) > 0 OR strpos(lower(t.label), lower($1)) > 0)`
+	found, total := []Summary{}, 0
+	err = pgx.BeginTxFunc(r.Context(), s.Tables.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), "SELECT count(*)"+which, page.Search, table).Scan(&total); err != nil {
 			return err
 		}
-		if t := c.OfID(tid); t != nil {
-			item.Table, item.TableLabel = t.Name, t.Label
+		rows, err := tx.Query(r.Context(), "SELECT replace(f.id::text, '-', ''), f.name, f.description, t.name, t.label, f.trigger_event, f.trigger_condition, f.steps, f.active, f.revision, f.updated_at"+
+			which+" ORDER BY lower(f.name), f.id OFFSET $3 LIMIT $4", page.Search, table, page.Offset, page.Limit)
+		if err != nil {
+			return err
 		}
-		if search != "" &&
-			!strings.Contains(strings.ToLower(item.Name), search) &&
-			!strings.Contains(strings.ToLower(item.Table), search) &&
-			!strings.Contains(strings.ToLower(item.TableLabel), search) {
-			continue
-		}
-		if total >= offset && len(found) < limit {
+		found, err = pgx.AppendRows(found, rows, func(row pgx.CollectableRow) (Summary, error) {
+			var item Summary
 			var steps []Step
-			if err := json.Unmarshal(raw, &steps); err != nil {
-				return err
-			}
+			err := row.Scan(&item.ID, &item.Name, &item.Description, &item.Table, &item.TableLabel, &item.TriggerEvent, &item.TriggerCondition, &steps, &item.Active, &item.Revision, &item.UpdatedAt)
 			item.StepCount = countSteps(steps)
-			found = append(found, item)
-		}
-		total++
-	}
-	if err := rows.Err(); err != nil {
+			return item, err
+		})
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	httpapi.JSON(w, http.StatusOK, map[string]any{"flows": found, "total": total})
@@ -176,7 +118,7 @@ func (s *Service) listRuns(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if !validID.MatchString(id) {
 		return errNoFlow
 	}
-	offset, limit, err := paging(r)
+	page, err := httpapi.ReadPage(r)
 	if err != nil {
 		return err
 	}
@@ -203,7 +145,7 @@ func (s *Service) listRuns(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		coalesce(replace(waiting_task_id::text, '-', ''), ''), resume_at, last_approval, last_task_state,
 		steps_executed, triggered_by, error_message, started_at, updated_at, finished_at
 		FROM flow_runs WHERE flow_id = $1::uuid AND ($2 = '' OR status = $2)
-		ORDER BY id DESC LIMIT $3 OFFSET $4`, id, status, limit, offset)
+		ORDER BY id DESC LIMIT $3 OFFSET $4`, id, status, page.Limit, page.Offset)
 	if err != nil {
 		return err
 	}
