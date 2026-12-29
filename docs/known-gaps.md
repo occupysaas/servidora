@@ -67,3 +67,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | H3 | Incidents and changes don't say which configuration item they are about. | Administrators can add a field that points to `cmdb_ci`. |
 | H3 | The class of an item can't change afterwards. | Make a new item, and delete the old one. |
 | H3 | The map shows at most 200 items, and 5 steps. | Open one of the items to see what is around it. |
+| S2 | A person can be assigned who isn't a member of the assignment group. | |
+| S2 | Rules don't share tasks out between the members of a group, and don't look at who is away. | The group decides who does it. |

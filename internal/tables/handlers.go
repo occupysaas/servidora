@@ -23,6 +23,8 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	mux.HandleFunc("PUT "+auth.Path+"/tables/{table}/rules", a.RequireAdministrator(s.setRules))
 	mux.HandleFunc("GET "+auth.Path+"/tables/{table}/save-rules", a.RequireAdministrator(s.saveRules))
 	mux.HandleFunc("PUT "+auth.Path+"/tables/{table}/save-rules", a.RequireAdministrator(s.setSaveRules))
+	mux.HandleFunc("GET "+auth.Path+"/tables/{table}/assignment-rules", a.RequireAdministrator(s.assignmentRules))
+	mux.HandleFunc("PUT "+auth.Path+"/tables/{table}/assignment-rules", a.RequireAdministrator(s.setAssignmentRules))
 	mux.HandleFunc("POST "+auth.Path+"/tables/{table}/fields", a.RequireAdministrator(s.addField))
 	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}/fields/{field}", a.RequireAdministrator(s.changeField))
 }

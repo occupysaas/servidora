@@ -37,6 +37,13 @@ export const setRules = (table: string, rules: Rule[], was?: Rule[]) => call<{ r
 export interface SaveRule { name: string; when: 'create' | 'update' | 'both'; condition?: string; action: 'require' | 'default' | 'set'; field: string; value?: string; active: boolean }
 export const setSaveRules = (table: string, rules: SaveRule[], was?: SaveRule[]) => call<{ rules: SaveRule[] }>('PUT', at(table, '/save-rules'), { rules, was })
 
+/** Who gets a task that nobody has. The first active one that fits counts. */
+export interface AssignmentRule { name: string; condition?: string; group?: string; person?: string; active: boolean }
+/** The names are those of the groups and people, by ID. */
+export interface AssignmentRules { rules: AssignmentRule[]; names: Record<string, string> }
+export const getAssignmentRules = (table: string) => call<AssignmentRules>('GET', at(table, '/assignment-rules'))
+export const setAssignmentRules = (table: string, rules: AssignmentRule[], was?: AssignmentRule[]) => call<AssignmentRules>('PUT', at(table, '/assignment-rules'), { rules, was })
+
 export const findTables: Search = async (text, signal) => {
   const { data } = await listTables(text, 0, 20, signal)
   if (!data) throw new Error()
