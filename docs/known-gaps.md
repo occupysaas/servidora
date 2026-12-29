@@ -56,3 +56,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T7 | Save rules have no page. | Administrators set them through the API, and undo them in the administration log. |
 | T7 | On the pages, a field that always needs a value has to be filled in even if a save rule would do it. | Make the field optional and add a rule that requires it. |
 | T7 | Save rules don't count for tasks that the catalog makes, nor for other steps that Servidora takes by itself. | They count as soon as someone changes the task. |
+| S1 | The table that gives the priority for impact and urgency has no page and no API. | Choose the priority by hand, or add a save rule. |
+| S1 | People who aren't agents can't add anything to their incident after they reported it. | S5 brings comments. |

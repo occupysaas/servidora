@@ -49,6 +49,8 @@ type Table struct {
 	Rules []Rule `json:"-"`
 	// SaveRules say what happens when a record is saved.
 	SaveRules []SaveRule `json:"-"`
+	// Lookups fill in fields that follow from others.
+	Lookups []Lookup `json:"-"`
 
 	parent  *Table
 	storage string
@@ -333,6 +335,9 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 		return nil, err
 	}
 	if err := readOwnChoices(ctx, tx, byID); err != nil {
+		return nil, err
+	}
+	if err := readLookups(ctx, tx, byID); err != nil {
 		return nil, err
 	}
 	if err := readSaveRules(ctx, tx, byID); err != nil {

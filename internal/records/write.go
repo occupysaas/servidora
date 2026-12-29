@@ -27,7 +27,8 @@ const maxEntry = 100_000
 // change is what a request writes to a record.
 type change struct {
 	sets    []set
-	entries []set // for journals
+	entries []set    // for journals
+	given   []string // fields of a new record for which the request has a value
 	// awaited are fields that need a value and get one from a save rule.
 	awaited map[string]string
 	// own is a step that Servidora takes by itself. Save rules are for people and
@@ -97,8 +98,11 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 		if s == "" {
 			switch {
 			case f.Type == tables.Journal && !isNew:
-			case f.Mandatory && isNew && t.Fills(f.Name):
+			case f.Mandatory && t.Fills(f.Name, isNew):
 				awaited[f.Name] = "Enter a value."
+				if !isNew {
+					ch.sets = append(ch.sets, set{f, nil})
+				}
 			case f.Mandatory:
 				wrong[f.Name] = "Enter a value."
 			case f.Type == tables.Journal || isNew:
@@ -128,6 +132,9 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 				wrong[f.Name] = "Enter an email address."
 				continue
 			}
+		}
+		if isNew && ok {
+			ch.given = append(ch.given, f.Name)
 		}
 		value, message := check(f, s)
 		if message == "" && isNew && inactive(f, value) {
@@ -330,7 +337,7 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		}
 	}
 	if !ch.own {
-		more, err := derive(ctx, tx, c, t, id, true, p)
+		more, err := derive(ctx, tx, c, t, id, true, fields, ch.given, p)
 		if err != nil {
 			return "", nil, err
 		}
@@ -382,6 +389,9 @@ const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 // were.
 func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
 	who := p.Email
+	if ch.own && len(ch.awaited) > 0 {
+		return nil, httpapi.Invalid(ch.awaited)
+	}
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
 		return nil, err
 	}
@@ -472,7 +482,7 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		}
 	}
 	if !ch.own {
-		more, err := derive(ctx, tx, c, t, id, false, p)
+		more, err := derive(ctx, tx, c, t, id, false, fields, fields, p)
 		if err != nil {
 			return nil, err
 		}
