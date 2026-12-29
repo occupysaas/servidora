@@ -286,6 +286,11 @@ func TestProblemsAccessRules(t *testing.T) {
 	equal(t, "viewer next empty", len(viewerSummary.at("next").([]any)), 0)
 	viewer.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
 
+	// Field-level read restriction on workaround hides hasWorkaround and blocks sharing it.
+	ada.rules("problem", `{"action":"read","role":"agent"},{"action":"create","role":"agent"},{"action":"write","role":"agent"},{"action":"read","role":"problem_viewer"},{"action":"read","field":"workaround","role":"problem_viewer"}`)
+	equal(t, "bob hasWorkaround hidden by field rule", bob.want(200, "GET", problemsPath+"/"+prbID, "").at("hasWorkaround"), false)
+	bob.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{}`)
+
 	// Admin can delete.
 	ada.want(204, "DELETE", nowPath+"problem/"+prbID, "")
 }

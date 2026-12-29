@@ -46,16 +46,24 @@ const { busy, problems, failure, reset, save } = useSave(resolveFormId, ['resolu
 const label = (name: string) => props.form.fields.find((f) => f.name === name)?.label ?? name
 
 const resolving = ref(false)
+const resolutionStart = ref({ resolution_code: '', cause_notes: '', workaround: '', fix_notes: '' })
 const resolution = ref({ resolution_code: '', cause_notes: '', workaround: '', fix_notes: '' })
+const resolveDirty = computed(() =>
+  resolution.value.resolution_code !== resolutionStart.value.resolution_code ||
+  resolution.value.cause_notes !== resolutionStart.value.cause_notes ||
+  resolution.value.workaround !== resolutionStart.value.workaround ||
+  resolution.value.fix_notes !== resolutionStart.value.fix_notes,
+)
 watch(resolving, (is) => {
   if (!is) return
   reset()
-  resolution.value = {
+  resolutionStart.value = {
     resolution_code: props.row.resolution_code?.value || 'fix_applied',
     cause_notes: props.row.cause_notes?.value ?? '',
     workaround: props.row.workaround?.value ?? '',
     fix_notes: props.row.fix_notes?.value ?? '',
   }
+  resolution.value = { ...resolutionStart.value }
 })
 const resolutionCodes = computed(() => [
   { value: '', label: '–' },
@@ -193,7 +201,7 @@ async function addLinked(kind: 'incident' | 'change_request') {
     </ul>
     <p v-if="data.moreChanges" class="text-muted">{{ t('problem.moreChanges') }}</p>
 
-    <AppDialog v-model:open="resolving" :busy="busy" :title="t('problem.resolve')">
+    <AppDialog v-model:open="resolving" :busy="busy" :dirty="resolveDirty" :title="t('problem.resolve')">
       <p v-if="data.openIncidents > 0" class="mb-3 text-muted">{{ t('problem.resolveHint', { awaiting: data.awaitingCount, other: otherOpenIncidents(data) }) }}</p>
       <form :id="resolveFormId" novalidate @submit.prevent="submitResolve">
         <FormField :label="label('resolution_code')" :error="problems.resolution_code"><SelectInput v-model="resolution.resolution_code" :options="resolutionCodes" /></FormField>

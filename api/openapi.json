@@ -5181,6 +5181,169 @@
           }
         }
       }
+    },
+    "/api/servidora/1/problems/{id}": {
+      "get": {
+        "operationId": "getProblem",
+        "summary": "Read workflow details, linked incidents, and linked changes for a problem",
+        "description": "The problem itself is a record of the table problem.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such problem, or the person can't see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/problems/{id}/workaround": {
+      "post": {
+        "operationId": "shareProblemWorkaround",
+        "summary": "Post a problem's workaround to open linked incidents",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "internal": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "When true, posts to work_notes instead of caller-visible comments."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "updated"
+                  ],
+                  "properties": {
+                    "updated": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The problem has no workaround or the request body is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person can't write the problem, read its workaround, or write the target journal field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such problem, or the person can't see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7099,6 +7262,119 @@
             "additionalProperties": {
               "type": "string"
             }
+          }
+        }
+      },
+      "LinkedTask": {
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "name",
+          "state",
+          "stateValue",
+          "active"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "stateValue": {
+            "type": "string"
+          },
+          "holdReason": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "required": [
+          "state",
+          "stateValue",
+          "knownError",
+          "hasWorkaround",
+          "write",
+          "next",
+          "incidents",
+          "moreIncidents",
+          "openIncidents",
+          "awaitingCount",
+          "changes",
+          "moreChanges"
+        ],
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "stateValue": {
+            "type": "string"
+          },
+          "knownError": {
+            "type": "boolean"
+          },
+          "hasWorkaround": {
+            "type": "boolean"
+          },
+          "write": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "state",
+                "label"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "incidents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedTask"
+            }
+          },
+          "moreIncidents": {
+            "type": "boolean"
+          },
+          "openIncidents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "awaitingCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkedTask"
+            }
+          },
+          "moreChanges": {
+            "type": "boolean"
           }
         }
       }

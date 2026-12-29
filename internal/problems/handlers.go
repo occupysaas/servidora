@@ -117,8 +117,12 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		}
 		v.State = choiceLabel(t, "state", state)
 		v.StateValue = state
-		v.KnownError = knownError
-		v.HasWorkaround = strings.TrimSpace(workaround) != ""
+		if p.Field(t.Field("known_error"), tables.Read) {
+			v.KnownError = knownError
+		}
+		if p.Field(t.Field("workaround"), tables.Read) {
+			v.HasWorkaround = strings.TrimSpace(workaround) != ""
+		}
 		if may, err := records.Writable(ctx, tx, c, problemTable, id, p); err != nil {
 			return err
 		} else if may {
@@ -129,6 +133,9 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		}
 		if err := linkedIncidents(ctx, tx, c, id, p, &v); err != nil {
 			return err
+		}
+		if !p.Field(t.Field("rfc"), tables.Read) {
+			rfc = ""
 		}
 		return linkedChanges(ctx, tx, c, id, rfc, p, &v)
 	})
@@ -157,20 +164,30 @@ func linkedIncidents(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id strin
 		return err
 	}
 	incTable := c.Table(incidentTable)
+	canReadHold := p.Field(incTable.Field("hold_reason"), tables.Read)
 	v.MoreIncidents = len(all) > maxLinked
 	for _, item := range all[:min(len(all), maxLinked)] {
 		item.State = choiceLabel(incTable, "state", item.StateValue)
+		if !canReadHold {
+			item.HoldReason = ""
+		}
 		v.Incidents = append(v.Incidents, item)
 	}
 	countVis, countArgs, err := records.Visible(c, incidentTable, p, id)
 	if err != nil {
 		return err
 	}
-	return tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE t.state IN ('1', '2', '3')),
+	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE t.state IN ('1', '2', '3')),
 		count(*) FILTER (WHERE t.state = '3' AND i.hold_reason = 'awaiting_problem')
 		FROM records.incident i JOIN records.task t ON t.id = i.id
 		WHERE i.problem_id = $1::uuid AND i.id IN (`+countVis+`)`, countArgs...).
-		Scan(&v.OpenIncidents, &v.AwaitingCount)
+		Scan(&v.OpenIncidents, &v.AwaitingCount); err != nil {
+		return err
+	}
+	if !canReadHold {
+		v.AwaitingCount = 0
+	}
+	return nil
 }
 
 func linkedChanges(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, rfc string, p access.Person, v *view) error {
@@ -222,6 +239,10 @@ func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p acce
 		field = "work_notes"
 	}
 	incTable := c.Table(incidentTable)
+	prbTable := c.Table(problemTable)
+	if !p.Field(prbTable.Field("workaround"), tables.Read) {
+		return httpapi.Fail(http.StatusForbidden, "You can't read workaround on problems.")
+	}
 	if !p.Field(incTable.Field(field), tables.Write) {
 		return httpapi.Fail(http.StatusForbidden, "You can't write "+field+" on incidents.")
 	}
