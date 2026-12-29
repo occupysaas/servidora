@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 )
 
@@ -65,7 +66,7 @@ func readRules(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
 }
 
 // SetRules replaces the rules of a table.
-func (s *Service) SetRules(ctx context.Context, table string, rules []Rule) (*Table, error) {
+func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
@@ -133,6 +134,14 @@ func (s *Service) SetRules(ctx context.Context, table string, rules []Rule) (*Ta
 		if len(wrong) > 0 {
 			return httpapi.Invalid(wrong)
 		}
-		return nil
+		old := make([]Rule, len(t.Rules))
+		copy(old, t.Rules)
+		for i := range old {
+			old[i].RoleID = ""
+		}
+		if slices.Equal(old, rules) {
+			return nil
+		}
+		return history.Log(ctx, tx, by, history.RulesChanged, table, "", map[string]any{"old": old, "new": rules})
 	})
 }

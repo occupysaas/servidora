@@ -32,3 +32,5 @@ What we chose where the sources leave it open, or where the choice shapes the pr
 | 26 | 2026-12-28 | T4 | Finding or sorting records by a field that someone can't read is refused. | Trying values one after another would tell what is in it. |
 | 27 | 2026-12-28 | T4 | Tables for people, groups, members and roles have the documented names. Only administrators change them, whatever the rules say. | Otherwise someone could give themselves more rights. |
 | 28 | 2026-12-28 | T4 | Agents read, create and change tasks. Others read the tasks that they opened. `agent` is our own name. | Something has to work after installing. Administrators can change these rules. |
+| 29 | 2026-12-28 | T5 | The history of a record is deleted with it. The administration log keeps who deleted it, its ID and its name, and is never shortened. | Someone who deletes a record because of what is in it expects that it is gone. [Design](../superpowers/specs/2026-12-28-t5-history-design.md) |
+| 30 | 2026-12-28 | T5 | Servidora has its own API for the history. The documented tables for it can't be read through the Table API. | T5 is about the pages. X3 shows whether programs need them. |

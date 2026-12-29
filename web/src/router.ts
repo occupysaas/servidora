@@ -9,12 +9,15 @@ declare module 'vue-router' {
     title: string
     /** Can be opened without signing in. */
     public?: boolean
+    /** Only administrators see it in the navigation. The server checks it itself. */
+    administrator?: boolean
   }
 }
 
 /** Pages in the navigation, in order. */
 export const navigation = [
   { path: '/', meta: { title: 'nav.home' }, component: () => import('./pages/HomePage.vue') },
+  { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]
 
 export const router = createRouter({

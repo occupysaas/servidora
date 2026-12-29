@@ -66,6 +66,14 @@ const shown = { sysparm_display_value: 'all', sysparm_exclude_reference_link: 't
 
 export const getTables = () => call<{ tables: { name: string; label: string }[] }>('GET', '/records')
 export const getForm = (table: string) => call<Form>('GET', own(table))
+export interface RecordChange {
+  version: number
+  at: string
+  by: string
+  fields: { field: string; label: string; old: { value: string; display: string }; new: { value: string; display: string } }[]
+}
+export const getHistory = (table: string, id: string, before?: number) =>
+  call<{ changes: RecordChange[]; more: boolean }>('GET', own(table, `/${id}/history${before === undefined ? '' : `?before=${before}`}`))
 export const getActions = (table: string, id: string) => call<Actions>('GET', own(table, `/${id}`))
 
 async function result<T>(reply: Promise<Reply<{ result: T }>>): Promise<Reply<T>> {

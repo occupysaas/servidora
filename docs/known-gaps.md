@@ -30,3 +30,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T6 | Every form shows all fields in the order in which they were added. | T8 brings a designer. |
 | T6 | Finding a record by its name reads all names of a table, which can be slow for very large ones. | |
 | T6 | Names of tables, fields and choices are only in the language that someone entered them in. | |
+| T5 | An earlier value or a deleted record can't be brought back. | The history shows earlier values. |
+| T5 | The administration log can't be searched, and doesn't have what `servidora add-user` and `servidora set-password` do, nor who signed in. | `SELECT * FROM admin_log` in the database. |

@@ -87,36 +87,36 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.User) error
 	return nil
 }
 
-func (s *Service) create(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) create(w http.ResponseWriter, r *http.Request, u auth.User) error {
 	in, err := httpapi.Read[Table](w, r)
 	if err != nil {
 		return err
 	}
-	return answer(w, http.StatusCreated)(s.Create(r.Context(), in))
+	return answer(w, http.StatusCreated)(s.Create(r.Context(), u.Email, in))
 }
 
-func (s *Service) relabel(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) relabel(w http.ResponseWriter, r *http.Request, u auth.User) error {
 	in, err := httpapi.Read[struct{ Label string }](w, r)
 	if err != nil {
 		return err
 	}
-	return answer(w, http.StatusOK)(s.Relabel(r.Context(), r.PathValue("table"), in.Label))
+	return answer(w, http.StatusOK)(s.Relabel(r.Context(), u.Email, r.PathValue("table"), in.Label))
 }
 
-func (s *Service) addField(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) addField(w http.ResponseWriter, r *http.Request, u auth.User) error {
 	in, err := httpapi.Read[Field](w, r)
 	if err != nil {
 		return err
 	}
-	return answer(w, http.StatusCreated)(s.AddField(r.Context(), r.PathValue("table"), in))
+	return answer(w, http.StatusCreated)(s.AddField(r.Context(), u.Email, r.PathValue("table"), in))
 }
 
-func (s *Service) changeField(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) changeField(w http.ResponseWriter, r *http.Request, u auth.User) error {
 	in, err := httpapi.Read[FieldChange](w, r)
 	if err != nil {
 		return err
 	}
-	return answer(w, http.StatusOK)(s.ChangeField(r.Context(), r.PathValue("table"), r.PathValue("field"), in))
+	return answer(w, http.StatusOK)(s.ChangeField(r.Context(), u.Email, r.PathValue("table"), r.PathValue("field"), in))
 }
 
 type ruleList struct {
@@ -144,7 +144,7 @@ func (s *Service) rules(w http.ResponseWriter, r *http.Request, _ auth.User) err
 	return nil
 }
 
-func (s *Service) setRules(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) setRules(w http.ResponseWriter, r *http.Request, u auth.User) error {
 	in, err := httpapi.Read[ruleList](w, r)
 	if err != nil {
 		return err
@@ -152,7 +152,7 @@ func (s *Service) setRules(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if in.Rules == nil {
 		return httpapi.Invalid(map[string]string{"rules": "Send all rules of the table, or an empty list."})
 	}
-	t, err := s.SetRules(r.Context(), r.PathValue("table"), in.Rules)
+	t, err := s.SetRules(r.Context(), u.Email, r.PathValue("table"), in.Rules)
 	if err != nil {
 		return err
 	}

@@ -2675,6 +2675,194 @@
           }
         }
       }
+    },
+    "/api/servidora/1/records/{table}/{id}/history": {
+      "get": {
+        "operationId": "getHistory",
+        "summary": "What changed in a record, the newest first",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only older ones than this."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Changes of the fields that the person can read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "changes",
+                    "more"
+                  ],
+                  "properties": {
+                    "changes": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "$ref": "#/components/schemas/RecordChange"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "Whether there are older ones."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record, or the person can't see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/log": {
+      "get": {
+        "operationId": "getLog",
+        "summary": "Who changed tables, rules, people and roles, and who deleted records",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Only older ones than this."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "entries",
+                    "more"
+                  ],
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "$ref": "#/components/schemas/LogEntry"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean",
+                      "description": "Whether there are older ones."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3494,6 +3682,127 @@
           "more": {
             "type": "boolean",
             "description": "Whether there are others."
+          }
+        }
+      },
+      "RecordChange": {
+        "type": "object",
+        "required": [
+          "version",
+          "at",
+          "by",
+          "fields"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "description": "How often the record had changed then."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "field",
+                "label",
+                "old",
+                "new"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "old": {
+                  "type": "object",
+                  "required": [
+                    "value",
+                    "display"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "description": "As stored. Long text is cut off after 1,000 characters."
+                    },
+                    "display": {
+                      "type": "string",
+                      "description": "What people see. Empty for a record that is gone or that the person can't read."
+                    }
+                  }
+                },
+                "new": {
+                  "type": "object",
+                  "required": [
+                    "value",
+                    "display"
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "string",
+                      "description": "As stored. Long text is cut off after 1,000 characters."
+                    },
+                    "display": {
+                      "type": "string",
+                      "description": "What people see. Empty for a record that is gone or that the person can't read."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LogEntry": {
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "by",
+          "action",
+          "table",
+          "detail"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "table_created",
+              "table_changed",
+              "field_added",
+              "field_changed",
+              "rules_changed",
+              "record_created",
+              "record_changed",
+              "record_deleted"
+            ]
+          },
+          "table": {
+            "type": "string"
+          },
+          "record": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "description": "What was changed, depending on the action."
           }
         }
       }

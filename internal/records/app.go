@@ -36,6 +36,7 @@ func (s *Service) AppRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.Path+"/records/{table}", s.app(s.describe))
 	mux.HandleFunc("GET "+auth.Path+"/records/{table}/{id}", s.app(s.actions))
 	mux.HandleFunc("GET "+auth.Path+"/records/{table}/search", s.app(s.search))
+	mux.HandleFunc("GET "+auth.Path+"/records/{table}/{id}/history", s.app(s.history))
 	mux.HandleFunc("POST "+auth.Path+"/records/{table}/lists", s.app(s.addList))
 	mux.HandleFunc("PUT "+auth.Path+"/records/{table}/lists/{id}", s.app(s.changeList))
 	mux.HandleFunc("DELETE "+auth.Path+"/records/{table}/lists/{id}", s.app(s.deleteList))
