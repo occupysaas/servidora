@@ -23,8 +23,8 @@ func TestForms(t *testing.T) {
 	mei := s.signIn("mei@example.com")
 	s.anonymous().want(401, "GET", appPath, "")
 	equal(t, "Ada's tables", names(ada.want(200, "GET", appPath, "").at("tables"), "name"),
-		"change_request change_task cmdb_ci cmdb_ci_appl cmdb_ci_computer cmdb_ci_server cmdb_ci_service cmdb_rel_ci cmdb_rel_type incident job person place sc_cat_item sc_category sc_req_item sc_request sc_task standard_change_template sys_group_has_role sys_user sys_user_grmember sys_user_group sys_user_has_role sys_user_role sysapproval_approver task")
-	equal(t, "Mei's tables", names(mei.want(200, "GET", appPath, "").at("tables"), "name"), "change_request change_task incident sc_cat_item sc_category sc_req_item sc_request sys_user sys_user_grmember sys_user_group sysapproval_approver task")
+		"change_request change_task cmdb_ci cmdb_ci_appl cmdb_ci_computer cmdb_ci_server cmdb_ci_service cmdb_rel_ci cmdb_rel_type incident job person place sc_cat_item sc_category sc_req_item sc_request sc_task standard_change_template sys_group_has_role sys_user sys_user_grmember sys_user_group sys_user_has_role sys_user_role sysapproval_approver task task_sla")
+	equal(t, "Mei's tables", names(mei.want(200, "GET", appPath, "").at("tables"), "name"), "change_request change_task incident sc_cat_item sc_category sc_req_item sc_request sys_user sys_user_grmember sys_user_group sysapproval_approver task task_sla")
 	mei.want(403, "GET", appPath+"/job", "")
 	mei.want(404, "GET", appPath+"/nothing", "")
 

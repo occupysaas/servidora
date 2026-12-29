@@ -205,7 +205,7 @@ for (const [locale, theme] of [['en', 'dark'], ['de', 'light'], ['he', 'light']]
     await page.goto(`/records/task?open=task/${id}`)
     await expect(dialog(page).locator('dl').first()).toBeVisible()
     await checkPage(page)
-    await dialog(page).getByRole('tab').nth(1).click()
+    await dialog(page).getByRole('tab').nth(-2).click()
     await expect(dialog(page).locator('select').first()).toBeVisible()
     await checkPage(page)
   })

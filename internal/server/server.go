@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -24,6 +25,7 @@ import (
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
+	"github.com/occupysaas/servidora/internal/sla"
 	"github.com/occupysaas/servidora/internal/sophidora"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -47,6 +49,8 @@ type Config struct {
 	SophidoraClient sophidora.API
 	// GidoraNetworks are extra private networks allowed for outbound Gidora calls.
 	GidoraNetworks gidora.Networks
+	// Now overrides the clock for service level target calculations in tests.
+	Now func() time.Time
 }
 
 // New returns the handler for the whole site.
@@ -94,6 +98,13 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	targets := &sla.Service{DB: c.DB, Tables: catalog, Auth: accounts, Now: c.Now}
+	catalog.After = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, _ []string, _ bool, who any) error {
+		if t.Chain()[0].Name != "task" {
+			return nil
+		}
+		return targets.Evaluate(ctx, tx, c, id, who.(access.Person))
+	}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
 		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
 			return err
@@ -115,6 +126,7 @@ func routes(c Config) (*http.ServeMux, error) {
 			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
+		"task_sla":             targets.TaskSLAChanged,
 	}}
 	data.Routes(mux)
 	data.AppRoutes(mux)
@@ -122,6 +134,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	asked.Routes(mux)
 	answers.Routes(mux)
 	planned.Routes(mux)
+	targets.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)

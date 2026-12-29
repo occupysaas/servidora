@@ -502,6 +502,14 @@
               "maximum": 100,
               "default": 100
             }
+          },
+          {
+            "name": "extends",
+            "in": "query",
+            "description": "Only this table and those that extend it.",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6591,6 +6599,594 @@
           }
         }
       }
+    },
+    "/api/servidora/1/sla/schedules": {
+      "get": {
+        "operationId": "listSLASchedules",
+        "summary": "List business-hour schedules",
+        "responses": {
+          "200": {
+            "description": "One page of schedules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "schedules",
+                    "total"
+                  ],
+                  "properties": {
+                    "schedules": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "id",
+                          "name",
+                          "timezone",
+                          "windows",
+                          "holidays"
+                        ],
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "timezone": {
+                            "type": "string"
+                          },
+                          "windows": {
+                            "type": "integer",
+                            "description": "How many weekly windows it has."
+                          },
+                          "holidays": {
+                            "type": "integer",
+                            "description": "How many holidays it has."
+                          }
+                        }
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of a name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to answer.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ]
+      },
+      "post": {
+        "operationId": "createSLASchedule",
+        "summary": "Create a business-hour schedule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLASchedule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The created schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLASchedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/sla/schedules/{id}": {
+      "get": {
+        "operationId": "getSLASchedule",
+        "summary": "Get one business-hour schedule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLASchedule"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSLASchedule",
+        "summary": "Replace a business-hour schedule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLASchedule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated schedule. Already-running targets keep their snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLASchedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSLASchedule",
+        "summary": "Delete a business-hour schedule",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "404": {
+            "description": "There is no such schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Service level targets still use this schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/sla/definitions": {
+      "get": {
+        "operationId": "listSLADefinitions",
+        "summary": "List service level target definitions",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Part of a name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "How many to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "How many to answer.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of service level targets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "definitions",
+                    "total"
+                  ],
+                  "properties": {
+                    "definitions": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SLADefinition"
+                      }
+                    },
+                    "total": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createSLADefinition",
+        "summary": "Create a service level target definition",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLADefinition"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The created definition.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLADefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/sla/definitions/{id}": {
+      "get": {
+        "operationId": "getSLADefinition",
+        "summary": "Get one service level target definition",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The definition.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLADefinition"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such service level target.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSLADefinition",
+        "summary": "Update a service level target definition",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SLADefinition"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated definition. Already-running targets keep their snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLADefinition"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such service level target.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteSLADefinition",
+        "summary": "Delete a service level target definition",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted. Already-running targets keep their snapshot."
+          },
+          "404": {
+            "description": "There is no such service level target.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/sla/tasks/{id}": {
+      "get": {
+        "operationId": "listTaskSLAs",
+        "summary": "Live service level targets attached to one task",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live status of every visible target attached to the task.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SLATaskTargets"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such task, or the caller can't read it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8913,6 +9509,260 @@
           }
         },
         "description": "Texts that aren't sent come from the incident. An empty one stays empty."
+      },
+      "SLASchedule": {
+        "type": "object",
+        "required": [
+          "name",
+          "timezone",
+          "windows"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA time zone name such as UTC or America/New_York."
+          },
+          "windows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "dayOfWeek",
+                "startMinute",
+                "endMinute"
+              ],
+              "properties": {
+                "dayOfWeek": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 6
+                },
+                "startMinute": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1439
+                },
+                "endMinute": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1440
+                }
+              }
+            }
+          },
+          "holidays": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date"
+              ],
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "name": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "annual": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "SLADefinition": {
+        "type": "object",
+        "required": [
+          "name",
+          "table",
+          "targetType",
+          "durationSeconds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "table": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "enum": [
+              "response",
+              "resolution"
+            ]
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31536000
+          },
+          "warningPercent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 99
+          },
+          "scheduleId": {
+            "type": "string"
+          },
+          "scheduleName": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "startCondition": {
+            "type": "string"
+          },
+          "pauseCondition": {
+            "type": "string"
+          },
+          "stopCondition": {
+            "type": "string"
+          },
+          "cancelCondition": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "position": {
+            "type": "integer"
+          }
+        }
+      },
+      "SLATaskTargets": {
+        "type": "object",
+        "required": [
+          "targets",
+          "now"
+        ],
+        "properties": {
+          "now": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "sys_id",
+                "task"
+              ],
+              "properties": {
+                "sys_id": {
+                  "type": "string"
+                },
+                "task": {
+                  "type": "string"
+                },
+                "definitionId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "targetType": {
+                  "type": "string",
+                  "enum": [
+                    "response",
+                    "resolution"
+                  ]
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "in_progress",
+                    "paused",
+                    "achieved",
+                    "breached",
+                    "cancelled"
+                  ]
+                },
+                "active": {
+                  "type": "boolean"
+                },
+                "hasBreached": {
+                  "type": "boolean"
+                },
+                "warningReached": {
+                  "type": "boolean"
+                },
+                "startTime": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "plannedEndTime": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "warningTime": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "pauseTime": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "endTime": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "breachedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "targetDurationSeconds": {
+                  "type": "integer"
+                },
+                "warningPercent": {
+                  "type": "integer"
+                },
+                "businessDurationSeconds": {
+                  "type": "integer"
+                },
+                "businessPauseSeconds": {
+                  "type": "integer"
+                },
+                "durationSeconds": {
+                  "type": "integer"
+                },
+                "pauseDurationSeconds": {
+                  "type": "integer"
+                },
+                "remainingBusinessSeconds": {
+                  "type": "integer"
+                },
+                "businessPercentage": {
+                  "type": "number"
+                },
+                "scheduleName": {
+                  "type": "string"
+                },
+                "timezone": {
+                  "type": "string"
+                }
+              },
+              "description": "Leaves out what the person may not read. How far the target is comes as a whole or not at all."
+            }
+          }
+        }
       }
     }
   }

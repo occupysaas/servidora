@@ -2,6 +2,7 @@ package tables
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -65,9 +66,13 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) erro
 		return err
 	}
 	search := strings.ToLower(strings.TrimSpace(q.Get("search")))
+	family := q.Get("extends")
 	found := []summary{}
 	total := 0
 	for _, t := range c.Tables {
+		if family != "" && !slices.ContainsFunc(t.Chain(), func(above *Table) bool { return above.Name == family }) {
+			continue
+		}
 		if !strings.Contains(t.Name, search) && !strings.Contains(strings.ToLower(t.Label), search) {
 			continue
 		}

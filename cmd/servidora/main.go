@@ -27,6 +27,7 @@ import (
 	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/server"
+	"github.com/occupysaas/servidora/internal/sla"
 	"github.com/occupysaas/servidora/internal/sophidora"
 	"github.com/occupysaas/servidora/internal/store"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -261,6 +262,7 @@ func run(ctx context.Context, ready func(address string)) error {
 	if emails != nil {
 		work.Go(func() { approvals.Deliver(working, db, emails, site) })
 	}
+	work.Go(func() { (&sla.Service{DB: db, Tables: &tables.Service{DB: db}}).Run(working) })
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	address := "http://" + ln.Addr().String()
 	slog.Info("servidora is ready", "address", address, "version", version)

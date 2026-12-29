@@ -206,6 +206,8 @@ type Catalog struct {
 	Tables   []*Table // by name
 	revision int64
 	byName   map[string]*Table
+	// After comes from the Service.
+	After After `json:"-"`
 }
 
 // UnmarshalJSON tells a length of 0, which is wrong, from none.
@@ -247,10 +249,17 @@ type Service struct {
 	CheckCondition func(c *Catalog, t *Table, condition string) error
 	// CheckValue returns a value the way it is stored, or says what is wrong with it.
 	CheckValue func(f *Field, value string) (stored, wrong string)
+	// After goes on after a record was made or fields of it changed, by a person or
+	// by Servidora itself, in the same transaction.
+	After After
 
 	mu    sync.Mutex // held while the catalog is read, so that only one request does
 	known *Catalog
 }
+
+// After is what follows from every change of a record. who is the access.Person
+// that it counts for. This package can't name that type.
+type After func(ctx context.Context, tx pgx.Tx, c *Catalog, t *Table, id string, fields []string, isNew bool, who any) error
 
 // Load returns the current catalog. It only asks the database for the revision
 // if nothing changed. Tables and columns are never taken away, so a catalog
@@ -273,6 +282,7 @@ func (s *Service) Load(ctx context.Context) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	c.After = s.After
 	s.known = c
 	return c, nil
 }

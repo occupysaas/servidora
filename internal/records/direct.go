@@ -22,8 +22,19 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 		return "", err
 	}
 	ch.own = true
-	id, _, err := insert(ctx, tx, c, t, ch, p)
-	return id, err
+	id, changed, err := insert(ctx, tx, c, t, ch, p)
+	if err != nil {
+		return "", err
+	}
+	return id, after(ctx, tx, c, t, id, changed, true, p)
+}
+
+// after goes on with what follows from every change, also from Servidora's own.
+func after(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, fields []string, isNew bool, p access.Person) error {
+	if c.After == nil || !isNew && len(fields) == 0 {
+		return nil
+	}
+	return c.After(ctx, tx, c, t, id, fields, isNew, p)
 }
 
 // Change changes a record.
@@ -34,8 +45,11 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 		return err
 	}
 	ch.own = true
-	_, err = update(ctx, tx, c, t, id, ch, p)
-	return err
+	changed, err := update(ctx, tx, c, t, id, ch, p)
+	if err != nil {
+		return err
+	}
+	return after(ctx, tx, c, t, id, changed, false, p)
 }
 
 // Save does what a request to the Table API does: it adds a record if id is
@@ -67,6 +81,9 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	}
 	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
 		err = follow(ctx, tx, c, id, changed, isNew, p)
+	}
+	if err == nil {
+		err = after(ctx, tx, c, t, id, changed, isNew, p)
 	}
 	return id, err
 }
@@ -180,4 +197,22 @@ func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error
 // Writable says whether the person may change a record.
 func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, p access.Person) (bool, error) {
 	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
+}
+
+// MatchesCondition says whether record id of t fits an encoded-query condition.
+// An empty condition always matches. Conditions are evaluated with Servidora's
+// rights while keeping p for scripts such as javascript:gs.getUserID().
+func MatchesCondition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, condition string, p access.Person) (yes bool, err error) {
+	if condition == "" {
+		return true, nil
+	}
+	b := newBuilder(c, t, access.System)
+	b.me, b.strict = p, true
+	where, err := b.condition1(condition)
+	if err != nil {
+		return false, err
+	}
+	sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND (" + where + "))"
+	err = tx.QueryRow(ctx, sql, b.args...).Scan(&yes)
+	return yes, err
 }
