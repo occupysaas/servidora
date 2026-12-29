@@ -1,0 +1,165 @@
+name: release
+# Pushing a tag such as v0.1.0 or v0.1.0-rc.1 tests and builds that commit, then
+# waits for the maintainer to approve the `production` environment. Nothing is
+# published before approval. Afterwards the multi-arch container image, signed
+# build provenance attestations, and GitHub Release are published together.
+# See RELEASING.md.
+# Adapted from occupysaas/gidora (Apache-2.0, commit 013e2104d0b01e05f825035991cab9170701d41a).
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read # to read the environment
+      contents: read
+    steps:
+      # GitHub makes a missing environment by itself, without any protection. The
+      # release would then be published without asking anyone.
+      - name: Somebody has to approve the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length') || reviewers=0
+          [ "$reviewers" -gt 0 ] 2>/dev/null ||
+            { echo "::error::The environment production needs a required reviewer. See RELEASING.md."; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The tag is a valid release or preview version
+        run: go run ./cmd/release check-tag -tag "$GITHUB_REF_NAME"
+      - name: The commit is on main
+        run: |
+          git merge-base --is-ancestor HEAD origin/main ||
+            { echo "::error::This commit isn't on main"; exit 1; }
+      - name: The changelog describes it
+        run: go run ./cmd/release notes -version "${GITHUB_REF_NAME#v}" -repo "$GITHUB_REPOSITORY" >/dev/null
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  security:
+    needs: check
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+
+  archives:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No caches: other workflow runs can write to them.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: go run ./cmd/release archives -version "${GITHUB_REF_NAME#v}" -out "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # GitHub pauses here for a required reviewer of the `production` environment.
+  approve:
+    needs: [ci, security, archives]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    steps:
+      - run: echo "Approved $GITHUB_REF_NAME"
+
+  publish:
+    needs: approve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      IMAGE: ghcr.io/occupysaas/servidora
+    steps:
+      - name: The tag has no release yet
+        run: |
+          releases=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name')
+          if grep -qxF "$GITHUB_REF_NAME" <<<"$releases"; then
+            echo "::error::$GITHUB_REF_NAME already has a release or a draft"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      # Only the exact version, never `latest`: previews can break things.
+      - name: Push the image
+        id: image
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 \
+            --build-arg "VERSION=$version" --tag "$IMAGE:$version" \
+            --push --metadata-file "$RUNNER_TEMP/image.json" .
+          digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/image.json")
+          [ "$(docker run --rm "$IMAGE@$digest" version)" = "$version" ]
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      # Signed provenance attestations for both the archives and the OCI image.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/*.tar.gz
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Publish the release
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          (cd "$RUNNER_TEMP/release" && sha256sum --check SHA256SUMS)
+          go run ./cmd/release notes -version "$version" -repo "$GH_REPO" -digest "$DIGEST" -out "$RUNNER_TEMP/text.md"
+          options=()
+          if [[ $version == *-* ]]; then options+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Servidora $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/text.md" \
+            "${options[@]}" "$RUNNER_TEMP"/release/*

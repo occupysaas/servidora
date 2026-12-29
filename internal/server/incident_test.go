@@ -76,7 +76,7 @@ func TestIncidentsAccessRules(t *testing.T) {
 	agentRole := ada.want(200, "GET", nowPath+"sys_user_role?sysparm_query=name=agent", "").at("result", 0, "sys_id").(string)
 	ada.want(201, "POST", nowPath+"sys_user_has_role", fmt.Sprintf(`{"user":"%s","role":"%s"}`, bobID, agentRole))
 
-	// Mei (ordinary user) can open an incident and read her own, but not write work_notes.
+	// Mei (ordinary user) can open an incident and read their own, but not write work_notes.
 	meiInc := mei.want(201, "POST", nowPath+"incident", `{"short_description":"Laptop won't boot","impact":"2","urgency":"1"}`)
 	meiIncID := meiInc.at("result", "sys_id").(string)
 	equal(t, "mei priority", meiInc.at("result", "priority"), "2")
@@ -93,7 +93,7 @@ func TestIncidentsAccessRules(t *testing.T) {
 	bob.want(200, "PATCH", nowPath+"incident/"+meiIncID, `{"incident_state":"2","work_notes":"Checking SSD SMART status"}`)
 	bob.want(403, "DELETE", nowPath+"incident/"+meiIncID, "")
 
-	// Mei still sees her incident, but work_notes is hidden from her.
+	// Mei still sees that incident, but work_notes is hidden.
 	meiView := mei.want(200, "GET", nowPath+"incident/"+meiIncID, "")
 	if _, leaked := meiView.at("result").(map[string]any)["work_notes"]; leaked {
 		t.Fatalf("work_notes leaked to non-agent caller")
@@ -101,4 +101,48 @@ func TestIncidentsAccessRules(t *testing.T) {
 
 	// Admin can delete.
 	ada.want(204, "DELETE", nowPath+"incident/"+meiIncID, "")
+}
+
+// Programs send the state, incident_state or active. The others follow.
+func TestIncidentStates(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	id := ada.want(201, "POST", nowPath+"incident", `{"short_description":"Printer","incident_state":"2"}`).at("result", "sys_id").(string)
+	for _, c := range []struct{ send, state, active, resolved, closed string }{
+		{`{}`, "2", "true", "", ""},
+		{`{"state":"6"}`, "6", "true", s.ada, ""},
+		{`{"incident_state":"7"}`, "7", "false", s.ada, s.ada},
+		{`{"active":"true"}`, "2", "true", "", ""},
+		{`{"active":"false"}`, "7", "false", s.ada, s.ada},
+		{`{"state":"3"}`, "3", "true", "", ""},
+		{`{"state":"8","active":"false"}`, "8", "false", "", s.ada},
+	} {
+		got := ada.want(200, "PATCH", nowPath+"incident/"+id, c.send)
+		person := func(name string) string {
+			if ref, ok := got.at("result", name).(map[string]any); ok {
+				return ref["value"].(string)
+			}
+			return ""
+		}
+		equal(t, c.send+": state", got.at("result", "state"), c.state)
+		equal(t, c.send+": incident_state", got.at("result", "incident_state"), c.state)
+		equal(t, c.send+": active", got.at("result", "active"), c.active)
+		equal(t, c.send+": resolved_by", person("resolved_by"), c.resolved)
+		equal(t, c.send+": closed_by", person("closed_by"), c.closed)
+		equal(t, c.send+": resolved_at", got.at("result", "resolved_at") != "", c.resolved != "")
+		equal(t, c.send+": closed_at", got.at("result", "closed_at") != "", c.closed != "")
+	}
+	// Tasks of other kinds keep their own states.
+	task := ada.want(201, "POST", nowPath+"task", `{"short_description":"Plain","state":"3"}`)
+	equal(t, "task", task.at("result", "active"), "true")
+
+	// The priority that follows is in the history.
+	ada.want(200, "PATCH", nowPath+"incident/"+id, `{"impact":"1","urgency":"1"}`)
+	var now string
+	if err := s.db.QueryRow(t.Context(), `SELECT h.new_value FROM record_history h JOIN fields f ON f.id = h.field_id
+		WHERE h.record_id = $1::uuid AND f.name = 'priority'`, id).Scan(&now); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "history", now, "1")
 }

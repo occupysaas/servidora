@@ -1,9 +1,10 @@
 -- S1: Incident table as data on the engine, plus generic data-driven field lookups.
 -- No Go code path is specific to incidents.
 
--- Generic data-driven lookup table: when every field/value in match_values matches
--- a saved record on table_id (or a table extending it), target_field is set to
--- target_value unless the request explicitly supplied target_field.
+-- Fields that follow from others, for any table. When a field in match_values
+-- changes and all of them have the values there, target_field gets target_value,
+-- unless whoever saves the record chose a value for it. The first that fits
+-- decides. See internal/records/derive.go.
 CREATE TABLE field_lookups (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     table_id     integer NOT NULL REFERENCES tables,
@@ -74,7 +75,7 @@ FROM (VALUES
     ('incident_state', '3',                  'On hold',              3),
     ('incident_state', '6',                  'Resolved',             4),
     ('incident_state', '7',                  'Closed',               5),
-    ('incident_state', '8',                  'Canceled',             6),
+    ('incident_state', '8',                  'Cancelled',            6),
     ('category',       'inquiry',            'Inquiry / Help',       1),
     ('category',       'software',           'Software',             2),
     ('category',       'hardware',           'Hardware',             3),
@@ -92,10 +93,50 @@ FROM (VALUES
     ('close_code',     'solved_workaround',  'Solved (workaround)',  2),
     ('close_code',     'not_reproducible',   'Not reproducible',     3),
     ('close_code',     'duplicate',          'Duplicate',            4),
-    ('close_code',     'canceled_by_caller', 'Canceled by caller',   5)
+    ('close_code',     'canceled_by_caller', 'Cancelled by caller',   5)
 ) c (field, value, label, position)
 JOIN fields f ON f.name = c.field
 JOIN tables t ON t.id = f.table_id AND t.name = 'incident';
+
+-- An incident has more states than a task, in the same field. Programs also know
+-- them as incident_state, so the two fields follow each other. That one is
+-- hidden, because people need only one.
+INSERT INTO own_choices (table_id, field_id, preset, choices)
+SELECT t.id, f.id, '1', '[{"value": "1", "label": "New"}, {"value": "2", "label": "In progress"}, {"value": "3", "label": "On hold"},
+    {"value": "6", "label": "Resolved"}, {"value": "7", "label": "Closed"}, {"value": "8", "label": "Cancelled"}]'
+FROM tables t JOIN tables task ON task.name = 'task' JOIN fields f ON f.table_id = task.id AND f.name = 'state' WHERE t.name = 'incident';
+UPDATE fields SET hidden = true WHERE name = 'incident_state' AND table_id = (SELECT id FROM tables WHERE name = 'incident');
+
+-- In this order: what programs send, then active, then what follows from the state.
+INSERT INTO field_lookups (table_id, match_values, target_field, target_value, position)
+SELECT inc.id, l.match::jsonb, f.id, l.value, l.position
+FROM (
+    SELECT 100 + n AS position, jsonb_build_object('incident_state', n::text) AS match, 'state' AS target, n::text AS value FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
+    UNION ALL SELECT 110 + n, jsonb_build_object('active', 'false', 'state', n::text), 'state', '7' FROM unnest(ARRAY[1, 2, 3, 6]) n
+    UNION ALL SELECT 120 + n, jsonb_build_object('active', 'true', 'state', n::text), 'state', '2' FROM unnest(ARRAY[7, 8]) n
+    UNION ALL SELECT 130 + n, jsonb_build_object('state', n::text), 'incident_state', n::text FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
+    UNION ALL SELECT 140 + n, jsonb_build_object('state', n::text), 'active', (n < 7)::text FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
+) l
+JOIN tables inc ON inc.name = 'incident'
+JOIN tables task ON task.name = 'task'
+JOIN fields f ON f.name = l.target AND f.table_id IN (inc.id, task.id);
+
+-- When it was resolved and closed, and by whom. Administrators can change these rules.
+INSERT INTO save_rules (table_id, name, when_event, condition, action, field_id, value, position)
+SELECT inc.id, r.name, 'both', r.condition, r.action, f.id, r.value, r.position
+FROM (VALUES
+    (0, 'Resolved: when',           'stateIN6,7',   'default', 'resolved_at', 'now'),
+    (1, 'Resolved: by whom',        'stateIN6,7',   'default', 'resolved_by', 'me'),
+    (2, 'Closed: when',             'stateIN7,8',   'default', 'closed_at',   'now'),
+    (3, 'Closed: by whom',          'stateIN7,8',   'default', 'closed_by',   'me'),
+    (4, 'Not resolved: no time',    'stateIN1,2,3', 'set',     'resolved_at', ''),
+    (5, 'Not resolved: no person',  'stateIN1,2,3', 'set',     'resolved_by', ''),
+    (6, 'Not closed: no time',      'stateIN1,2,3,6', 'set',   'closed_at',   ''),
+    (7, 'Not closed: no person',    'stateIN1,2,3,6', 'set',   'closed_by',   '')
+) r (position, name, condition, action, field, value)
+JOIN tables inc ON inc.name = 'incident'
+JOIN tables task ON task.name = 'task'
+JOIN fields f ON f.name = r.field AND f.table_id IN (inc.id, task.id);
 
 -- Standard 3x3 Impact x Urgency -> Priority lookup rows (purely data-driven).
 INSERT INTO field_lookups (table_id, match_values, target_field, target_value, position)
@@ -135,7 +176,7 @@ ORDER BY r.position;
 INSERT INTO saved_lists (table_id, name, query)
 SELECT id, l.name, l.query FROM tables, (VALUES
     (1, 'Open incidents', 'active=true^ORDERBYpriority^ORDERBYDESCopened_at'),
-    (2, 'Critical and high incidents', 'active=true^priority<=2^ORDERBYpriority^ORDERBYDESCopened_at'),
+    (2, 'Critical and high incidents', 'active=true^priorityIN1,2^ORDERBYpriority^ORDERBYDESCopened_at'),
     (3, 'Unassigned incidents', 'active=true^assigned_toISEMPTY^ORDERBYpriority^ORDERBYDESCopened_at'),
     (4, 'My open incidents', 'active=true^assigned_to=javascript:gs.getUserID()^ORDERBYpriority'),
     (5, 'Incidents opened by me', 'caller_id=javascript:gs.getUserID()^ORopened_by=javascript:gs.getUserID()^ORDERBYDESCopened_at')

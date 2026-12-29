@@ -12,7 +12,7 @@ import ValueInput from './ValueInput.vue'
 
 // Adds a record, or changes `record`. It sends only what the person changed, so
 // that two people can change different fields at the same time.
-const props = defineProps<{ form: Form; record?: Row }>()
+const props = defineProps<{ form: Form; record?: Row; /** What a new record starts with, besides the defaults. */ given?: Record<string, string> }>()
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [id: string] }>()
 const { t } = useI18n()
@@ -31,6 +31,7 @@ function start(f: Field) {
   const value = props.record?.[f.name]?.value ?? ''
   if (f.type === 'journal') return '' // entries are only added
   if (props.record) return f.type === 'date_time' ? toLocal(value) : value
+  if (props.given?.[f.name] !== undefined) return props.given[f.name]!
   // The server fills in the time and the person.
   return f.default && !['now', 'me'].includes(f.default) ? f.default : f.type === 'yes_no' ? 'false' : ''
 }
@@ -59,7 +60,7 @@ async function save() {
   if (Object.keys(problems.value).length) return focusError(`#${id}`)
   busy.value = true
   const sent = Object.fromEntries(changed.value.map((f) => [f.name, f.type === 'date_time' ? toUTC(values.value[f.name]!) : values.value[f.name]!]))
-  const { data, error } = await saveRecord(props.form.name, props.record?.sys_id?.value, sent)
+  const { data, error } = await saveRecord(props.form.name, props.record?.sys_id?.value, { ...props.given, ...sent })
   busy.value = false
   if (data) {
     open.value = false

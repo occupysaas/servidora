@@ -1,8 +1,10 @@
 package records
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -27,7 +29,11 @@ type column struct {
 	target *tables.Table
 	// record is the ID of the record that has the value.
 	record string
-	shown  string // for standard fields that people see differently
+	// table and class are where the field was found, and the SQL for the number of
+	// the table that the record belongs to.
+	table *tables.Table
+	class string
+	shown string // for standard fields that people see differently
 	// hidden is for a field that the person can't read, or that a hidden one leads to.
 	hidden bool
 }
@@ -303,7 +309,7 @@ func (b *builder) in(at place, name string) (column, bool) {
 	if f == nil {
 		return column{}, false
 	}
-	return column{sql: fieldSQL(f, at.alias), kind: f.Type, field: f, target: b.catalog.Table(f.Table), record: at.alias + ".id", hidden: !b.who.Field(f, tables.Read)}, true
+	return column{sql: fieldSQL(f, at.alias), kind: f.Type, field: f, target: b.catalog.Table(f.Table), record: at.alias + ".id", table: at.table, class: at.alias + ".class", hidden: !b.who.Field(f, tables.Read)}, true
 }
 
 // value is the stored value as text, or NULL if there is none.
@@ -329,7 +335,7 @@ func (b *builder) display(c column) string {
 	case c.shown != "":
 		return c.shown
 	case c.kind == tables.Choice:
-		return fmt.Sprintf("coalesce((SELECT label FROM field_choices WHERE field_id = %d AND value = %s), %s)", c.field.ID, c.sql, c.sql)
+		return b.label(c)
 	case c.kind == tables.Reference:
 		d := b.name("d")
 		return fmt.Sprintf("(SELECT %s FROM %s WHERE %s.id = %s%s)", b.title(c.target, d), source(c.target, d), d, c.sql, b.only(c.target, d))
@@ -368,4 +374,36 @@ func titleField(t *tables.Table) *tables.Field {
 		}
 	}
 	return best
+}
+
+// label is what people see for a choice. Records of one list can belong to
+// tables with different choices.
+func (b *builder) label(c column) string {
+	words := func(f *tables.Field) string {
+		values, labels := []string{}, []string{}
+		for _, o := range f.Choices {
+			values, labels = append(values, o.Value), append(labels, o.Label)
+		}
+		if len(values) == 0 {
+			return "NULL"
+		}
+		return fmt.Sprintf("(%s)[array_position(%s, %s::text)]", b.arg(labels)+"::text[]", b.arg(values)+"::text[]", c.sql)
+	}
+	sql := words(c.field)
+	if c.table != nil {
+		// Tables with the same choices share one branch.
+		byField := map[*tables.Field][]string{}
+		for t, f := range b.catalog.Versions(c.table, c.field.Name) {
+			byField[f] = append(byField[f], fmt.Sprint(t.ID))
+		}
+		if len(byField) > 0 {
+			fields := slices.SortedFunc(maps.Keys(byField), func(a, b *tables.Field) int { return cmp.Compare(byField[a][0], byField[b][0]) })
+			whens := ""
+			for _, f := range fields {
+				whens += " WHEN " + c.class + " IN (" + strings.Join(byField[f], ", ") + ") THEN " + words(f)
+			}
+			sql = "CASE" + whens + " ELSE " + sql + " END"
+		}
+	}
+	return "coalesce(" + sql + ", " + c.sql + ")"
 }

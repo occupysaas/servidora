@@ -32,6 +32,9 @@ const (
 type Service struct {
 	Tables *tables.Service
 	Auth   *auth.Service
+	// Changed goes on after someone changed fields of a record or made a new one,
+	// in the same transaction. The key is the topmost table.
+	Changed map[string]func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
 }
 
 // Routes adds the operations. They also work with a version in the path.
@@ -142,7 +145,7 @@ func (s *Service) table(r *http.Request) (*tables.Catalog, *tables.Table, error)
 func (s *Service) view(r *http.Request) (view, error) {
 	q := r.URL.Query()
 	v := view{stored: true}
-	switch q.Get("sysparm_display_value") {
+	switch strings.ToLower(q.Get("sysparm_display_value")) {
 	case "", "false":
 	case "true":
 		v.display, v.stored = true, false
@@ -151,7 +154,7 @@ func (s *Service) view(r *http.Request) (view, error) {
 	default:
 		return v, httpapi.Fail(http.StatusBadRequest, "sysparm_display_value must be true, false or all.")
 	}
-	if q.Get("sysparm_exclude_reference_link") != "true" {
+	if !strings.EqualFold(q.Get("sysparm_exclude_reference_link"), "true") {
 		v.links = s.Auth.Origin(r) + tablePath
 	}
 	if f := q.Get("sysparm_fields"); f != "" {
@@ -268,7 +271,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) 
 		if total >= 0 {
 			w.Header().Set("X-Total-Count", strconv.Itoa(total))
 		}
-		if links := s.links(r, params, offset, limit, total, more); links != "" && params.Get("sysparm_suppress_pagination_header") != "true" {
+		if links := s.links(r, params, offset, limit, total, more); links != "" && !strings.EqualFold(params.Get("sysparm_suppress_pagination_header"), "true") {
 			w.Header().Set("Link", links)
 		}
 		// Records go out as they come in, because a page of them can be large.
@@ -442,10 +445,14 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 		if err != nil {
 			return err
 		}
+		var changed []string
 		if isNew {
-			id, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
+			id, changed, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
 		} else {
-			err = update(ctx, tx, c, t, id, ch, p)
+			changed, err = update(ctx, tx, c, t, id, ch, p)
+		}
+		if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
+			err = follow(ctx, tx, c, id, changed, isNew, p)
 		}
 		if err != nil || quiet {
 			return err
@@ -485,6 +492,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person
 	id, ok := recordID(r.PathValue("id"))
 	if !ok {
 		return errNoRecord
+	}
+	if t.Chain()[0].Name == "sysapproval_approver" {
+		return httpapi.Fail(http.StatusConflict, "Approvals can't be deleted. They go with what they are for.")
 	}
 	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err
