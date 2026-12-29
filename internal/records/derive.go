@@ -45,7 +45,9 @@ type different struct {
 // chose, which lookups leave alone.
 func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, isNew bool, changed, given []string, p access.Person) ([]different, error) {
 	top := t.Chain()[0]
-	if !slices.ContainsFunc(c.Tables, func(o *tables.Table) bool { return len(o.SaveRules)+len(o.Lookups) > 0 && o.Chain()[0] == top }) {
+	if !slices.ContainsFunc(c.Tables, func(o *tables.Table) bool {
+		return len(o.SaveRules)+len(o.Lookups)+len(o.AssignmentRules) > 0 && o.Chain()[0] == top
+	}) {
 		return nil, nil
 	}
 	var class int
@@ -56,8 +58,9 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	if d.own == nil {
 		return nil, fmt.Errorf("no table has the number %d", class)
 	}
+	var err error
 	rules, lookups := d.own.AllSaveRules(isNew), d.own.AllLookups()
-	done := map[string]bool{}
+	done, chosen, assigned := map[string]bool{}, given, false
 	if isNew {
 		// What the person chose counts more than the defaults.
 		if err := d.look(lookups, given, given, done); err != nil {
@@ -95,6 +98,13 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 				return nil, err
 			} else if !same(old, now) {
 				changed = append(changed, f.Name)
+			}
+		}
+		// Who gets it depends on what the rest came out as.
+		if len(changed) == 0 && !assigned {
+			assigned = true
+			if changed, err = d.assign(isNew, chosen); err != nil {
+				return nil, err
 			}
 		}
 		// A rule comes after the person, also where fields have to fit together.

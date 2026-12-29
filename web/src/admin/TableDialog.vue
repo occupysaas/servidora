@@ -10,6 +10,7 @@ import IconButton from '../ui/IconButton.vue'
 import LoadingSpinner from '../ui/LoadingSpinner.vue'
 import TabPanel from '../ui/TabPanel.vue'
 import { getRules, getTable, setRules, type Own, type Rule, type Table } from './api'
+import AssignmentRules from './AssignmentRules.vue'
 import { useCondition } from './condition'
 import FieldEditor from './FieldEditor.vue'
 import FormDesigner from './FormDesigner.vue'
@@ -44,7 +45,9 @@ async function load(quiet = false) {
     problem.value = [table, form, rules].find((r) => r.error)?.error?.message ?? t('error.text')
   }
 }
-const tabs = computed(() => (loaded.value ? [{ key: 'fields', label: t('table.tab.fields') }, { key: 'form', label: t('table.tab.form') }, { key: 'access', label: t('table.tab.access') }] : []))
+/** Only tasks are given to groups and people. */
+const tasks = computed(() => !!loaded.value?.form.fields.some((f) => f.name === 'assignment_group'))
+const tabs = computed(() => (loaded.value ? [{ key: 'fields', label: t('table.tab.fields') }, { key: 'form', label: t('table.tab.form') }, { key: 'access', label: t('table.tab.access') }, ...(tasks.value ? [{ key: 'assignment', label: t('table.tab.assignment') }] : [])] : []))
 const conditionFields = computed(() => [...(loaded.value?.form.fields ?? []), ...standard.value])
 const { describe } = useCondition(() => conditionFields.value)
 const labels = computed(() => new Map([...(loaded.value?.table.fields ?? []), ...(loaded.value?.form.fields ?? [])].map((f) => [f.name, f.label])))
@@ -141,6 +144,7 @@ watch(() => props.name, () => {
           </table>
         </div>
       </TabPanel>
+      <TabPanel v-if="tasks" tab="assignment"><AssignmentRules v-if="tab === 'assignment'" :table="loaded.table" :fields="conditionFields" /></TabPanel>
       <TableEditor v-model:open="editing" :table="loaded.table" @saved="changed" />
       <FieldEditor v-model:open="fieldOpen" :table="loaded.table" :field="chosen?.field" @saved="changed" />
       <FormDesigner v-model:open="arranging" :form="loaded.form" :table="loaded.table" @saved="changed" />

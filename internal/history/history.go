@@ -18,20 +18,21 @@ import (
 
 // What the log has.
 const (
-	TableCreated     = "table_created"
-	TableChanged     = "table_changed"
-	FormChanged      = "form_changed"
-	FieldAdded       = "field_added"
-	FieldChanged     = "field_changed"
-	RulesChanged     = "rules_changed"
-	SaveRulesChanged = "save_rules_changed"
-	QuestionsChanged = "questions_changed"
-	StepsChanged     = "steps_changed"
-	ApprovalChanged  = "approval_changed" // of an item in the catalog
-	Imported         = "imported"         // a part of a file
-	RecordCreated    = "record_created"   // these two only where records decide who can do what
-	RecordChanged    = "record_changed"
-	RecordDeleted    = "record_deleted"
+	TableCreated           = "table_created"
+	TableChanged           = "table_changed"
+	FormChanged            = "form_changed"
+	FieldAdded             = "field_added"
+	FieldChanged           = "field_changed"
+	RulesChanged           = "rules_changed"
+	SaveRulesChanged       = "save_rules_changed"
+	AssignmentRulesChanged = "assignment_rules_changed"
+	QuestionsChanged       = "questions_changed"
+	StepsChanged           = "steps_changed"
+	ApprovalChanged        = "approval_changed" // of an item in the catalog
+	Imported               = "imported"         // a part of a file
+	RecordCreated          = "record_created"   // these two only where records decide who can do what
+	RecordChanged          = "record_changed"
+	RecordDeleted          = "record_deleted"
 )
 
 // Entry is one line of the log.
