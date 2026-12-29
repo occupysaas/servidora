@@ -4,6 +4,7 @@ import os
 import pytest
 import pysnow
 from pysnow.exceptions import ResponseError
+from requests.exceptions import HTTPError
 
 
 def _client(email_env: str, token_env: str) -> pysnow.Client:
@@ -73,8 +74,10 @@ def test_pysnow_enforces_access_rules_for_non_admin():
         assert [r["tag"] for r in rows] == ["PYSNOW-ACL-ACTIVE"]
 
         # Non-admin write to x_device must be refused (HTTP 403)
-        with pytest.raises(ResponseError):
+        with pytest.raises((ResponseError, HTTPError)) as exc_info:
             user_devs.create(payload={"tag": "PYSNOW-ACL-DENIED", "retired": False}).one()
+        if isinstance(exc_info.value, HTTPError):
+            assert exc_info.value.response.status_code == 403
     finally:
         admin_devs.delete(query={"sys_id": active_id})
         admin_devs.delete(query={"sys_id": retired_id})
