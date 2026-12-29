@@ -1,0 +1,49 @@
+import { call } from '../api/client'
+import type { Choice, Search } from '../ui/search'
+import { findRecords, type Field } from '../records/api'
+
+// Operations for administrators: tables, their fields, forms and access rules.
+export type Own = Field & { mandatory: boolean; hidden?: boolean }
+export interface Section { label: string; fields: string[] }
+export interface Arrangement { sections: Section[]; hidden: string[] }
+export interface Table {
+  name: string
+  label: string
+  extends?: string
+  numberPrefix?: string
+  hidden?: boolean
+  /** How this table's own form is arranged, if someone did. */
+  form?: Arrangement
+  fields: Own[]
+}
+export interface Summary { name: string; label: string; extends?: string; hidden?: boolean; fields: number }
+export type Action = 'read' | 'create' | 'write' | 'delete'
+export interface Rule { action: Action; field?: string; role?: string; condition?: string }
+
+const at = (table: string, rest = '') => `/tables/${encodeURIComponent(table)}${rest}`
+export const listTables = (search: string, offset: number, limit: number, signal?: AbortSignal) =>
+  call<{ tables: Summary[]; total: number }>('GET', `/tables?${new URLSearchParams({ search, offset: String(offset), limit: String(limit) })}`, undefined, signal)
+export const getTable = (name: string) => call<Table>('GET', at(name))
+export const createTable = (table: { name: string; label: string; extends?: string; numberPrefix?: string; fields: Partial<Field>[] }) => call<Table>('POST', '/tables', table)
+export const changeTable = (name: string, change: { label?: string; hidden?: boolean }) => call<Table>('PATCH', at(name), change)
+export const addField = (table: string, field: Partial<Own>) => call<Table>('POST', at(table, '/fields'), field)
+export const changeField = (table: string, field: string, change: Partial<Pick<Own, 'label' | 'mandatory' | 'hidden' | 'maxLength' | 'choices'>>) =>
+  call<Table>('PATCH', at(table, `/fields/${encodeURIComponent(field)}`), change)
+export const setForm = (table: string, form: Arrangement) => call<Table>('PUT', at(table, '/form'), form)
+export const getRules = (table: string) => call<{ rules: Rule[] }>('GET', at(table, '/rules'))
+export const setRules = (table: string, rules: Rule[]) => call<{ rules: Rule[] }>('PUT', at(table, '/rules'), { rules })
+
+export const findTables: Search = async (text, signal) => {
+  const { data } = await listTables(text, 0, 20, signal)
+  if (!data) throw new Error()
+  return { options: data.tables.map(({ name, label }): Choice => ({ value: name, label: `${label} (${name})` })), more: data.total > 20 }
+}
+/** Finds roles. Rules name them, so the value is the name. */
+export const findRoles: Search = async (text, signal) => {
+  const { options, more } = await findRecords('sys_user_role')(text, signal)
+  return { options: options.map(({ label }) => ({ value: label, label })), more }
+}
+
+/** A name for programs, made from what people read: "Due date" is due_date. */
+export const nameFor = (label: string) =>
+  label.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replaceAll('ß', 'ss').replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+|_+$/g, '').slice(0, 80)

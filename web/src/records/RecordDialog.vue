@@ -10,7 +10,7 @@ import LoadingSpinner from '../ui/LoadingSpinner.vue'
 import SelectInput from '../ui/SelectInput.vue'
 import TabPanel from '../ui/TabPanel.vue'
 import { deleteRecord, getActions, getForm, getRecord, type Actions, type Field, type Form, type Row } from './api'
-import { isLong, useFields, usualColumns } from './fields'
+import { partsOf, useFields, usualColumns } from './fields'
 import HistoryList from './HistoryList.vue'
 import RecordEditor from './RecordEditor.vue'
 import RecordList from './RecordList.vue'
@@ -57,9 +57,14 @@ const tabs = computed(() => (loaded.value ? [
   ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
   { key: 'history', label: t('history.title') },
 ] : []))
-const groups = computed(() => {
-  const all = [...(loaded.value?.form.fields ?? []), ...standard.value]
-  return [all.filter((f) => !isLong(f)), all.filter(isLong)]
+const parts = computed(() => {
+  if (!loaded.value) return []
+  const all = partsOf(loaded.value.form)
+  // Who made and changed it goes with the last short fields, or gets a part of its own.
+  const last = all.at(-1)
+  if (last && !last.label) last.short.push(...standard.value)
+  else all.push({ label: '', short: standard.value, long: [] })
+  return all
 })
 const target = (f: Field) => (f.type === 'reference' && f.table && loaded.value?.row[f.name]?.display_value ? { table: f.table, id: loaded.value.row[f.name]!.value } : undefined)
 
@@ -118,12 +123,15 @@ async function remove() {
           <AppButton v-if="loaded.can.write" variant="primary" @click="editing = true">{{ t('action.edit') }}</AppButton>
           <AppButton v-if="loaded.can.delete" variant="danger" @click="deleting = true">{{ t('action.delete') }}</AppButton>
         </div>
-        <dl v-for="(group, i) in groups" :key="i" class="mb-4 grid gap-x-6 gap-y-4" :class="{ 'sm:grid-cols-2 lg:grid-cols-3': i === 0 }">
-          <div v-for="f in group" :key="f.name" class="min-w-0">
+        <section v-for="(part, i) in parts" :key="i">
+        <h3 v-if="part.label" class="mb-3 border-b border-hair pb-1 text-lg font-bold"><bdi>{{ part.label }}</bdi></h3>
+        <dl class="mb-6 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div v-for="(f, at) in [...part.short, ...part.long]" :key="f.name" class="min-w-0" :class="{ 'sm:col-span-full': at >= part.short.length }">
             <dt class="text-muted"><bdi>{{ f.label }}</bdi></dt>
             <dd class="wrap-anywhere whitespace-pre-wrap" dir="auto"><button v-if="target(f)" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', target(f)!.table, target(f)!.id)">{{ show(f, loaded.row[f.name]) }}</button><template v-else>{{ show(f, loaded.row[f.name]) || '–' }}</template></dd>
           </div>
         </dl>
+        </section>
       </TabPanel>
       <TabPanel v-if="loaded.form.related.length" tab="related">
         <FormField class="max-w-md" :label="t('record.relatedFrom')"><SelectInput v-model="source" :options="sources" /></FormField>

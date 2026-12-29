@@ -42,6 +42,8 @@ export interface Form {
   /** New records get a number by themselves. */
   numbers: boolean
   fields: Field[]
+  /** The parts of the form. Fields that aren't in any are for lists and filters. */
+  sections: { label: string; fields: string[] }[]
   related: Related[]
   lists: SavedList[]
 }
