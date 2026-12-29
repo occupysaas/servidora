@@ -25,6 +25,12 @@ const one = (name: string) => (typeof route.query[name] === 'string' ? route.que
 const change = (query: LocationQueryRaw) => void router.push({ query: { ...route.query, ...query } })
 const basket = useBasketStore()
 const sending = ref(false)
+const entry = computed(() => basket.entries.find((e) => String(e.key) === one('entry') && e.item === one('item')))
+/** Back to the basket, where the change began. */
+function kept() {
+  change({ item: undefined, entry: undefined })
+  sending.value = true
+}
 const show = (id: string) => void router.push({ path: '/requests', query: { open: id } })
 const text = ref('')
 const category = computed({ get: () => one('category'), set: (id) => change({ category: id || undefined, page: undefined }) })
@@ -86,6 +92,6 @@ const about = computed(() => found.value?.categories.find((c) => c.id === catego
     </ul>
     <PageControl v-model="page" :size="size" :total="found.total" />
   </div>
-  <ItemDialog :id="one('item') || undefined" @close="change({ item: undefined })" @sent="show" />
-  <BasketDialog v-model:open="sending" @sent="show" />
+  <ItemDialog :id="one('item') || undefined" :entry="entry" @close="change({ item: undefined, entry: undefined })" @sent="show" @kept="kept" />
+  <BasketDialog v-model:open="sending" @sent="show" @edit="change({ item: $event.item, entry: $event.key })" />
 </template>

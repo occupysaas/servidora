@@ -10,14 +10,16 @@ const emit = defineEmits<{ edit: [at: number]; move: [from: number, to: number];
 const { t } = useI18n()
 const id = useId()
 /** The button that was used is gone or somewhere else. */
-async function focus(selector: string) {
+async function focus(...selectors: string[]) {
   await nextTick()
-  const row = document.getElementById(id)
-  ;(row?.querySelector<HTMLElement>(`${selector}:not(:disabled)`) ?? document.getElementById(`${id}-add`))?.focus()
+  const list = document.getElementById(id)
+  const next = selectors.map((s) => list?.querySelector<HTMLElement>(`${s}:not(:disabled)`)).find((button) => button)
+  ;(next ?? document.getElementById(`${id}-add`))?.focus()
 }
 function move(i: number, step: number) {
   emit('move', i, i + step)
-  void focus(`li:nth-child(${i + step + 1}) [data-step="${step}"]`)
+  const row = `li:nth-child(${i + step + 1})`
+  void focus(`${row} [data-step="${step}"]`, `${row} [data-step="${-step}"]`)
 }
 function remove(i: number) {
   emit('remove', i)

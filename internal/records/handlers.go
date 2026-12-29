@@ -32,9 +32,9 @@ const (
 type Service struct {
 	Tables *tables.Service
 	Auth   *auth.Service
-	// TaskChanged goes on after someone changed fields of a task, in the same
-	// transaction.
-	TaskChanged func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, p access.Person) error
+	// TaskChanged goes on after someone changed fields of a task or made a new
+	// one, in the same transaction.
+	TaskChanged func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
 }
 
 // Routes adds the operations. They also work with a version in the path.
@@ -445,14 +445,19 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 		if err != nil {
 			return err
 		}
+		var changed []string
 		if isNew {
 			id, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
-		} else {
-			var changed []string
-			changed, err = update(ctx, tx, c, t, id, ch, p)
-			if err == nil && s.TaskChanged != nil && t.Chain()[0].Name == "task" {
-				err = s.TaskChanged(ctx, tx, c, id, changed, p)
+			for _, set := range ch.sets {
+				if set.value != nil {
+					changed = append(changed, set.field.Name)
+				}
 			}
+		} else {
+			changed, err = update(ctx, tx, c, t, id, ch, p)
+		}
+		if err == nil && s.TaskChanged != nil && t.Chain()[0].Name == "task" {
+			err = s.TaskChanged(ctx, tx, c, id, changed, isNew, p)
 		}
 		if err != nil || quiet {
 			return err

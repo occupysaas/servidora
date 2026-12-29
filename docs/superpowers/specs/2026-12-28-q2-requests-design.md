@@ -38,6 +38,9 @@ come. Later changes of the catalog don't change a request.
 - **A request is done when its last item is closed.** If all of them were cancelled, it is cancelled.
 - Closing an item or a request by hand cancels what is still open below it.
 - Opening a task again opens its item and its request again.
+- If a closed task turns out to be cancelled or done after all, its item and request follow.
+- Tasks and items can't move to another request, because both would have to change. New ones can be made
+  by hand, also below something closed, which opens it again.
 - For these tables the state decides whether a record is active, and when and by whom it was closed.
   Whoever only changes "Active" gets the state that fits.
 - All of this is part of the same change, so nobody sees half of it. It works the same through the
@@ -60,7 +63,8 @@ come. Later changes of the catalog don't change a request.
 ## Pages
 
 - An item in the catalog can be requested at once, or put in a basket with others. The basket is only in
-  that browser tab, and is emptied by signing out.
+  that browser tab, and is emptied by signing out. Answers can still be changed there. A request with more
+  than five items shows their names first.
 - "My requests" lists them. The page of a record of the three tables shows the whole request below its
   fields.
 

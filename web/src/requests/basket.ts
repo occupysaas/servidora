@@ -1,9 +1,11 @@
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useSessionStore } from '../stores/session'
-import type { Wanted } from './api'
+import type { Answers } from '../catalog/answers'
+import type { Question } from '../catalog/api'
 
-export interface Entry extends Wanted { key: number; name: string; /** The labels of its questions, to name what is wrong. */ labels: Record<string, string> }
+/** An item with its questions as they were, and the answers as someone typed them. */
+export interface Entry { key: number; item: string; name: string; questions: Question[]; answers: Answers }
 
 /** What someone collected before they send it. It stays in this tab when the
  * page loads again, and goes away when they sign out. */
@@ -23,7 +25,11 @@ export const useBasketStore = defineStore('basket', () => {
     entries.value = now
     try { sessionStorage.setItem(place(), JSON.stringify(now)) } catch { /* as above */ }
   }
-  const add = (entry: Omit<Entry, 'key'>) => keep([...entries.value, { ...entry, key: Math.max(0, ...entries.value.map((e) => e.key)) + 1 }])
+  /** Adds an entry, or puts it in the place of the one with `key`. */
+  function put(entry: Omit<Entry, 'key'>, key?: number) {
+    if (entries.value.some((e) => e.key === key)) keep(entries.value.map((e) => (e.key === key ? { ...entry, key } : e)))
+    else keep([...entries.value, { ...entry, key: Math.max(0, ...entries.value.map((e) => e.key)) + 1 }])
+  }
   const remove = (key: number) => keep(entries.value.filter((e) => e.key !== key))
-  return { entries, add, remove, empty: () => keep([]) }
+  return { entries, put, remove, empty: () => keep([]) }
 })

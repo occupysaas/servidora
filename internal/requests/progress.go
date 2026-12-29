@@ -3,6 +3,7 @@ package requests
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strconv"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/catalog"
+	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -48,9 +50,11 @@ type progress struct {
 }
 
 // Changed goes on with a request after someone changed a record of a table that
-// extends task. It is part of the same change.
-func Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, p access.Person) error {
-	if !slices.Contains(fields, "state") && !slices.Contains(fields, "active") {
+// extends task, or made one. It is part of the same change.
+func Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
+	has := func(name string) bool { return slices.Contains(fields, name) }
+	moved := !isNew && (has("request") || has("request_item"))
+	if !moved && !has("step") && !has("state") && !has("active") {
 		return nil
 	}
 	var name string
@@ -63,11 +67,18 @@ func Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, field
 			kind = level.Name
 		}
 	}
-	if kind == "" {
+	switch {
+	case kind == "":
+		return nil
+	case moved && kind != requestTable:
+		return httpapi.Fail(http.StatusConflict, "This can't move to another request. Cancel it and make a new one there.")
+	case has("step") && kind == taskTable:
+		return httpapi.Fail(http.StatusConflict, "Only the catalog gives tasks a step.")
+	case !has("state") && !has("active"):
 		return nil
 	}
 	g := progress{tx, c, p.Unlimited()}
-	state, err := g.settle(ctx, kind, id, slices.Contains(fields, "state"))
+	state, err := g.settle(ctx, kind, id, has("state"))
 	if err != nil {
 		return err
 	}
@@ -99,7 +110,7 @@ func (g progress) settle(ctx context.Context, table, id string, byState bool) (s
 
 // set gives a record a state with everything that belongs to it.
 func (g progress) set(ctx context.Context, table, id, state string, dated bool) error {
-	values := map[string]any{"active": "true"}
+	values := map[string]any{"state": state, "active": "true"}
 	if closed(state) {
 		values["active"] = "false"
 		if !dated {
@@ -107,10 +118,6 @@ func (g progress) set(ctx context.Context, table, id, state string, dated bool) 
 		}
 	} else if dated {
 		values["closed_at"], values["closed_by"] = "", ""
-	}
-	// An administrator can have taken a state away. The rest still counts.
-	if f := g.c.Table(table).Field("state"); f != nil && slices.ContainsFunc(f.Choices, func(o tables.Option) bool { return o.Value == state && o.Active }) {
-		values["state"] = state
 	}
 	return records.Change(ctx, g.tx, g.c, table, id, values, g.all)
 }
@@ -143,7 +150,7 @@ func (g progress) task(ctx context.Context, id, state string) error {
 	}
 	if closed(state) {
 		if !active {
-			return nil // it was closed without this task
+			return g.corrected(ctx, item, now)
 		}
 		return g.next(ctx, item)
 	}
@@ -151,6 +158,23 @@ func (g progress) task(ctx context.Context, id, state string) error {
 		return nil
 	}
 	if err := g.set(ctx, itemTable, item, stateWork, !active); err != nil {
+		return err
+	}
+	return g.request(ctx, item)
+}
+
+// corrected makes a closed item fit its tasks after one of them turned out to be
+// done or cancelled after all.
+func (g progress) corrected(ctx context.Context, item, now string) error {
+	var done bool
+	if err := g.tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM records.sc_task s JOIN records.task a ON a.id = s.id WHERE s.request_item = $1::uuid AND a.state = $2)", item, stateDone).Scan(&done); err != nil {
+		return err
+	}
+	state := map[bool]string{true: stateDone, false: stateCancelled}[done]
+	if state == now {
+		return nil
+	}
+	if err := g.set(ctx, itemTable, item, state, true); err != nil {
 		return err
 	}
 	return g.request(ctx, item)
@@ -223,8 +247,6 @@ func (g progress) request(ctx context.Context, item string) error {
 	}
 	state := now
 	switch {
-	case open == 0 && !active:
-		return nil
 	case open == 0 && done > 0:
 		state = stateDone
 	case open == 0:
@@ -232,6 +254,9 @@ func (g progress) request(ctx context.Context, item string) error {
 	case !active || begun > 0 && now == stateOpen:
 		state = stateWork
 	default:
+		return nil
+	}
+	if state == now && active == !closed(state) {
 		return nil
 	}
 	return g.set(ctx, requestTable, id, state, !active)
