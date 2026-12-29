@@ -42,6 +42,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.Path+"/catalog", s.person(s.list))
 	mux.HandleFunc("GET "+auth.Path+"/catalog/{id}", s.person(s.get))
 	mux.HandleFunc("PUT "+auth.Path+"/catalog/{id}/questions", s.person(s.setQuestions))
+	mux.HandleFunc("PUT "+auth.Path+"/catalog/{id}/steps", s.person(s.setSteps))
 }
 
 func (s *Service) person(h func(http.ResponseWriter, *http.Request, access.Person) error) http.HandlerFunc {
@@ -149,6 +150,8 @@ type Item struct {
 	Description string     `json:"description"`
 	Questions   []Question `json:"questions"`
 	Manage      bool       `json:"manage"`
+	// Steps are only for whoever manages the catalog.
+	Steps []Step `json:"steps,omitempty"`
 }
 
 func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -171,6 +174,14 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		return errNoItem
 	} else if err != nil {
 		return err
+	}
+	if manage {
+		if err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error {
+			item.Steps, err = readSteps(r.Context(), tx, id)
+			return err
+		}); err != nil {
+			return err
+		}
 	}
 	httpapi.JSON(w, http.StatusOK, item)
 	return nil
@@ -198,19 +209,7 @@ func (s *Service) setQuestions(w http.ResponseWriter, r *http.Request, p access.
 	if err := check(c, in.Questions); err != nil {
 		return err
 	}
-	id := r.PathValue("id")
-	if !validID.MatchString(id) {
-		return errNoItem
-	}
-	err = pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error {
-		var name string
-		// Nobody else changes the item or its questions meanwhile.
-		err := tx.QueryRow(r.Context(), "SELECT coalesce(name, '') FROM records.sc_cat_item WHERE id = $1::uuid FOR UPDATE", id).Scan(&name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errNoItem
-		} else if err != nil {
-			return err
-		}
+	err = s.changeItem(r, func(tx pgx.Tx, id, name string) error {
 		old := []Question{}
 		err = tx.QueryRow(r.Context(), "SELECT questions FROM catalog_questions WHERE item_id = $1::uuid", id).Scan(&old)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {

@@ -319,15 +319,16 @@ func lock(ctx context.Context, tx pgx.Tx, t *tables.Table, id, how string) error
 const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 
 // update changes a record. If nothing is different, the record stays as it is,
-// with the same person and time of its last change.
-func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) error {
+// with the same person and time of its last change. It returns the fields that
+// were.
+func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
 	who := p.Email
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
-		return err
+		return nil, err
 	}
 	// Only now, because someone else may have changed the record until then.
 	if err := may(ctx, tx, c, t, id, p, tables.Write); err != nil {
-		return err
+		return nil, err
 	}
 	args, compare := []any{id}, []string{}
 	var before, after []string
@@ -343,7 +344,7 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"], ARRAY["+strings.Join(before, ", ")+"], ARRAY["+strings.Join(after, ", ")+
 			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different, &old, &now)
 		if err != nil {
-			return explain(err, t)
+			return nil, explain(err, t)
 		}
 	}
 	var changed change
@@ -354,18 +355,18 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			continue
 		}
 		if !p.Field(s.field, tables.Write) {
-			return forbid(map[string]string{s.field.Name: cantChange})
+			return nil, forbid(map[string]string{s.field.Name: cantChange})
 		}
 		if s.value != nil && inactive(s.field, *s.value) {
-			return httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
+			return nil, httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
 		}
-		changed.sets = append(changed.sets, s)
+		changed.sets, fields = append(changed.sets, s), append(fields, s.field.Name)
 	}
 	if len(changed.sets) == 0 && len(ch.entries) == 0 {
-		return nil
+		return nil, nil
 	}
 	if err := reachable(ctx, tx, c, changed, p); err != nil {
-		return err
+		return nil, err
 	}
 	var version int
 	for i, level := range t.Chain() {
@@ -382,43 +383,42 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			continue
 		}
 		sql := "UPDATE " + level.SQL() + " SET " + strings.Join(sets, ", ") + " WHERE id = $1::uuid"
-		var err error
 		if i == 0 {
 			err = tx.QueryRow(ctx, sql+" RETURNING version", args...).Scan(&version)
 		} else {
 			_, err = tx.Exec(ctx, sql, args...)
 		}
 		if err != nil {
-			return explain(err, level)
+			return nil, explain(err, level)
 		}
 	}
 	for i, s := range ch.sets {
 		if different[i] {
 			if err := remember(ctx, tx, id, version, s.field, old[i], now[i], who); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	if len(changed.sets) > 0 && t.Protected() {
 		if err := logged(ctx, tx, c, t, []string{id}, history.RecordChanged, changed.values(), who); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, s := range changed.sets {
 		if s.field.Name == "name" && s.field.Owner().Name == "sys_user_role" {
 			// The rules that every server keeps in memory name the role.
 			if _, err := tx.Exec(ctx, "UPDATE tables_revision SET revision = revision + 1"); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if s.field.Name == "active" && s.field.Owner().Name == "sys_user" && *s.value == "false" {
 			// For good: the person signs in anew if the account becomes active again.
 			if err := auth.SignOut(ctx, tx, id); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return write(ctx, tx, id, ch.entries, who)
+	return fields, write(ctx, tx, id, ch.entries, who)
 }
 
 func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string) error {

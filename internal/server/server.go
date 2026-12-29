@@ -15,6 +15,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
+	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -73,10 +74,11 @@ func routes(c Config) (*http.ServeMux, error) {
 	}
 	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition}
 	catalog.Routes(mux, accounts)
-	data := &records.Service{Tables: catalog, Auth: accounts}
+	data := &records.Service{Tables: catalog, Auth: accounts, TaskChanged: requests.Changed}
 	data.Routes(mux)
 	data.AppRoutes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
+	(&requests.Service{Tables: catalog, Auth: accounts}).Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
