@@ -271,7 +271,7 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg 
 		return logInboundTx(ctx, tx, "", msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
 	}
 
-	person, isGuest, action, err := sender(ctx, tx, cfg, msg)
+	person, isKnown, action, err := sender(ctx, tx, cfg, msg)
 	if err != nil {
 		return err
 	}
@@ -287,12 +287,23 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg 
 		return err
 	}
 	if own != nil {
-		if isGuest {
+		if !isKnown {
 			return not("rejected_access", "Unknown senders cannot comment on existing records.")
 		}
 		return s.comment(ctx, tx, c, own, id, msg, person, res)
 	}
 
+	isGuest := !isKnown && cfg.UnknownSender == "guest_incident"
+	if isGuest {
+		person = access.System
+		person.Email, person.Name = msg.From, displayNameFromEmail(msg.From, msg.FromName)
+	} else if !isKnown {
+		if person, action, err = addSender(ctx, tx, msg); err != nil {
+			return err
+		} else if action != "" {
+			return not(action, "Sender account is inactive.")
+		}
+	}
 	incident := c.Table("incident")
 	if incident == nil {
 		return errors.New("incident table is not configured")
@@ -314,11 +325,11 @@ func (s *Service) accept(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg 
 	if id, err = s.Records.Save(ctx, tx, c, incident, "", values, false, person); err != nil {
 		return err
 	}
-	attached, skipped, err := saveInboundAttachments(ctx, tx, incident, id, msg.Attachments, person)
+	saved, skipped, err := saveInboundAttachments(ctx, tx, incident, id, msg.Attachments, person)
 	if err != nil {
 		return err
 	}
-	return done(ctx, tx, msg, res, "created_incident", incident, id, attached, skipped)
+	return done(ctx, tx, msg, res, "created_incident", incident, id, len(saved), skipped)
 }
 
 // done logs what became of a message.
@@ -332,40 +343,37 @@ func done(ctx context.Context, tx pgx.Tx, msg *Parsed, res *Result, action strin
 }
 
 // sender finds out who sent a message and what they may do, or why they can't
-// send any.
-func sender(ctx context.Context, tx pgx.Tx, cfg Settings, msg *Parsed) (p access.Person, guest bool, action string, err error) {
+// send any. Someone without an account may only report something new.
+func sender(ctx context.Context, tx pgx.Tx, cfg Settings, msg *Parsed) (p access.Person, known bool, action string, err error) {
 	var u auth.User
 	var active bool
-	find := func() error {
-		return tx.QueryRow(ctx, "SELECT replace(id::text, '-', ''), email, name, administrator, active FROM users WHERE email = lower($1)", msg.From).
-			Scan(&u.ID, &u.Email, &u.Name, &u.Administrator, &active)
-	}
-	err = find()
+	err = tx.QueryRow(ctx, "SELECT replace(id::text, '-', ''), email, name, administrator, active FROM users WHERE email = lower($1)", msg.From).
+		Scan(&u.ID, &u.Email, &u.Name, &u.Administrator, &active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if cfg.UnknownSender == "reject" || !domainAllowed(msg.From, cfg.AllowedDomains) {
-			return p, false, "rejected_unknown_sender", nil
+			action = "rejected_unknown_sender"
 		}
-		name := displayNameFromEmail(msg.From, msg.FromName)
-		if cfg.UnknownSender == "guest_incident" {
-			p = access.System
-			p.Email, p.Name = msg.From, name
-			return p, true, "", nil
-		}
-		// Another message of theirs may do the same right now.
-		if _, err := tx.Exec(ctx, `INSERT INTO users (email, name, password_hash, administrator, active, created_by, updated_by)
-			VALUES (lower($1), $2, '', false, true, 'servidora', 'servidora') ON CONFLICT (email) DO NOTHING`, msg.From, name); err != nil {
-			return p, false, "", err
-		}
-		err = find()
+		return p, false, action, nil
 	}
 	if err != nil {
 		return p, false, "", err
 	}
 	if !active {
-		return p, false, "rejected_inactive_sender", nil
+		return p, true, "rejected_inactive_sender", nil
 	}
 	p, err = access.Load(ctx, tx, u)
-	return p, false, "", err
+	return p, true, "", err
+}
+
+// addSender makes an account for a sender without a password. Another message of
+// theirs may do the same right now.
+func addSender(ctx context.Context, tx pgx.Tx, msg *Parsed) (access.Person, string, error) {
+	if _, err := tx.Exec(ctx, `INSERT INTO users (email, name, password_hash, administrator, active, created_by, updated_by)
+		VALUES (lower($1), $2, '', false, true, 'servidora', 'servidora') ON CONFLICT (email) DO NOTHING`, msg.From, displayNameFromEmail(msg.From, msg.FromName)); err != nil {
+		return access.Person{}, "", err
+	}
+	p, _, action, err := sender(ctx, tx, Settings{}, msg)
+	return p, action, err
 }
 
 // comment adds a reply to the comments of a record, and never to the notes of the
@@ -396,17 +404,13 @@ func (s *Service) comment(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own
 		files = nil
 		res.SkippedAttachments += len(msg.Attachments)
 	}
-	attached, skipped, err := saveInboundAttachments(ctx, tx, own, id, files, p)
+	saved, skipped, err := saveInboundAttachments(ctx, tx, own, id, files, p)
 	if err != nil {
 		return err
 	}
 	text := truncateRunes(msg.ReplyText, maxCommentRunes)
-	if text == "" && attached > 0 {
-		var names []string
-		for _, file := range files {
-			names = append(names, file.FileName)
-		}
-		text = truncateRunes(strings.Join(names, ", "), maxCommentRunes)
+	if text == "" {
+		text = truncateRunes(strings.Join(saved, ", "), maxCommentRunes)
 	}
 	if text == "" {
 		res.SkippedAttachments += skipped
@@ -417,7 +421,7 @@ func (s *Service) comment(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own
 	if err := records.Change(ctx, tx, c, own.Name, id, map[string]any{f.Name: text}, p.Unlimited()); err != nil {
 		return err
 	}
-	return done(ctx, tx, msg, res, "added_comment", own, id, attached, skipped)
+	return done(ctx, tx, msg, res, "added_comment", own, id, len(saved), skipped)
 }
 
 func findExistingRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg *Parsed) (string, *tables.Table, error) {
@@ -498,8 +502,8 @@ func extractTicketNumber(subject string) string {
 }
 
 // saveInboundAttachments skips files that aren't safe or for which there is no room,
-// without refusing the text of the message.
-func saveInboundAttachments(ctx context.Context, tx pgx.Tx, own *tables.Table, recordID string, parts []AttachmentPart, p access.Person) (attached, skipped int, err error) {
+// without refusing the text of the message. It returns the names of the others.
+func saveInboundAttachments(ctx context.Context, tx pgx.Tx, own *tables.Table, recordID string, parts []AttachmentPart, p access.Person) (saved []string, skipped int, err error) {
 	for _, part := range parts {
 		file, err := journal.ValidateAttachment(part.FileName, part.Data)
 		if err == nil {
@@ -510,11 +514,11 @@ func saveInboundAttachments(ctx context.Context, tx pgx.Tx, own *tables.Table, r
 			skipped++
 			continue
 		} else if err != nil {
-			return attached, skipped, err
+			return saved, skipped, err
 		}
-		attached++
+		saved = append(saved, file.Name)
 	}
-	return attached, skipped, nil
+	return saved, skipped, nil
 }
 
 func isDuplicateMsgID(err error) bool {

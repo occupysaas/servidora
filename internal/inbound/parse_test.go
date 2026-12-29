@@ -204,6 +204,7 @@ func TestVerifiedSender(t *testing.T) {
 		"nothing":                 {"", false},
 		"dmarc":                   {"Authentication-Results: mx.example.com; spf=fail; dmarc=pass (p=none) header.from=example.com\r\n", true},
 		"version and case":        {"Authentication-Results: MX.example.com 1; DMARC=Pass header.from=Example.com\r\n", true},
+		"spaces around signs":     {"Authentication-Results: mx.example.com; dmarc = pass header.from = example.com\r\n", true},
 		"own signature":           {"Authentication-Results: mx.example.com; dkim=fail header.d=x.org; dkim=pass header.d=example.com\r\n", true},
 		"signature of another":    {"Authentication-Results: mx.example.com; dkim=pass header.d=evil.example\r\n", false},
 		"dmarc decides":           {"Authentication-Results: mx.example.com; dkim=pass header.d=example.com; dmarc=fail header.from=example.com\r\n", false},
@@ -261,6 +262,24 @@ func TestStripQuotedReply(t *testing.T) {
 	} {
 		if got := stripQuotedReply(body); got != want {
 			t.Errorf("%q leaves %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestPartsOfAMessage(t *testing.T) {
+	t.Parallel()
+	part := func(kind, text string) string {
+		return "--b\r\nContent-Type: " + kind + "\r\n\r\n" + text + "\r\n"
+	}
+	for name, tc := range map[string]struct{ raw, want string }{
+		"alternatives":      {"multipart/alternative; boundary=b\r\n\r\n" + part("text/html", "<b>Hi</b>") + part("text/plain", "Hi, plain") + "--b--", "Hi, plain"},
+		"one after another": {"multipart/mixed; boundary=b\r\n\r\n" + part("text/plain", "Intro") + part("text/html", "<p>Details</p>") + "--b--", "Intro\n\nDetails"},
+		"answer below":      {"text/html\r\n\r\n<p>On Tuesday Alice wrote:</p><blockquote><p>Is it fixed?</p><p>Is it?</p></blockquote><p>No, it still fails.</p>", "No, it still fails."},
+		"answer above":      {"text/html\r\n\r\n<div>No.</div><div class=q>On Tuesday Alice wrote:<br><blockquote>Is it<br>fixed?</blockquote></div>", "No."},
+	} {
+		msg, err := Parse([]byte("From: a@example.com\r\nContent-Type: " + tc.raw))
+		if err != nil || msg.ReplyText != tc.want {
+			t.Errorf("%s: %q, %v, want %q", name, msg.ReplyText, err, tc.want)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 package inbound
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -37,6 +38,8 @@ func verified(msg *Parsed, server string) bool {
 	return false
 }
 
+var signRe = regexp.MustCompile(`\s*([=/])\s*`)
+
 type authResult struct {
 	method, result string
 	props          map[string][]string
@@ -48,7 +51,8 @@ func authResults(header string) (server string, results []authResult, ok bool) {
 	if !ok {
 		return "", nil, false
 	}
-	parts := strings.Split(plain, ";")
+	// There may be spaces around the signs.
+	parts := strings.Split(signRe.ReplaceAllString(plain, "$1"), ";")
 	names := strings.Fields(parts[0])
 	if len(names) == 0 || strings.Contains(names[0], "=") {
 		return "", nil, false

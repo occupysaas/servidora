@@ -565,10 +565,19 @@ func TestEmailFollowsTheRules(t *testing.T) {
 		t.Errorf("the message doesn't follow its template: %s", subject)
 	}
 
+	// The name of a group that she can't read stays out, although she may read the field.
+	ada.rules("sys_user_group", `{"action":"read","role":"agent"}`)
+	ada.want(200, "PUT", "/api/servidora/1/email/templates/incident_commented", `{"name":"Comment","enabled":true,"subject":"News","body":"Group <{assignment_group}>, {number}."}`)
+	comment("Group")
+	equal(t, "about a hidden group", sent(), 3)
+	if _, text, _ := mailtest.Read(t, smtp.Messages()[2].Data); strings.Contains(text, "Network") || !strings.Contains(text, "Group <>, INC") {
+		t.Errorf("the message names a hidden group: %s", text)
+	}
+
 	// Turned off while it waits.
 	comment("Turned off")
 	ada.want(200, "PUT", "/api/servidora/1/email/settings", strings.Replace(emailOn, `"notifyOnComment":true`, `"notifyOnComment":false`, 1))
-	equal(t, "after it was turned off", sent(), 2)
+	equal(t, "after it was turned off", sent(), 3)
 }
 
 // Replies that have nothing new, many references, and a reply with only a file.
@@ -588,14 +597,23 @@ func TestEmailReplies(t *testing.T) {
 	many := postRawEmail(t, ada, 200, "From: mei@example.com\r\nMessage-ID: <third@example.com>\r\nReferences:"+refs.String()+" <first@example.com>\r\nSubject: Re\r\n\r\nStill none")
 	equal(t, "the newest reference", many.at("recordId"), id)
 	file := postRawEmail(t, ada, 200, "From: mei@example.com\r\nMessage-ID: <fourth@example.com>\r\nIn-Reply-To: <first@example.com>\r\nSubject: Re\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"+
-		"--b\r\nContent-Type: text/plain; name=photo.txt\r\n\r\nA photo\r\n--b--\r\n")
+		"--b\r\nContent-Type: text/plain; name=photo.txt\r\n\r\nA photo\r\n--b\r\nContent-Type: text/html; name=page.html\r\n\r\n<script>1</script>\r\n--b--\r\n")
 	equal(t, "only a file", file.at("attachments"), float64(1))
 	seen, _ := json.Marshal(mei.want(200, "GET", "/api/servidora/1/records/incident/"+id+"/journal", "").body)
-	for text, want := range map[string]bool{"Old text": false, "Still none": true, "photo.txt": true} {
+	for text, want := range map[string]bool{"Old text": false, "Still none": true, "photo.txt": true, "page.html": false} {
 		if strings.Contains(string(seen), text) != want {
 			t.Errorf("%q in the comments: %t", text, !want)
 		}
 	}
+
+	// A stranger's reply is refused, and gets them no account.
+	stranger := postRawEmail(t, ada, 200, "From: stranger@example.com\r\nMessage-ID: <fifth@example.com>\r\nIn-Reply-To: <first@example.com>\r\nSubject: Re\r\n\r\nLet me in")
+	equal(t, "a stranger's reply", stranger.at("action"), "rejected_access")
+	var accounts int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM users WHERE email = 'stranger@example.com'").Scan(&accounts); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "accounts of a stranger", accounts, 0)
 
 	// Two first messages of one new person at the same time.
 	var both sync.WaitGroup

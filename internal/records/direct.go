@@ -266,11 +266,18 @@ func MatchesCondition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 // ReadValues returns the display text of the named fields on one record.
 // Unknown or journal fields are left out.
 func ReadValues(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, names []string) (map[string]string, error) {
+	return ReadValuesFor(ctx, tx, c, t, id, names, access.System)
+}
+
+// ReadValuesFor is ReadValues for a person. It leaves out fields that they can't
+// read, and has nothing for references to records that they can't read. Whether
+// they can read this record is up to the caller.
+func ReadValuesFor(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, names []string, p access.Person) (map[string]string, error) {
 	result := map[string]string{}
 	if len(names) == 0 {
 		return result, nil
 	}
-	b := newBuilder(c, t, access.System)
+	b := newBuilder(c, t, p)
 	var cols []string
 	var kept []string
 	seen := map[string]bool{}
