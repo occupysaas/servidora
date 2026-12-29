@@ -134,7 +134,7 @@ func TestProblemsLinkingResolutionAndWorkaround(t *testing.T) {
 	summary := ada.want(200, "GET", problemsPath+"/"+prbID, "")
 	equal(t, "summary state", summary.at("stateValue"), "101")
 	equal(t, "summary knownError", summary.at("knownError"), true)
-	equal(t, "summary hasWorkaround", summary.at("hasWorkaround"), true)
+	equal(t, "summary workaround", summary.at("workaround"), "Reconnect VPN client or run vpn-reset")
 	equal(t, "summary openIncidents", summary.at("openIncidents"), float64(2))
 	equal(t, "summary awaitingCount", summary.at("awaitingCount"), float64(1))
 	equal(t, "summary incidents len", len(summary.at("incidents").([]any)), 3)
@@ -145,7 +145,7 @@ func TestProblemsLinkingResolutionAndWorkaround(t *testing.T) {
 	}
 
 	// Share workaround pushes caller-visible comments to the 2 open incidents only.
-	shared := ada.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
+	shared := ada.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false,"workaround":"Reconnect VPN client or run vpn-reset"}`)
 	equal(t, "shared count", shared.at("updated"), float64(2))
 	for _, id := range []string{incAwaiting, incActive} {
 		got := ada.want(200, "GET", nowPath+"incident/"+id+"?sysparm_display_value=all", "")
@@ -271,7 +271,7 @@ func TestProblemsAccessRules(t *testing.T) {
 	equal(t, "problem_id.short_description hidden from caller", meiHidden.at("result", "problem_id.short_description", "value"), "")
 
 	// When Bob shares the workaround and resolves the problem, Mei still receives the caller-visible comments.
-	bob.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
+	bob.want(200, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false,"workaround":"Use secondary resolver"}`)
 	bob.want(200, "PATCH", nowPath+"problem/"+prbID, `{"state":"106","fix_notes":"Increased forwarder cache"}`)
 	meiView := mei.want(200, "GET", nowPath+"incident/"+meiInc+"?sysparm_display_value=all", "")
 	equal(t, "mei incident resolved", meiView.at("result", "state", "value"), "6")
@@ -295,9 +295,9 @@ func TestProblemsAccessRules(t *testing.T) {
 	equal(t, "viewer next empty", len(viewerSummary.at("next").([]any)), 0)
 	viewer.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
-	// Field-level read restriction on workaround hides hasWorkaround and blocks sharing it.
+	// Field-level read restriction on workaround hides it and blocks sharing it.
 	ada.rules("problem", `{"action":"read","role":"agent"},{"action":"create","role":"agent"},{"action":"write","role":"agent"},{"action":"read","role":"problem_viewer"},{"action":"read","field":"workaround","role":"problem_viewer"}`)
-	equal(t, "bob hasWorkaround hidden by field rule", bob.want(200, "GET", problemsPath+"/"+prbID, "").at("hasWorkaround"), false)
+	equal(t, "workaround hidden from bob by field rule", bob.want(200, "GET", problemsPath+"/"+prbID, "").at("workaround"), "")
 	bob.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
 	// Admin can delete.
@@ -331,7 +331,10 @@ func TestProblemsHideFields(t *testing.T) {
 	for _, unclear := range []string{`{}`, `{"internal":null}`, `null`, `{"internal":"true"}`} {
 		bob.want(400, "POST", problemsPath+"/"+prb+"/workaround", unclear)
 	}
-	equal(t, "shared", bob.want(200, "POST", problemsPath+"/"+prb+"/workaround", `{"internal":true}`).at("updated"), 1.0)
+	// Nobody shares a text that they haven't read.
+	bob.want(409, "POST", problemsPath+"/"+prb+"/workaround", `{"internal":true,"workaround":"Use the window"}`)
+	bob.want(409, "POST", problemsPath+"/"+prb+"/workaround", `{"internal":true}`)
+	equal(t, "shared", bob.want(200, "POST", problemsPath+"/"+prb+"/workaround", `{"internal":true,"workaround":"Use the other door"}`).at("updated"), 1.0)
 	equal(t, "no comment", notes(seen, "comments"), "")
 	if !strings.Contains(notes(seen, "work_notes"), "Use the other door") {
 		t.Errorf("work notes = %q", notes(seen, "work_notes"))

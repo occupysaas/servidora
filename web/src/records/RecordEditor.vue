@@ -82,7 +82,7 @@ async function save() {
       <legend v-if="part.label" class="mb-3 w-full border-b border-hair pb-1 text-lg font-bold"><bdi>{{ part.label }}</bdi></legend>
       <FormRow>
         <FormField v-for="f in part.fields" :key="f.name" :class="{ 'col-span-full': isLong(f) }" :label="f.mandatory ? t('record.required', { field: f.label }) : f.label" :error="problems[f.name]"
-          :hint="numbered(f) ? t('record.numberHint') : f.type === 'journal' ? t('record.journalHint') : undefined">
+          :hint="numbered(f) ? t('record.numberHint') : f.type === 'journal' ? `${t(f.internal ? 'journal.noteHint' : 'journal.commentHint')} ${t('record.journalHint')}` : undefined">
           <ValueInput v-model="values[f.name]" :field="f" :name="record?.[f.name]?.display_value" :optional="!f.mandatory" />
         </FormField>
       </FormRow>

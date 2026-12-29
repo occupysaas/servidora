@@ -20,7 +20,8 @@ export interface Problem {
   state: string
   stateValue: string
   knownError: boolean
-  hasWorkaround: boolean
+  /** Empty also if the person may not read it. */
+  workaround: string
   write: boolean
   next: ProblemStep[]
   incidents: LinkedTask[]
@@ -39,8 +40,8 @@ export const closedState = '107'
 export const assessState = '102'
 
 export const getProblem = (id: string) => call<Problem>('GET', `/problems/${encodeURIComponent(id)}`)
-export const shareWorkaround = (id: string, internal: boolean) =>
-  call<{ updated: number }>('POST', `/problems/${encodeURIComponent(id)}/workaround`, { internal })
+export const shareWorkaround = (id: string, internal: boolean, workaround: string) =>
+  call<{ updated: number }>('POST', `/problems/${encodeURIComponent(id)}/workaround`, { internal, workaround })
 
 /** Says whether moving from `current` to `target` reopens a solved problem. */
 export const isReopen = (current: string, target: string) =>

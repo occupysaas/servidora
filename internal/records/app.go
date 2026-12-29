@@ -108,6 +108,8 @@ type formField struct {
 	// TargetTitle is the field that names the records which a reference points
 	// to, if there is one that the person can read.
 	TargetTitle string `json:"targetTitle,omitempty"`
+	// Internal journals are only for some roles, such as the agents.
+	Internal bool `json:"internal,omitempty"`
 }
 
 // related is a field of another table that points to records of this one.
@@ -167,7 +169,7 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 		}
 	}
 	for _, field := range order {
-		shown := formField{Field: *field, Write: p.Field(field, tables.Write)}
+		shown := formField{Field: *field, Write: p.Field(field, tables.Write), Internal: field.Type == tables.Journal && field.Restricted()}
 		if field.Type == tables.Reference {
 			if target := c.Table(field.Table); can[target] {
 				shown.TargetTitle = readableTitle(target, p)

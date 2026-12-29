@@ -11,7 +11,9 @@ import SelectInput from '../ui/SelectInput.vue'
 import TabPanel from '../ui/TabPanel.vue'
 import { deleteRecord, getActions, getForm, getRecord, type Actions, type Field, type Form, type Row } from './api'
 import { isLong, partsOf, useFields, usualColumns } from './fields'
+import FilesSection from './FilesSection.vue'
 import HistoryList from './HistoryList.vue'
+import JournalSection from './JournalSection.vue'
 import RecordEditor from './RecordEditor.vue'
 import RecordList from './RecordList.vue'
 
@@ -40,6 +42,12 @@ const problem = ref<string>()
 
 const editing = ref(false)
 const deleting = ref(false)
+const activityVersion = ref(0)
+/** Comments that aren't posted yet, by record. They stay while someone looks at another one. */
+const drafts = ref<Record<string, Record<string, string>>>({})
+const key = computed(() => (props.record ? `${props.record.table}/${props.record.id}` : ''))
+const draft = computed({ get: () => drafts.value[key.value] ?? {}, set: (of) => (drafts.value = { ...drafts.value, [key.value]: of }) })
+const unsent = computed(() => Object.values(drafts.value).some((of) => Object.values(of).some((text) => text.trim())))
 let request = 0
 async function load() {
   const now = ++request
@@ -55,6 +63,7 @@ async function load() {
 }
 watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
   editing.value = deleting.value = false
+  if (!props.record) drafts.value = {}
   void load()
 }, { immediate: true })
 
@@ -73,9 +82,10 @@ const tabs = computed(() => (loaded.value ? [
   ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
   { key: 'history', label: t('history.title') },
 ] : []))
+const hasJournal = computed(() => !!loaded.value?.form.fields.some((f) => f.type === 'journal'))
 const parts = computed(() => {
   if (!loaded.value) return []
-  return [...partsOf(loaded.value.form), { label: '', fields: standard.value }]
+  return [...partsOf(loaded.value.form, (f) => f.type !== 'journal'), { label: '', fields: standard.value }]
 })
 const target = (f: Field) => (f.type === 'reference' && f.table && loaded.value?.row[f.name]?.display_value ? { table: f.table, id: loaded.value.row[f.name]!.value } : undefined)
 
@@ -102,6 +112,7 @@ watch([source, tab], loadRelated, { immediate: true })
 const relatedColumns = computed(() => usualColumns(related.value!).map((name) => [...related.value!.fields, ...standard.value].find((f) => f.name === name)).filter((f) => f !== undefined))
 
 function saved() {
+  activityVersion.value++
   emit('changed')
   void load()
 }
@@ -124,7 +135,7 @@ async function remove() {
 </script>
 
 <template>
-  <AppDialog v-model:open="open" v-model:tab="tab" large :title="title" :tabs="tabs">
+  <AppDialog v-model:open="open" v-model:tab="tab" :dirty="unsent" large :title="title" :tabs="tabs">
     <template #title><bdi class="tracking-normal normal-case">{{ title }}</bdi></template>
     <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
     <LoadingSpinner v-else-if="!loaded" />
@@ -147,6 +158,8 @@ async function remove() {
         </dl>
         </section>
         <RequestDetails v-if="['sc_request', 'sc_req_item', 'sc_task'].includes(loaded.can.table)" :id="record!.id" inside @open="(table, id) => emit('open', table, id)" />
+        <JournalSection v-if="hasJournal" v-model:drafts="draft" :table="loaded.form.name" :id="record!.id" :version="activityVersion" @changed="emit('changed')" />
+        <FilesSection :table="loaded.form.name" :id="record!.id" :version="activityVersion" @changed="emit('changed')" />
       </TabPanel>
       <TabPanel v-if="hasSlas" tab="slas"><TaskSlas v-if="tab === 'slas'" :id="record!.id" /></TabPanel>
       <TabPanel v-if="mapped" tab="map"><ItemMap v-if="tab === 'map'" :id="record!.id" @open="(table, id) => emit('open', table, id)" /></TabPanel>

@@ -132,6 +132,20 @@ func (t *Table) All() []*Field {
 // Owner is the table that has the field's column.
 func (f *Field) Owner() *Table { return f.owner }
 
+// Restricted says whether only some roles may read the field.
+func (f *Field) Restricted() bool {
+	restricted := false
+	for _, r := range f.Owner().Rules {
+		if r.Field == f.Name && r.Action == Read {
+			if r.RoleID == "" {
+				return false
+			}
+			restricted = true
+		}
+	}
+	return restricted
+}
+
 // Column is the field's column in its table. A journal has none.
 func (f *Field) Column() string {
 	if f.storage != "" {

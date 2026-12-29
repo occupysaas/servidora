@@ -37,15 +37,33 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    const { status, ok } = response
-    if (status === 401 && path !== '/session') refused()
-    if (!ok) {
-      const answer = (await response.json().catch(() => undefined)) as { error?: Problem } | undefined
-      return { status, ok, error: answer?.error }
-    }
-    const count = response.headers.get('X-Total-Count')
-    return { status, ok, data: status === 204 ? undefined : ((await response.json()) as T), total: count === null ? undefined : Number(count) }
+    return await readReply<T>(response, path)
   } catch {
     return { status: 0, ok: false }
   }
+}
+
+/** Sends a multipart/form-data request to `path`. */
+export async function upload<T>(path: string, body: FormData, signal?: AbortSignal): Promise<Reply<T>> {
+  try {
+    const response = await fetch(path.startsWith('/api/') ? path : base + path, {
+      method: 'POST',
+      signal,
+      body,
+    })
+    return await readReply<T>(response, path)
+  } catch {
+    return { status: 0, ok: false }
+  }
+}
+
+async function readReply<T>(response: Response, path: string): Promise<Reply<T>> {
+  const { status, ok } = response
+  if (status === 401 && path !== '/session') refused()
+  if (!ok) {
+    const answer = (await response.json().catch(() => undefined)) as { error?: Problem } | undefined
+    return { status, ok, error: answer?.error }
+  }
+  const count = response.headers.get('X-Total-Count')
+  return { status, ok, data: status === 204 ? undefined : ((await response.json()) as T), total: count === null ? undefined : Number(count) }
 }

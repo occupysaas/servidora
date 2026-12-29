@@ -133,14 +133,25 @@ type openIncident struct {
 	NoResolvedBy bool
 }
 
+// lockLinked waits for whoever changes the open incidents of a problem now, and
+// keeps others from doing it. Every change locks the row in the topmost table
+// first, so that is enough. What someone linked elsewhere meanwhile isn't one of
+// these any more, which only a query after this one sees.
+func lockLinked(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `SELECT FROM records.task t JOIN records.incident i ON i.id = t.id
+		WHERE i.problem_id = $1::uuid AND t.state IN ('1', '2', '3') ORDER BY t.id FOR NO KEY UPDATE OF t`, id)
+	return err
+}
+
 func propagateResolution(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, prb *problem, p access.Person) error {
-	// The lock is also on the incident itself: someone may be linking it to another
-	// problem right now, and then it isn't one of these any more.
+	if err := lockLinked(ctx, tx, id); err != nil {
+		return err
+	}
 	rows, err := tx.Query(ctx, `SELECT replace(i.id::text, '-', ''), coalesce(t.state, ''), coalesce(i.hold_reason, ''),
 		coalesce(i.close_notes, ''), i.resolved_at IS NULL, i.resolved_by IS NULL
 		FROM records.incident i JOIN records.task t ON t.id = i.id
 		WHERE i.problem_id = $1::uuid AND t.state IN ('1', '2', '3')
-		ORDER BY i.id FOR NO KEY UPDATE OF t, i`, id)
+		ORDER BY i.id`, id)
 	if err != nil {
 		return err
 	}

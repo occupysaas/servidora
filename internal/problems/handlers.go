@@ -53,7 +53,7 @@ type view struct {
 	State         string       `json:"state"`
 	StateValue    string       `json:"stateValue"`
 	KnownError    bool         `json:"knownError"`
-	HasWorkaround bool         `json:"hasWorkaround"`
+	Workaround    string       `json:"workaround"`
 	Write         bool         `json:"write"`
 	Next          []step       `json:"next"`
 	Incidents     []linkedTask `json:"incidents"`
@@ -126,7 +126,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 			v.KnownError = knownError
 		}
 		if p.Field(t.Field("workaround"), tables.Read) {
-			v.HasWorkaround = strings.TrimSpace(workaround) != ""
+			v.Workaround = strings.TrimSpace(workaround)
 		}
 		if may, err := records.Writable(ctx, tx, c, problemTable, id, p); err != nil {
 			return err
@@ -253,6 +253,8 @@ func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p acce
 	ctx, id := r.Context(), r.PathValue("id")
 	in, err := httpapi.Read[struct {
 		Internal *bool `json:"internal"`
+		// Workaround is the text that the person read and wants to post.
+		Workaround string `json:"workaround"`
 	}](w, r)
 	if err != nil {
 		return err
@@ -302,6 +304,12 @@ func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p acce
 		if strings.TrimSpace(prb.workaround) == "" {
 			return httpapi.Invalid(map[string]string{"workaround": "Enter a workaround before sharing it with incidents."})
 		}
+		if strings.TrimSpace(in.Workaround) != strings.TrimSpace(prb.workaround) {
+			return httpapi.Fail(http.StatusConflict, "Someone changed the workaround. Read it again before you share it.")
+		}
+		if err := lockLinked(ctx, tx, id); err != nil {
+			return err
+		}
 		visible, args, err := records.Visible(c, incidentTable, p, id)
 		if err != nil {
 			return err
@@ -309,7 +317,7 @@ func (s *Service) shareWorkaround(w http.ResponseWriter, r *http.Request, p acce
 		rows, err := tx.Query(ctx, `SELECT replace(i.id::text, '-', '')
 			FROM records.incident i JOIN records.task t ON t.id = i.id
 			WHERE i.problem_id = $1::uuid AND t.state IN ('1', '2', '3') AND i.id IN (`+visible+`)
-			ORDER BY i.id FOR NO KEY UPDATE OF t, i`, args...)
+			ORDER BY i.id`, args...)
 		if err != nil {
 			return err
 		}

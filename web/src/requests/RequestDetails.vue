@@ -2,6 +2,8 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { stateNames } from '../approvals/api'
+import FilesSection from '../records/FilesSection.vue'
+import JournalSection from '../records/JournalSection.vue'
 import { useFields } from '../records/fields'
 import AppButton from '../ui/AppButton.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -73,5 +75,9 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       </ol>
       </template>
     </section>
+    <template v-if="!inside">
+      <JournalSection table="sc_request" :id="request.id" />
+      <FilesSection table="sc_request" :id="request.id" />
+    </template>
   </template>
 </template>

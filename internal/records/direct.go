@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +44,16 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 	if err != nil {
 		return err
 	}
-	return after(ctx, tx, c, t, id, changed, false, p)
+	return after(ctx, tx, c, t, id, ch.withEntries(changed), false, p)
+}
+
+// withEntries adds the journals that got an entry to the fields that changed.
+func (ch change) withEntries(fields []string) []string {
+	fields = slices.Clone(fields)
+	for _, e := range ch.entries {
+		fields = append(fields, e.field.Name)
+	}
+	return fields
 }
 
 // Save does what a request to the Table API does: it adds a record if id is
@@ -86,7 +96,7 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 		err = follow(ctx, tx, c, id, changed, isNew, p)
 	}
 	if err == nil {
-		err = after(ctx, tx, c, t, id, changed, isNew, p)
+		err = after(ctx, tx, c, t, id, ch.withEntries(changed), isNew, p)
 	}
 	if err == nil && !own {
 		err = Follow(ctx, tx)

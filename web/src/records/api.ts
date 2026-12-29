@@ -16,6 +16,8 @@ export interface Field {
   /** The value of a new record. "now" and "me" are filled in by the server. */
   default?: string
   write?: boolean
+  /** For a journal: only some roles read it. */
+  internal?: boolean
 }
 
 export interface SavedList {
