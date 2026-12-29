@@ -1,6 +1,6 @@
 # S2: Groups and assignment
 
-Issue: {{issue:S2}}
+Issue: [#14](https://github.com/occupysaas/servidora/issues/14)
 
 - **Area:** Service desk
 - **Size:** Medium
@@ -32,4 +32,4 @@ If this seems to need more, raise it on the issue rather than widening the item.
 2. Spec: run `superpowers:brainstorming` and settle the decisions above in `docs/superpowers/specs/YYYY-MM-DD-s2-groups-assignment-design.md`.
 3. Plan: run `superpowers:writing-plans` on the approved spec and save `docs/superpowers/plans/YYYY-MM-DD-s2-groups-assignment.md`.
 4. Build it as [Working with agents](../agents.md) describes.
-5. Branch: `s2-groups-assignment`. The pull request says `Closes {{ref:S2}}`.
+5. Branch: `s2-groups-assignment`. The pull request says `Closes #14`.

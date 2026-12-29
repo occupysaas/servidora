@@ -1,6 +1,6 @@
 # T7: Rules when a record is saved
 
-Issue: {{issue:T7}}
+Issue: [#11](https://github.com/occupysaas/servidora/issues/11)
 
 - **Area:** Table engine
 - **Size:** Medium
@@ -33,4 +33,4 @@ If this seems to need more, raise it on the issue rather than widening the item.
 2. Spec: run `superpowers:brainstorming` and settle the decisions above in `docs/superpowers/specs/YYYY-MM-DD-t7-save-rules-design.md`.
 3. Plan: run `superpowers:writing-plans` on the approved spec and save `docs/superpowers/plans/YYYY-MM-DD-t7-save-rules.md`.
 4. Build it as [Working with agents](../agents.md) describes.
-5. Branch: `t7-save-rules`. The pull request says `Closes {{ref:T7}}`.
+5. Branch: `t7-save-rules`. The pull request says `Closes #11`.
