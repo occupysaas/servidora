@@ -82,3 +82,8 @@ func Check(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f tables.Field, s 
 func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error {
 	return writing(ctx, db, do)
 }
+
+// Writable says whether the person may change a record.
+func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, p access.Person) (bool, error) {
+	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
+}

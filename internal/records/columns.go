@@ -33,7 +33,7 @@ type column struct {
 	// the table that the record belongs to.
 	table *tables.Table
 	class string
-	shown  string // for standard fields that people see differently
+	shown string // for standard fields that people see differently
 	// hidden is for a field that the person can't read, or that a hidden one leads to.
 	hidden bool
 }
