@@ -73,3 +73,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S7 | If two people take a task within the same moment, the later one gets it. | The page shows who has it, and the history who had it. |
 | S7 | The work queue doesn't update by itself while someone looks at it. | Use Refresh, or come back to the tab. |
 | S7 | The buttons to take a task and pass it on are there even if the person may not do that, for example for the group of a change that is planned already. | The server refuses it and says why. |
+| Q4 | Searching knowledge articles inside the portal waits for Sophidora integration (S6), because Servidora does not build its own knowledge base. | Set `SERVIDORA_KNOWLEDGE_URL` to link to an external knowledge base from the portal home. |
+| Q4 | Portal branding (name, same-origin logo, colour) is set through environment variables rather than an administration page. | Set `SERVIDORA_PORTAL_NAME`, `SERVIDORA_PORTAL_LOGO`, and `SERVIDORA_PORTAL_COLOR`. |

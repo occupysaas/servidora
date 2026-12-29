@@ -22,6 +22,7 @@ import (
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/journal"
+	"github.com/occupysaas/servidora/internal/portal"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -40,6 +41,9 @@ type Config struct {
 	OIDC auth.OIDCConfig
 	// Proxies are the networks of proxies whose X-Forwarded-For is true.
 	Proxies []netip.Prefix
+	// Portal holds optional branding and external knowledge link for the
+	// self-service portal.
+	Portal portal.Branding
 }
 
 // New returns the handler for the whole site.
@@ -55,6 +59,11 @@ func New(c Config) (http.Handler, error) {
 	crossOrigin.SetDenyHandler(httpapi.Handle(func(http.ResponseWriter, *http.Request) error {
 		return httpapi.Fail(http.StatusForbidden, "Requests from another site are not allowed.")
 	}))
+	branding, err := c.Portal.Validate()
+	if err != nil {
+		return nil, err
+	}
+	c.Portal = branding
 	mux, err := routes(c)
 	if err != nil {
 		return nil, err
@@ -119,6 +128,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
+	(&portal.Service{DB: c.DB, Tables: catalog, Auth: accounts, Approvals: answers, Branding: c.Portal}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {

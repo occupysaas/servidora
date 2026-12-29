@@ -23,7 +23,7 @@ import {
 } from './journal'
 
 // Files attached to a record, with upload and optional staff-only visibility.
-const props = defineProps<{ table: string; id: string; version?: number }>()
+const props = defineProps<{ table: string; id: string; version?: number; publicOnly?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t } = useI18n()
 const { moment } = useFields()
@@ -46,8 +46,11 @@ async function load() {
   failed.value = false
   const { data } = await getFiles(props.table, props.id)
   if (now !== request) return
-  if (data) list.value = data
-  else failed.value = true
+  if (data) {
+    list.value = props.publicOnly
+      ? { ...data, canUploadInternal: false, files: data.files.filter((f) => !f.internal) }
+      : data
+  } else failed.value = true
 }
 
 watch(
@@ -94,7 +97,7 @@ async function attach() {
     return
   }
   uploading.value = true
-  const { data, error } = await uploadFile(props.table, props.id, chosen.value!, list.value.canUploadInternal && internal.value)
+  const { data, error } = await uploadFile(props.table, props.id, chosen.value!, !props.publicOnly && list.value.canUploadInternal && internal.value)
   uploading.value = false
   if (!data) {
     uploadError.value = error?.fields?.file ?? error?.message ?? t('error.connection')

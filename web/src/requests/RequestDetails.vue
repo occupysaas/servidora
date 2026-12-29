@@ -12,7 +12,7 @@ import { getRequest, type Answer, type Request } from './api'
 
 // A request with its items, answers and tasks. `inside` is for the page of a
 // record that belongs to it, which shows the rest itself.
-const props = defineProps<{ id: string; inside?: boolean }>()
+const props = defineProps<{ id: string; inside?: boolean; portal?: boolean }>()
 const emit = defineEmits<{ open: [table: string, id: string]; loaded: [request: Request] }>()
 const { t } = useI18n()
 const { show, moment } = useFields()
@@ -67,7 +67,7 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       </ul>
       <ol v-if="item.tasks.length || item.upcoming.length" :aria-label="t('step.title')">
         <li v-for="task in item.tasks" :key="task.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 wrap-anywhere">
-          <button v-if="request.agent" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'sc_task', task.id)"><bdi>{{ task.shortDescription }}</bdi></button>
+          <button v-if="request.agent && !portal" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'sc_task', task.id)"><bdi>{{ task.shortDescription }}</bdi></button>
           <bdi v-else>{{ task.shortDescription }}</bdi>
           <span :class="task.active ? 'font-bold' : 'text-muted'"><bdi>{{ task.state }}</bdi></span>
         </li>
@@ -76,8 +76,8 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       </template>
     </section>
     <template v-if="!inside">
-      <JournalSection table="sc_request" :id="request.id" />
-      <FilesSection table="sc_request" :id="request.id" />
+      <JournalSection table="sc_request" :id="request.id" :public-only="portal" />
+      <FilesSection table="sc_request" :id="request.id" :public-only="portal" />
     </template>
   </template>
 </template>
