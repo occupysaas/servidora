@@ -114,7 +114,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers.Routes(mux)
 	planned.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
-	(&imports.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
+	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {

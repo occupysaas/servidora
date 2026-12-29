@@ -1,557 +1,422 @@
-// Package imports imports customer-exported CSV and JSON files into any
-// Servidora table with column matching, preview, cross-file reference
-// resolution, and duplicate-free re-runs.
+// Package imports brings exported files into tables. Every row is saved the way
+// a request to the Table API is, with all rules and with a history.
 package imports
 
 import (
 	"context"
-	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
+	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
 const (
-	maxRows        = 5000
-	maxPreviewRows = 10
+	maxFile     = 10 << 20
+	maxSample   = 5   // values shown for each column
+	maxChecked  = 50  // rows in a check
+	maxProblems = 100 // in one answer
+	// patience is how long one request goes on. The page then sends the next one.
+	patience = 8 * time.Second
 )
 
-// Service exposes admin-only preview and execution endpoints for file imports.
+// Service imports files. Only administrators may.
 type Service struct {
-	DB     *pgxpool.Pool
-	Tables *tables.Service
-	Auth   *auth.Service
+	Tables  *tables.Service
+	Auth    *auth.Service
+	Records *records.Service
 }
 
-// Routes registers import endpoints under /api/servidora/1/imports.
+// Routes adds the operations.
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+auth.Path+"/imports/preview", s.Auth.RequireAdministrator(s.preview))
 	mux.HandleFunc("POST "+auth.Path+"/imports/run", s.Auth.RequireAdministrator(s.run))
 }
 
-type fieldOption struct {
+type request struct {
+	Table   string `json:"table"`
+	Format  string `json:"format"`
+	Content string `json:"content"`
+	// Mapping has the field for each column that is imported.
+	Mapping map[string]string `json:"mapping"`
+	// Match are the columns that say which record a row is, the best one first.
+	Match []string `json:"match"`
+	// Check only tries the first rows and saves nothing.
+	Check bool `json:"check"`
+	// From is the first row, counted from 0.
+	From int `json:"from"`
+}
+
+type field struct {
 	Name      string `json:"name"`
 	Label     string `json:"label"`
-	Type      string `json:"type"`
 	Mandatory bool   `json:"mandatory"`
 }
 
-type previewResponse struct {
-	Table            string              `json:"table"`
-	Headers          []string            `json:"headers"`
-	Fields           []fieldOption       `json:"fields"`
-	SuggestedMapping map[string]string   `json:"suggested_mapping"`
-	SuggestedMatch   string              `json:"suggested_match"`
-	TotalRows        int                 `json:"total_rows"`
-	PreviewRows      []map[string]string `json:"preview_rows"`
+type column struct {
+	Name   string   `json:"name"`
+	Sample []string `json:"sample"`
+	Field  string   `json:"field,omitempty"` // a suggestion
+	Match  bool     `json:"match"`           // too
 }
 
-type runResponse struct {
-	Table   string   `json:"table"`
-	Created int      `json:"created"`
-	Updated int      `json:"updated"`
-	Skipped int      `json:"skipped"`
-	Errors  []string `json:"errors,omitempty"`
+type problem struct {
+	Row  int    `json:"row"` // counted from 1, without the names of the columns
+	Text string `json:"text"`
 }
 
-func (s *Service) preview(w http.ResponseWriter, r *http.Request, _ auth.User) error {
-	in, err := httpapi.Read[struct {
-		Table   string `json:"table"`
-		Format  string `json:"format"`
-		Content string `json:"content"`
-	}](w, r)
+type result struct {
+	Rows     int       `json:"rows"`
+	Next     int       `json:"next"` // where to go on, or Rows
+	Created  int       `json:"created"`
+	Updated  int       `json:"updated"`
+	Failed   int       `json:"failed"`
+	Problems []problem `json:"problems"` // the first ones
+}
+
+// job is a file on its way into a table.
+type job struct {
+	s     *Service
+	c     *tables.Catalog
+	t     *tables.Table
+	p     access.Person
+	file  file
+	to    []*tables.Field // for each column, nil if it isn't imported
+	match []int           // columns
+}
+
+func (s *Service) open(w http.ResponseWriter, r *http.Request, u auth.User) (*job, request, error) {
+	in, err := httpapi.ReadUpTo[request](w, r, maxFile)
 	if err != nil {
-		return err
+		return nil, in, err
 	}
 	c, err := s.Tables.Load(r.Context())
 	if err != nil {
-		return err
+		return nil, in, err
 	}
 	t := c.Table(in.Table)
 	if t == nil {
-		return httpapi.Fail(http.StatusNotFound, "There is no table with this name.")
+		return nil, in, httpapi.Invalid(map[string]string{"table": "There is no such table."})
 	}
-	headers, rows, err := parseExport(in.Format, in.Content)
+	if slices.Contains([]string{"sys_user_role", "sys_user_has_role", "sys_group_has_role", "sysapproval_approver"}, t.Chain()[0].Name) {
+		return nil, in, httpapi.Invalid(map[string]string{"table": "Files can't give roles or approvals."})
+	}
+	f, err := parse(in.Format, in.Content)
 	if err != nil {
-		return httpapi.Invalid(map[string]string{"content": err.Error()})
+		return nil, in, httpapi.Invalid(map[string]string{"content": err.Error()})
 	}
-	if len(rows) > maxRows {
-		return httpapi.Invalid(map[string]string{"content": fmt.Sprintf("Import at most %d rows per file.", maxRows)})
+	p, err := access.Load(r.Context(), s.Tables.DB, u)
+	if err != nil {
+		return nil, in, err
 	}
+	return &job{s: s, c: c, t: t, p: p, file: f}, in, nil
+}
 
-	fields := make([]fieldOption, 0, len(t.All()))
-	byLower := map[string]string{}
-	for _, f := range t.All() {
-		if f.Type == tables.Journal {
-			continue
-		}
-		fields = append(fields, fieldOption{
-			Name:      f.Name,
-			Label:     f.Label,
-			Type:      string(f.Type),
-			Mandatory: f.Mandatory,
-		})
-		byLower[strings.ToLower(f.Name)] = f.Name
-		byLower[strings.ToLower(f.Label)] = f.Name
+func (s *Service) preview(w http.ResponseWriter, r *http.Request, u auth.User) error {
+	j, _, err := s.open(w, r, u)
+	if err != nil {
+		return err
 	}
-
-	suggested := map[string]string{}
-	suggestedMatch := ""
-	for _, h := range headers {
-		low := strings.ToLower(strings.TrimSpace(h))
-		if low == "sys_id" && suggestedMatch == "" {
-			suggestedMatch = h
-			continue
+	fields, byName := []field{}, map[string]string{}
+	for _, f := range j.t.All() {
+		fields = append(fields, field{f.Name, f.Label, f.Mandatory})
+		if _, ok := byName[strings.ToLower(f.Label)]; !ok {
+			byName[strings.ToLower(f.Label)] = f.Name
 		}
-		if fName, ok := byLower[low]; ok {
-			suggested[h] = fName
-			if suggestedMatch == "" && (fName == "number" || fName == "email" || fName == "name") {
-				suggestedMatch = h
+	}
+	for _, f := range fields {
+		byName[f.Name] = f.Name // a name counts more than a label
+	}
+	columns, sure := make([]column, len(j.file.columns)), false
+	for i, name := range j.file.columns {
+		c := column{Name: name, Sample: []string{}, Field: byName[strings.ToLower(name)]}
+		for _, row := range j.file.rows {
+			if value := strings.TrimSpace(row[i]); value != "" && !slices.Contains(c.Sample, short(value)) {
+				if c.Sample = append(c.Sample, short(value)); len(c.Sample) == maxSample {
+					break
+				}
 			}
 		}
+		c.Match = isID(name) || slices.Contains([]string{"number", "email", "serial_number", "asset_tag"}, c.Field)
+		sure = sure || c.Match
+		columns[i] = c
 	}
-
-	sample := rows
-	if len(sample) > maxPreviewRows {
-		sample = sample[:maxPreviewRows]
+	for i := range columns {
+		if !sure && columns[i].Field == "name" {
+			columns[i].Match = true
+		}
 	}
-	httpapi.JSON(w, http.StatusOK, previewResponse{
-		Table:            t.Name,
-		Headers:          headers,
-		Fields:           fields,
-		SuggestedMapping: suggested,
-		SuggestedMatch:   suggestedMatch,
-		TotalRows:        len(rows),
-		PreviewRows:      sample,
-	})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"rows": len(j.file.rows), "fields": fields, "columns": columns})
 	return nil
 }
 
+func isID(column string) bool { return strings.EqualFold(column, "sys_id") }
+
+func short(s string) string {
+	if r := []rune(s); len(r) > 60 {
+		return string(r[:59]) + "…"
+	}
+	return s
+}
+
 func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	in, err := httpapi.Read[struct {
-		Table       string            `json:"table"`
-		Format      string            `json:"format"`
-		Content     string            `json:"content"`
-		Mapping     map[string]string `json:"mapping"`
-		MatchColumn string            `json:"match_column"`
-	}](w, r)
+	ctx, start := r.Context(), time.Now()
+	j, in, err := s.open(w, r, u)
 	if err != nil {
 		return err
 	}
-	c, err := s.Tables.Load(r.Context())
-	if err != nil {
+	if err := j.choose(in); err != nil {
 		return err
 	}
-	t := c.Table(in.Table)
-	if t == nil {
-		return httpapi.Fail(http.StatusNotFound, "There is no table with this name.")
-	}
-	if t.Protected() && t.Name != "sys_user_group" {
-		return httpapi.Invalid(map[string]string{"table": "Security tables cannot be bulk-imported."})
-	}
-	headers, rows, err := parseExport(in.Format, in.Content)
-	if err != nil {
-		return httpapi.Invalid(map[string]string{"content": err.Error()})
-	}
-	if len(rows) > maxRows {
-		return httpapi.Invalid(map[string]string{"content": fmt.Sprintf("Import at most %d rows per file.", maxRows)})
-	}
-
-	// Build default mapping when caller omits mapping.
-	mapping := in.Mapping
-	if len(mapping) == 0 {
-		mapping = map[string]string{}
-		for _, h := range headers {
-			if f := t.Field(strings.ToLower(strings.TrimSpace(h))); f != nil && f.Type != tables.Journal {
-				mapping[h] = f.Name
-			}
-		}
-	}
-	// Validate mapping targets.
-	fieldMap := map[string]*tables.Field{}
-	for col, fname := range mapping {
-		if fname == "" {
-			continue
-		}
-		f := t.Field(fname)
-		if f == nil || f.Type == tables.Journal {
-			return httpapi.Invalid(map[string]string{"mapping": fmt.Sprintf("Unknown or unsupported field %q for column %q.", fname, col)})
-		}
-		fieldMap[col] = f
-	}
-	if len(fieldMap) == 0 {
-		return httpapi.Invalid(map[string]string{"mapping": "Map at least one column to a field."})
-	}
-
-	matchCol := strings.TrimSpace(in.MatchColumn)
-	if matchCol == "" {
-		for _, h := range headers {
-			if strings.EqualFold(h, "sys_id") {
-				matchCol = h
-				break
-			}
-		}
-	}
-
-	root := t.Chain()[0]
-	res := runResponse{Table: t.Name}
-
-	for idx, row := range rows {
-		rowNum := idx + 1
-		sourceKey := ""
-		if matchCol != "" {
-			sourceKey = strings.TrimSpace(row[matchCol])
-		}
-
-		err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-			values := map[*tables.Field]any{}
-			for col, f := range fieldMap {
-				raw := strings.TrimSpace(row[col])
-				if raw == "" {
-					continue
-				}
-				coerced, msg, err := coerceFieldValue(r.Context(), tx, c, f, raw)
-				if err != nil {
-					return err
-				}
-				if msg != "" {
-					return fmt.Errorf("field %s: %s", f.Name, msg)
-				}
-				values[f] = coerced
-			}
-
-			// Determine whether this row matches an existing record.
-			var existingID string
-			if sourceKey != "" {
-				err := tx.QueryRow(r.Context(), `
-					SELECT replace(record_id::text, '-', '') FROM import_keys
-					WHERE table_id = $1 AND source_key = $2
-				`, root.ID, sourceKey).Scan(&existingID)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-				// Verify the mapped record still exists in root table.
-				if existingID != "" {
-					var stillThere bool
-					if err := tx.QueryRow(r.Context(), "SELECT EXISTS(SELECT 1 FROM "+root.SQL()+" WHERE id = $1::uuid)", existingID).Scan(&stillThere); err != nil {
-						return err
-					}
-					if !stillThere {
-						existingID = ""
-					}
-				}
-			}
-
-			if existingID != "" {
-				for i, lvl := range t.Chain() {
-					var sets []string
-					args := []any{existingID}
-					if i == 0 {
-						args = append(args, u.Email)
-						sets = append(sets, "version = version + 1", "updated_by = $2", "updated_at = date_trunc('second', clock_timestamp())")
-					}
-					for f, val := range values {
-						if f.Owner() != lvl {
-							continue
-						}
-						args = append(args, val)
-						sets = append(sets, fmt.Sprintf("%s = $%d", f.Column(), len(args)))
-					}
-					if len(sets) == 0 {
-						continue
-					}
-					if _, err := tx.Exec(r.Context(), "UPDATE "+lvl.SQL()+" SET "+strings.Join(sets, ", ")+" WHERE id = $1::uuid", args...); err != nil {
-						return err
-					}
-				}
-				if sourceKey != "" {
-					if _, err := tx.Exec(r.Context(), `
-						INSERT INTO import_keys (table_id, source_key, record_id)
-						VALUES ($1, $2, $3::uuid)
-						ON CONFLICT (table_id, source_key) DO UPDATE SET record_id = EXCLUDED.record_id, updated_at = date_trunc('second', now())
-					`, root.ID, sourceKey, existingID); err != nil {
-						return err
-					}
-				}
-				res.Updated++
-				return nil
-			}
-
-			// Apply defaults and check mandatory fields for new rows.
-			for _, f := range t.All() {
-				if f.Type == tables.Journal {
-					continue
-				}
-				if _, ok := values[f]; ok {
-					continue
-				}
-				if f.Name == "number" {
-					if num, err := nextNumber(r.Context(), tx, t); err == nil && num != "" {
-						values[f] = num
-						continue
-					}
-				}
-				if f.Default != "" {
-					switch {
-					case f.Default == tables.DefaultNow && f.Type == tables.DateTime:
-						values[f] = time.Now().UTC().Truncate(time.Second)
-					case f.Default == tables.DefaultMe && f.Type == tables.Reference && f.Table == "sys_user":
-						values[f] = u.ID
-					default:
-						coerced, _, _ := coerceFieldValue(r.Context(), tx, c, f, f.Default)
-						values[f] = coerced
-					}
-					continue
-				}
-				if f.Mandatory {
-					return fmt.Errorf("missing required field %s", f.Name)
-				}
-			}
-
-			var newID string
-			for i, lvl := range t.Chain() {
-				cols := []string{"class", "created_at", "updated_at", "created_by", "updated_by"}
-				placeholders := []string{"$1", "date_trunc('second', now())", "date_trunc('second', now())", "$2", "$2"}
-				args := []any{t.ID, u.Email}
-				if i > 0 {
-					cols = []string{"id"}
-					placeholders = []string{"$1::uuid"}
-					args = []any{newID}
-				}
-				for f, val := range values {
-					if f.Owner() != lvl {
-						continue
-					}
-					args = append(args, val)
-					cols = append(cols, f.Column())
-					placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
-				}
-				err := tx.QueryRow(r.Context(),
-					"INSERT INTO "+lvl.SQL()+" ("+strings.Join(cols, ", ")+") VALUES ("+strings.Join(placeholders, ", ")+") RETURNING replace(id::text, '-', '')",
-					args...).Scan(&newID)
-				if err != nil {
-					return err
-				}
-			}
-			if sourceKey != "" {
-				if _, err := tx.Exec(r.Context(), `
-					INSERT INTO import_keys (table_id, source_key, record_id)
-					VALUES ($1, $2, $3::uuid)
-					ON CONFLICT (table_id, source_key) DO UPDATE SET record_id = EXCLUDED.record_id, updated_at = date_trunc('second', now())
-				`, root.ID, sourceKey, newID); err != nil {
-					return err
-				}
-			}
-			res.Created++
-			return nil
+	res := result{Rows: len(j.file.rows), Next: in.From, Problems: []problem{}}
+	row := func(tx pgx.Tx, i int) error {
+		var isNew bool
+		err := pgx.BeginFunc(ctx, tx, func(tx pgx.Tx) (err error) {
+			isNew, err = j.row(ctx, tx, j.file.rows[i])
+			return err
 		})
 		if err != nil {
-			res.Skipped++
-			res.Errors = append(res.Errors, fmt.Sprintf("row %d: %v", rowNum, err))
+			known := httpapi.Known(r, err)
+			if known.Status == http.StatusInternalServerError {
+				return err // the server's fault, not the file's
+			}
+			res.Failed++
+			if len(res.Problems) < maxProblems {
+				res.Problems = append(res.Problems, problem{i + 1, j.explain(known)})
+			}
+		} else if isNew {
+			res.Created++
+		} else {
+			res.Updated++
+		}
+		res.Next = i + 1
+		return nil
+	}
+	if in.Check {
+		// All in one, because rows can point to earlier ones. Nothing stays.
+		tx, err := s.Tables.DB.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		for i := in.From; i < min(len(j.file.rows), in.From+maxChecked) && time.Since(start) < patience; i++ {
+			if err := row(tx, i); err != nil {
+				return err
+			}
+		}
+		httpapi.JSON(w, http.StatusOK, res)
+		return nil
+	}
+	for i := in.From; i < len(j.file.rows) && (i == in.From || time.Since(start) < patience); i++ {
+		before := res
+		// Each row by itself, so that one that fails doesn't take others along.
+		if err := records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
+			res = before // for another try
+			return row(tx, i)
+		}); err != nil {
+			return err
 		}
 	}
-
+	if res.Created+res.Updated > 0 {
+		if err := pgx.BeginFunc(ctx, s.Tables.DB, func(tx pgx.Tx) error {
+			return history.Log(ctx, tx, u.Email, history.Imported, j.t.Name, "", map[string]any{"created": res.Created, "updated": res.Updated, "failed": res.Failed})
+		}); err != nil {
+			return err
+		}
+	}
 	httpapi.JSON(w, http.StatusOK, res)
 	return nil
 }
 
-func coerceFieldValue(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, raw string) (any, string, error) {
-	switch f.Type {
-	case tables.Text:
-		return raw, "", nil
-	case tables.Choice:
-		for _, o := range f.Choices {
-			if o.Value == raw || strings.EqualFold(o.Label, raw) {
-				return o.Value, "", nil
-			}
-		}
-		return nil, fmt.Sprintf("unknown choice %q", raw), nil
-	case tables.YesNo:
-		switch strings.ToLower(raw) {
-		case "true", "1", "yes":
-			return true, "", nil
-		case "false", "0", "no":
-			return false, "", nil
-		default:
-			return nil, fmt.Sprintf("invalid yes/no value %q", raw), nil
-		}
-	case tables.Number:
-		if _, err := strconv.ParseFloat(raw, 64); err != nil {
-			return nil, fmt.Sprintf("invalid number %q", raw), nil
-		}
-		return raw, "", nil
-	case tables.Date:
-		if _, err := time.Parse("2006-01-02", raw); err != nil {
-			return nil, fmt.Sprintf("invalid date %q (expected YYYY-MM-DD)", raw), nil
-		}
-		return raw, "", nil
-	case tables.DateTime:
-		for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
-			if ts, err := time.Parse(layout, raw); err == nil {
-				return ts.UTC(), "", nil
-			}
-		}
-		return nil, fmt.Sprintf("invalid date/time %q", raw), nil
-	case tables.Reference:
-		target := c.Table(f.Table)
-		if target == nil {
-			return nil, "target table missing", nil
-		}
-		id, err := resolveReference(ctx, tx, target, raw)
-		if err != nil {
-			return nil, "", err
-		}
-		if id == "" {
-			return nil, fmt.Sprintf("referenced %s %q not found", target.Name, raw), nil
-		}
-		return id, "", nil
-	default:
-		return raw, "", nil
-	}
-}
-
-func resolveReference(ctx context.Context, tx pgx.Tx, target *tables.Table, raw string) (string, error) {
-	root := target.Chain()[0]
-	var id string
-	// 1. Cross-file import_keys lookup (matches exported source sys_id / key).
-	if err := tx.QueryRow(ctx, `
-		SELECT replace(record_id::text, '-', '') FROM import_keys
-		WHERE table_id = $1 AND source_key = $2
-	`, root.ID, raw).Scan(&id); err == nil {
-		return id, nil
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return "", err
-	}
-
-	// 2. Direct local UUID match.
-	if norm, ok := normalizeUUID(raw); ok {
-		if err := tx.QueryRow(ctx, "SELECT replace(id::text, '-', '') FROM "+root.SQL()+" WHERE id = $1::uuid", norm).Scan(&id); err == nil {
-			return id, nil
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-	}
-
-	// 3. Natural display field match (email/name for sys_user, number, or first text field).
-	candidates := []*tables.Field{}
-	for _, fname := range []string{"email", "number", "name"} {
-		if f := target.Field(fname); f != nil && f.Owner() == root {
-			candidates = append(candidates, f)
-		}
-	}
-	if len(candidates) == 0 {
-		for _, f := range root.Fields {
-			if f.Type == tables.Text {
-				fCopy := f
-				candidates = append(candidates, &fCopy)
-				break
-			}
-		}
-	}
-	for _, f := range candidates {
-		err := tx.QueryRow(ctx,
-			"SELECT replace(id::text, '-', '') FROM "+root.SQL()+" WHERE lower("+f.Column()+"::text) = lower($1) LIMIT 1",
-			raw).Scan(&id)
-		if err == nil {
-			return id, nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return "", err
-		}
-	}
-	return "", nil
-}
-
-func nextNumber(ctx context.Context, tx pgx.Tx, t *tables.Table) (string, error) {
-	chain := t.Chain()
-	for i := len(chain) - 1; i >= 0; i-- {
-		if chain[i].Prefix == "" {
+// choose checks which columns go where.
+func (j *job) choose(in request) error {
+	wrong := map[string]string{}
+	j.to = make([]*tables.Field, len(j.file.columns))
+	taken := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(in.Mapping)) {
+		to := in.Mapping[name]
+		if to == "" {
 			continue
 		}
-		var n int64
-		if err := tx.QueryRow(ctx, "SELECT nextval('"+chain[i].Sequence()+"')").Scan(&n); err != nil {
+		at, f := slices.Index(j.file.columns, name), j.t.Field(to)
+		switch {
+		case at < 0:
+			wrong["mapping"] = fmt.Sprintf("The file has no column %q.", name)
+		case f == nil:
+			wrong["mapping"] = fmt.Sprintf("The table has no field %q.", to)
+		case taken[to]:
+			wrong["mapping"] = fmt.Sprintf("Two columns go into the field %q.", to)
+		default:
+			j.to[at], taken[to] = f, true
+		}
+	}
+	if len(taken) == 0 && len(wrong) == 0 {
+		wrong["mapping"] = "Choose a field for at least one column."
+	}
+	for _, name := range in.Match {
+		if at := slices.Index(j.file.columns, name); at < 0 {
+			wrong["match"] = fmt.Sprintf("The file has no column %q.", name)
+		} else if j.to[at] != nil && j.to[at].Type == tables.Journal {
+			wrong["match"] = "Entries can't say which record a row is."
+		} else if !slices.Contains(j.match, at) {
+			j.match = append(j.match, at)
+		}
+	}
+	if in.From < 0 || in.From > len(j.file.rows) {
+		wrong["from"] = "The file has no such row."
+	}
+	if len(wrong) > 0 {
+		return httpapi.Invalid(wrong)
+	}
+	return nil
+}
+
+// row saves one row, and says whether it became a new record.
+func (j *job) row(ctx context.Context, tx pgx.Tx, row []string) (isNew bool, err error) {
+	top := j.t.Chain()[0]
+	id, keep := "", "" // keep is the ID that a new record gets
+	var keys []string
+	for _, at := range j.match {
+		value := strings.TrimSpace(row[at])
+		if value == "" {
+			continue
+		}
+		var found []string
+		if isID(j.file.columns[at]) && records.IsID(strings.ToLower(value)) {
+			value = strings.ToLower(value)
+			if found, err = records.WithID(ctx, tx, top, value); err != nil {
+				return false, err
+			}
+			if len(found) == 0 && keep == "" {
+				keep = value
+			}
+		}
+		if f := j.to[at]; len(found) == 0 && f != nil {
+			if found, err = j.s.Records.With(ctx, tx, j.c, j.t, f, value, j.p); err != nil {
+				return false, err
+			}
+			if len(found) > 1 {
+				return false, httpapi.Invalid(map[string]string{f.Name: "Several records have this value."})
+			}
+		} else if len(found) == 0 {
+			if found, err = known(ctx, tx, top, value); err != nil {
+				return false, err
+			}
+		}
+		if j.to[at] == nil {
+			keys = append(keys, value)
+		}
+		if id == "" && len(found) > 0 {
+			id = found[0]
+		}
+	}
+	values := map[string]any{}
+	for at, f := range j.to {
+		// An empty value doesn't say that the record should lose its own.
+		value := row[at]
+		if f == nil || strings.TrimSpace(value) == "" {
+			continue
+		}
+		if f.Type != tables.Text && f.Type != tables.Journal {
+			value = strings.TrimSpace(value)
+		}
+		if f.Type == tables.Reference {
+			if value, err = j.reference(ctx, tx, f, value); err != nil {
+				return false, err
+			}
+		}
+		values[f.Name] = value
+	}
+	isNew = id == ""
+	if isNew {
+		id, err = j.s.Records.Import(ctx, tx, j.c, j.t, keep, values, j.p)
+	} else {
+		id, err = j.s.Records.Save(ctx, tx, j.c, j.t, id, values, true, j.p)
+	}
+	if err != nil {
+		return isNew, err
+	}
+	for _, key := range keys {
+		if key == id {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO import_keys (table_id, source_key, record_id) VALUES ($1, $2, $3::uuid)
+			ON CONFLICT (table_id, source_key) DO UPDATE SET record_id = excluded.record_id, updated_at = excluded.updated_at
+			WHERE import_keys.record_id <> excluded.record_id`, top.ID, key, id); err != nil {
+			return isNew, err
+		}
+	}
+	return isNew, nil
+}
+
+// known finds the record that an earlier file called key, if it is still there.
+func known(ctx context.Context, tx pgx.Tx, top *tables.Table, key string) ([]string, error) {
+	var id string
+	err := tx.QueryRow(ctx, "SELECT replace(record_id::text, '-', '') FROM import_keys WHERE table_id = $1 AND source_key = $2", top.ID, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return records.WithID(ctx, tx, top, id)
+}
+
+// reference finds what a value points to: the record with this ID, the one that
+// an imported file called so, or the one with this email address or number.
+// Otherwise the value stays, and has to be what people call the record.
+func (j *job) reference(ctx context.Context, tx pgx.Tx, f *tables.Field, value string) (string, error) {
+	target := j.c.Table(f.Table)
+	top := target.Chain()[0]
+	if low := strings.ToLower(value); records.IsID(low) {
+		if found, err := records.WithID(ctx, tx, top, low); err != nil || len(found) > 0 {
+			return low, err
+		}
+		value = low
+	}
+	if found, err := known(ctx, tx, top, value); err != nil {
+		return "", err
+	} else if len(found) > 0 {
+		return found[0], nil
+	}
+	for _, name := range []string{"email", "number"} {
+		by := target.Field(name)
+		if by == nil {
+			continue
+		}
+		found, err := j.s.Records.With(ctx, tx, j.c, target, by, value, j.p)
+		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s%07d", chain[i].Prefix, n), nil
+		if len(found) == 1 {
+			return found[0], nil
+		}
 	}
-	return "", nil
+	return value, nil
 }
 
-func parseExport(format, content string) ([]string, []map[string]string, error) {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "csv":
-		r := csv.NewReader(strings.NewReader(content))
-		recs, err := r.ReadAll()
-		if err != nil {
-			return nil, nil, fmt.Errorf("invalid csv: %w", err)
-		}
-		if len(recs) < 2 {
-			return nil, nil, errors.New("csv must contain a header row and at least one data row")
-		}
-		headers := make([]string, len(recs[0]))
-		for i, h := range recs[0] {
-			headers[i] = strings.TrimSpace(h)
-		}
-		rows := make([]map[string]string, 0, len(recs)-1)
-		for _, rec := range recs[1:] {
-			m := make(map[string]string, len(headers))
-			for i, h := range headers {
-				if i < len(rec) {
-					m[h] = rec[i]
-				}
-			}
-			rows = append(rows, m)
-		}
-		return headers, rows, nil
-	case "json":
-		var raw []map[string]any
-		if err := json.Unmarshal([]byte(content), &raw); err != nil {
-			return nil, nil, fmt.Errorf("invalid json array: %w", err)
-		}
-		if len(raw) == 0 {
-			return nil, nil, errors.New("json array must contain at least one object")
-		}
-		headerSet := map[string]bool{}
-		var headers []string
-		rows := make([]map[string]string, 0, len(raw))
-		for _, obj := range raw {
-			m := make(map[string]string, len(obj))
-			for k, v := range obj {
-				if !headerSet[k] {
-					headerSet[k] = true
-					headers = append(headers, k)
-				}
-				if v != nil {
-					m[k] = fmt.Sprint(v)
-				}
-			}
-			rows = append(rows, m)
-		}
-		return headers, rows, nil
-	default:
-		return nil, nil, errors.New("format must be csv or json")
+// explain writes a problem in one line, with the names that people see.
+func (j *job) explain(e *httpapi.Error) string {
+	if len(e.Fields) == 0 {
+		return e.Message
 	}
-}
-
-func normalizeUUID(raw string) (string, bool) {
-	s := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), "-", ""))
-	if len(s) != 32 {
-		return "", false
-	}
-	for _, ch := range s {
-		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) {
-			return "", false
+	var parts []string
+	for _, name := range slices.Sorted(maps.Keys(e.Fields)) {
+		label := name
+		if f := j.t.Field(name); f != nil {
+			label = f.Label
 		}
+		parts = append(parts, label+": "+e.Fields[name])
 	}
-	return s, true
+	return strings.Join(parts, " ")
 }
