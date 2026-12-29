@@ -3,7 +3,7 @@
 import os
 import pytest
 from pysnc import ServiceNowClient
-from pysnc.exceptions import RequestException
+from pysnc.exceptions import RoleException
 
 
 def _client(email_env: str, token_env: str) -> ServiceNowClient:
@@ -102,7 +102,7 @@ def test_pysnc_enforces_access_rules_for_non_admin():
         denied = user.GlideRecord("x_device")
         denied.initialize()
         denied.tag = "PYSNC-ACL-DENIED"
-        with pytest.raises(RequestException):
+        with pytest.raises(RoleException):
             denied.insert()
     finally:
         for rid in (active_id, retired_id):
