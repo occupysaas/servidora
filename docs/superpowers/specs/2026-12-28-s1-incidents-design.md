@@ -13,9 +13,15 @@ what an incident is**.
 
 ### States
 
-`incident` inherits `state` (`1=Open, 2=In progress, 3=Done, 4=Cancelled`) from
-`task` so cross-task lists stay uniform, and adds `incident_state` with standard
-ITIL lifecycle values (default `1`):
+`incident` has its own choices for the field `state` that it inherits from
+`task`, as changes do. Programs also know the state as `incident_state`, which
+the documentation of the Table API shows. The two follow each other, and people
+see only `state`. The values 1, 6 and 7 are documented; the others are assumed.
+
+`active` is false for closed and cancelled incidents. Closing an incident by
+`active` alone sets the state to Closed, and opening it again to In progress.
+When and by whom an incident was resolved and closed is filled in, and emptied
+when it is opened again. All of this is data: lookups and save rules (T7).
 
 | Value | Label |
 |---|---|
@@ -24,7 +30,7 @@ ITIL lifecycle values (default `1`):
 | `3` | On hold |
 | `6` | Resolved |
 | `7` | Closed |
-| `8` | Canceled |
+| `8` | Cancelled |
 
 ### Priority table (Impact × Urgency → Priority)
 
@@ -44,10 +50,10 @@ lookup recalculates `priority` automatically inside the same transaction.
 
 ### Generic `field_lookups` engine primitive
 
-Instead of adding any incident-only code path, `0007_incident.sql` introduces a
+Instead of adding any incident-only code path, `0014_incident.sql` introduces a
 small generic `field_lookups` table (`table_id`, `match_values jsonb`,
 `target_field`, `target_value`, `position`) loaded by `tables.Catalog` and
-evaluated generically on any table's save in `internal/records/write.go`. Any
+evaluated generically on any table's save in `internal/records/derive.go`, in turns with the save rules, so that the history and the code that follows changes see what they set. Any
 future table (such as `change_request`, `problem`, or user-defined tables) can
 use the same mechanism without touching Go code.
 

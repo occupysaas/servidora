@@ -54,4 +54,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | H1 | Programs that count on ServiceNow's values for risk, type and result may need other ones. | The labels are the usual ones. X3 checks the values. |
 | H1 | If a group is deleted, it disappears from changes that were approved with it. | They can't start without a group. Make groups inactive, or set the change back to New. |
 | T7 | Save rules have no page. | Administrators set them through the API, and undo them in the administration log. |
-| T7 | A default from a save rule comes too late for a field that always needs a value. | Make the field optional and add a rule that requires it. |
+| T7 | On the pages, a field that always needs a value has to be filled in even if a save rule would do it. | Make the field optional and add a rule that requires it. |
+| T7 | Save rules don't count for tasks that the catalog makes, nor for other steps that Servidora takes by itself. | They count as soon as someone changes the task. |
+| S1 | The table that gives the priority for impact and urgency has no page and no API. | Choose the priority by hand, or add a save rule. |
+| S1 | People who aren't agents can't add anything to their incident after they reported it. | S5 brings comments. |

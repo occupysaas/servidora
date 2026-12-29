@@ -83,6 +83,25 @@ func TestSaveRulesLifecycleAndAccess(t *testing.T) {
 	}
 	equal(t, "history", old+" to "+now, "3 to 1")
 
+	// Only what comes out is in the history, not what was there in between.
+	ada.want(201, "POST", tablesPath, `{"name":"x_person","label":"Person","fields":[{"name":"name","label":"Name","type":"text","maxLength":50}]}`)
+	ada.want(200, "PUT", tablesPath+"/x_person/save-rules", `{"rules":[{"name":"Same","when":"update","action":"set","field":"name","value":"Fixed","active":true}]}`)
+	person := ada.want(201, "POST", nowPath+"x_person", `{"name":"Fixed"}`).at("result", "sys_id").(string)
+	ada.want(200, "PATCH", nowPath+"x_person/"+person, `{"name":"Other"}`)
+	var lines int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM record_history WHERE record_id = $1::uuid", person).Scan(&lines); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "nothing changed in the end", lines, 0)
+
+	// A rule can fill in a field that needs a value. Values are stored as in records.
+	ada.want(201, "POST", tablesPath, `{"name":"x_plan","label":"Plan","fields":[
+		{"name":"name","label":"Name","type":"text","maxLength":50,"mandatory":true},{"name":"day","label":"Day","type":"date","mandatory":true},{"name":"ok","label":"OK","type":"yes_no"}]}`)
+	ada.want(400, "PUT", tablesPath+"/x_plan/save-rules", `{"rules":[{"name":"Never empty","when":"both","action":"default","field":"ok","value":"true","active":true}]}`)
+	ada.want(200, "PUT", tablesPath+"/x_plan/save-rules", `{"rules":[{"name":"Day","when":"both","condition":"name=party","action":"default","field":"day","value":"2026-12-31T23:30:00-05:00","active":true}]}`)
+	equal(t, "day", ada.want(201, "POST", nowPath+"x_plan", `{"name":"party"}`).at("result", "day"), "2027-01-01")
+	ada.want(400, "POST", nowPath+"x_plan", `{"name":"work"}`)
+
 	// The rules count for records saved through a table above too.
 	other := ada.want(201, "POST", nowPath+"x_ticket", `{"short_description":"Other","severity":"low"}`).at("result", "sys_id").(string)
 	ada.want(400, "PATCH", nowPath+"task/"+other, `{"state":"3"}`)
@@ -93,7 +112,7 @@ func TestSaveRulesLifecycleAndAccess(t *testing.T) {
 	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM admin_log WHERE action = 'save_rules_changed'").Scan(&logged); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "log entries", logged, 2)
+	equal(t, "log entries", logged, 4)
 
 	// Approvals decide who can do what, too.
 	ada.want(400, "PUT", tablesPath+"/sysapproval_approver/save-rules", `{"rules":[{"name":"Approve","when":"create","action":"set","field":"state","value":"approved","active":true}]}`)

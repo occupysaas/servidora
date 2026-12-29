@@ -29,16 +29,20 @@ type derived struct {
 	now map[*tables.Field]*string // what is there, as far as it is known
 }
 
+// different is a field that Servidora changed by itself.
+type different struct {
+	field    *tables.Field
+	old, now *string
+}
+
 // derive does what the lookups and save rules of a record's table say, after
-// someone saved it, and returns the names of the fields that it changed. The
-// person needn't be allowed to change or read them: administrators made the
-// rules. changed are the fields that got a value, and given are those of them
-// that the person chose, which lookups leave alone.
-func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, version int, isNew bool, changed, given []string, p access.Person) ([]string, error) {
+// someone saved it, and returns what is different then. The person needn't be
+// allowed to change or read those fields: administrators made the rules. changed
+// are the fields that got a value, and given are those of them that the person
+// chose, which lookups leave alone.
+func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, isNew bool, changed, given []string, p access.Person) ([]different, error) {
 	top := t.Chain()[0]
-	if !slices.ContainsFunc(c.Tables, func(o *tables.Table) bool {
-		return len(o.SaveRules)+len(o.Lookups) > 0 && o.Chain()[0] == top
-	}) {
+	if !slices.ContainsFunc(c.Tables, func(o *tables.Table) bool { return len(o.SaveRules)+len(o.Lookups) > 0 && o.Chain()[0] == top }) {
 		return nil, nil
 	}
 	var class int
@@ -59,9 +63,9 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			if r.Action == tables.ActionRequire {
 				continue
 			}
-			if different, err := d.fill(r); err != nil {
+			if other, err := d.fill(r); err != nil {
 				return nil, err
-			} else if different {
+			} else if other {
 				changed = append(changed, r.Field)
 			}
 		}
@@ -69,15 +73,17 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	// Only now, because a rule can also fill in what another one needs.
 	missing := map[string]string{}
 	for _, r := range rules {
-		if r.Action != tables.ActionRequire {
+		f := d.own.Field(r.Field)
+		if r.Action == tables.ActionRequire {
+			if yes, err := d.fits(r.Condition); err != nil {
+				return nil, err
+			} else if !yes {
+				continue
+			}
+		} else if !f.Mandatory {
 			continue
 		}
-		if yes, err := d.fits(r.Condition); err != nil {
-			return nil, err
-		} else if !yes {
-			continue
-		}
-		if value, err := d.value(d.own.Field(r.Field)); err != nil {
+		if value, err := d.value(f); err != nil {
 			return nil, err
 		} else if value == nil || *value == "" {
 			missing[r.Field] = "Enter a value."
@@ -86,20 +92,14 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	if len(missing) > 0 {
 		return nil, httpapi.Invalid(missing)
 	}
-	var all []string
+	var all []different
 	for _, f := range slices.SortedFunc(maps.Keys(d.was), func(a, b *tables.Field) int { return a.ID - b.ID }) {
 		now, err := d.value(f)
 		if err != nil {
 			return nil, err
 		}
-		if same(d.was[f], now) {
-			continue
-		}
-		all = append(all, f.Name)
-		if !isNew {
-			if err := remember(ctx, tx, id, version, f, d.was[f], now, p.Email); err != nil {
-				return nil, err
-			}
+		if !same(d.was[f], now) {
+			all = append(all, different{f, d.was[f], now})
 		}
 	}
 	return all, nil
@@ -119,7 +119,7 @@ func (d *derived) look(lookups []tables.Lookup, changed, given []string) error {
 	}
 	for _, l := range lookups {
 		f := d.own.Field(l.Target)
-		if decided[l.Target] || f.Type == tables.Choice && !hasChoice(f, l.Value) {
+		if decided[l.Target] || f.Type == tables.Choice && (!hasChoice(f, l.Value) || inactive(f, l.Value)) {
 			continue
 		}
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(l.Match)), func(name string) bool { return touched[name] }) {
@@ -150,8 +150,8 @@ func (d *derived) look(lookups []tables.Lookup, changed, given []string) error {
 // another one.
 func (d *derived) fill(r tables.SaveRule) (bool, error) {
 	f, value := d.own.Field(r.Field), r.Value
-	if f.Type == tables.Choice && value != "" && !hasChoice(f, value) {
-		return false, nil // the table has other choices than the one with the rule
+	if f.Type == tables.Choice && value != "" && (!hasChoice(f, value) || inactive(f, value)) {
+		return false, nil // the table has other choices than the one with the rule, or no longer offers it
 	}
 	if yes, err := d.fits(r.Condition); err != nil || !yes {
 		return false, err

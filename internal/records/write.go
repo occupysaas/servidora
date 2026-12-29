@@ -29,6 +29,11 @@ type change struct {
 	sets    []set
 	entries []set    // for journals
 	given   []string // fields of a new record for which the request has a value
+	// awaited are fields that need a value and get one from a save rule.
+	awaited map[string]string
+	// own is a step that Servidora takes by itself. Save rules are for people and
+	// programs, and would get in the way of what the step belongs to.
+	own bool
 }
 
 type set struct {
@@ -50,7 +55,7 @@ func (s set) sql(placeholder string) string {
 // those only the server changes.
 func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool, p access.Person) (change, error) {
 	var ch change
-	wrong, forbidden := map[string]string{}, map[string]string{}
+	wrong, forbidden, awaited := map[string]string{}, map[string]string{}, map[string]string{}
 	for _, f := range t.All() {
 		sent, ok := body[f.Name]
 		if !ok && !isNew {
@@ -93,6 +98,8 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 		if s == "" {
 			switch {
 			case f.Type == tables.Journal && !isNew:
+			case f.Mandatory && isNew && t.Fills(f.Name):
+				awaited[f.Name] = "Enter a value."
 			case f.Mandatory:
 				wrong[f.Name] = "Enter a value."
 			case f.Type == tables.Journal || isNew:
@@ -146,6 +153,7 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 	if len(wrong) > 0 {
 		return ch, httpapi.Invalid(wrong)
 	}
+	ch.awaited = awaited
 	return ch, nil
 }
 
@@ -280,19 +288,23 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 	return s, "", nil
 }
 
-// CheckValue says what is wrong with a value for a field, if anything is.
-func CheckValue(f *tables.Field, value string) string {
-	value, wrong := check(f, value)
-	if wrong == "" && inactive(f, value) {
-		return "This choice is no longer offered."
+// CheckValue returns a value for a field the way it is stored, or says what is
+// wrong with it.
+func CheckValue(f *tables.Field, value string) (stored, wrong string) {
+	stored, wrong = check(f, value)
+	if wrong == "" && inactive(f, stored) {
+		wrong = "This choice is no longer offered."
 	}
-	return wrong
+	return stored, wrong
 }
 
 // insert adds a record. It returns its ID and the fields that have a value.
 func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (id string, fields []string, err error) {
 	if err := fits(t, ch); err != nil {
 		return "", nil, err
+	}
+	if ch.own && len(ch.awaited) > 0 {
+		return "", nil, httpapi.Invalid(ch.awaited)
 	}
 	if err := reachable(ctx, tx, c, ch, p); err != nil {
 		return "", nil, err
@@ -321,11 +333,17 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			fields = append(fields, s.field.Name)
 		}
 	}
-	more, err := derive(ctx, tx, c, t, id, 0, true, fields, ch.given, p)
-	if err != nil {
-		return "", nil, err
+	if !ch.own {
+		more, err := derive(ctx, tx, c, t, id, true, fields, ch.given, p)
+		if err != nil {
+			return "", nil, err
+		}
+		for _, d := range more {
+			if !slices.Contains(fields, d.field.Name) {
+				fields = append(fields, d.field.Name)
+			}
+		}
 	}
-	fields = append(fields, more...)
 	// The conditions of a rule are about the record as it would be.
 	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
 		return "", nil, errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
@@ -383,11 +401,11 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		after = append(after, column{sql: s.sql(fmt.Sprintf("$%d", len(args))), kind: s.field.Type}.value()+"::text")
 		compare = append(compare, fieldSQL(s.field, "a")+" IS DISTINCT FROM "+s.sql(fmt.Sprintf("$%d", len(args))))
 	}
-	different := make([]bool, len(compare))
+	unlike := make([]bool, len(compare))
 	var old, now []*string // the values as text, for the history
 	if len(compare) > 0 {
 		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"], ARRAY["+strings.Join(before, ", ")+"], ARRAY["+strings.Join(after, ", ")+
-			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different, &old, &now)
+			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&unlike, &old, &now)
 		if err != nil {
 			return nil, explain(err, t)
 		}
@@ -396,7 +414,7 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	for i, s := range ch.sets {
 		// If the person can't read the field, a record that stays as it is would
 		// tell them that they guessed its value.
-		if !different[i] && p.Field(s.field, tables.Read) {
+		if !unlike[i] && p.Field(s.field, tables.Read) {
 			continue
 		}
 		if !p.Field(s.field, tables.Write) {
@@ -450,11 +468,32 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			return nil, explain(err, level)
 		}
 	}
+	// Save rules can change what the person sent, so only what comes out counts.
+	var results []different
 	for i, s := range ch.sets {
-		if different[i] {
-			if err := remember(ctx, tx, id, version, s.field, old[i], now[i], who); err != nil {
-				return nil, err
+		if unlike[i] {
+			results = append(results, different{s.field, old[i], now[i]})
+		}
+	}
+	if !ch.own {
+		more, err := derive(ctx, tx, c, t, id, false, fields, fields, p)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range more {
+			if at := slices.IndexFunc(results, func(r different) bool { return r.field.ID == d.field.ID }); at >= 0 {
+				results[at].now = d.now
+			} else {
+				results = append(results, d)
+				fields = append(fields, d.field.Name)
 			}
+		}
+	}
+	for _, r := range results {
+		if same(r.old, r.now) {
+			fields = slices.DeleteFunc(fields, func(name string) bool { return name == r.field.Name })
+		} else if err := remember(ctx, tx, id, version, r.field, r.old, r.now, who); err != nil {
+			return nil, err
 		}
 	}
 	if len(changed.sets) > 0 && t.Protected() {
@@ -476,11 +515,7 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			}
 		}
 	}
-	more, err := derive(ctx, tx, c, t, id, version, false, fields, fields, p)
-	if err != nil {
-		return nil, err
-	}
-	return append(fields, more...), write(ctx, tx, id, ch.entries, who)
+	return fields, write(ctx, tx, id, ch.entries, who)
 }
 
 func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string) error {
