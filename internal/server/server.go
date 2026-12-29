@@ -83,7 +83,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	answers.Settled, answers.Describe = asked.Settled, asked.Describe
-	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, access.Person) error{
+	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
 		"task": asked.Changed, "sysapproval_approver": answers.Changed,
 	}}
 	data.Routes(mux)

@@ -311,7 +311,7 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, c *tables.Catalog, roun
 }
 
 // Changed goes on after an administrator changed an approval as a record.
-func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, p access.Person) error {
+func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, _ bool, p access.Person) error {
 	if !slices.Contains(fields, "state") {
 		return nil
 	}

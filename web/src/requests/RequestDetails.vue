@@ -15,6 +15,10 @@ const { t } = useI18n()
 const { show, moment } = useFields()
 const request = ref<Request>()
 const missing = ref(false)
+const shown = ref(new Set<string>())
+function toggle(id: string) {
+  if (!shown.value.delete(id)) shown.value.add(id)
+}
 const problem = ref('')
 async function load() {
   const { id } = props
@@ -24,6 +28,8 @@ async function load() {
   const { data, error, status } = await getRequest(id)
   if (props.id !== id) return
   request.value = data
+  // Many at once would be long to scroll through and slow to draw.
+  shown.value = new Set(data && data.items.length <= 5 ? data.items.map((i) => i.id) : data?.items.filter((i) => i.id === id || i.tasks.some((x) => x.id === id)).map((i) => i.id))
   if (data) emit('loaded', data)
   missing.value = status === 404
   problem.value = data ? '' : error?.message ?? t('error.text')
@@ -45,7 +51,8 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       <div><dt class="text-muted">{{ t('request.at') }}</dt><dd>{{ moment(request.openedAt) }}</dd></div>
     </dl>
     <section v-for="item in request.items" :key="item.id" class="mb-6 rounded border border-hair p-4">
-      <h3 class="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-lg font-bold wrap-anywhere"><bdi>{{ item.name }}</bdi><span class="text-base font-normal text-muted"><bdi>{{ item.number }}</bdi>, <bdi>{{ item.state }}</bdi></span></h3>
+      <h3 class="mb-3 flex flex-wrap items-baseline justify-between gap-2 text-lg font-bold wrap-anywhere"><button v-if="request.items.length > 5" type="button" class="min-h-6 cursor-pointer text-start underline hover:text-accent" :aria-expanded="shown.has(item.id)" @click="toggle(item.id)"><bdi>{{ item.name }}</bdi></button><bdi v-else>{{ item.name }}</bdi><span class="text-base font-normal text-muted"><bdi>{{ item.number }}</bdi>, <bdi>{{ item.state }}</bdi></span></h3>
+      <template v-if="shown.has(item.id)">
       <dl v-if="item.answers.length" class="mb-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
         <div v-for="a in item.answers" :key="a.name" class="min-w-0"><dt class="text-muted"><bdi>{{ a.label }}</bdi></dt><dd class="wrap-anywhere whitespace-pre-wrap" dir="auto">{{ said(a) }}</dd></div>
       </dl>
@@ -57,6 +64,7 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
         </li>
         <li v-for="(text, i) in item.upcoming" :key="i" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 text-muted wrap-anywhere"><bdi>{{ text }}</bdi><span>{{ t('request.later') }}</span></li>
       </ol>
+      </template>
     </section>
   </template>
 </template>

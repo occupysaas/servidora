@@ -119,6 +119,41 @@ func TestCancelledRequests(t *testing.T) {
 	mei.want(404, "GET", requestsPath+"/"+second, "")
 }
 
+func TestRequestsByHand(t *testing.T) {
+	t.Parallel()
+	_, ada, mei, laptop, _ := shelf(t)
+	send := `{"items":[{"item":"` + laptop + `","answers":{"why":"x"}}]}`
+	id := mei.want(201, "POST", requestsPath, send).at("id").(string)
+	other := mei.want(201, "POST", requestsPath, send).at("id").(string)
+	item := ada.want(200, "GET", requestsPath+"/"+id, "").at("items", 0, "id").(string)
+	there := ada.want(200, "GET", requestsPath+"/"+other, "").at("items", 0, "id").(string)
+	finish := func(state string) string {
+		tasks := ada.want(200, "GET", requestsPath+"/"+id, "").at("items", 0, "tasks").([]any)
+		task := tasks[len(tasks)-1].(map[string]any)["id"].(string)
+		ada.want(200, "PATCH", nowPath+"sc_task/"+task, `{"state":"`+state+`"}`)
+		return task
+	}
+	finish("4")
+	last := finish("3")
+	equal(t, "done", mei.tale(id), "Done; Laptop Done: Order it=Cancelled Hand it over=Done []")
+	ada.want(200, "PATCH", nowPath+"sc_task/"+last, `{"state":"4"}`)
+	equal(t, "it wasn't done after all", mei.tale(id), "Cancelled; Laptop Cancelled: Order it=Cancelled Hand it over=Cancelled []")
+
+	// Tasks don't move, and only the catalog counts steps.
+	ada.want(409, "PATCH", nowPath+"sc_task/"+last, `{"request_item":"`+there+`"}`)
+	ada.want(409, "PATCH", nowPath+"sc_task/"+last, `{"step":"3000000000"}`)
+	ada.want(409, "POST", nowPath+"sc_task", `{"request_item":"`+item+`","step":"1"}`)
+	ada.want(409, "PATCH", nowPath+"sc_req_item/"+item, `{"request":"`+other+`"}`)
+
+	// One more task opens everything again.
+	more := ada.add("sc_task", `{"short_description":"Repair it","request_item":"`+item+`"}`)
+	equal(t, "open again", mei.tale(id), "In progress; Laptop In progress: Order it=Cancelled Hand it over=Cancelled Repair it=Open []")
+	ada.want(200, "PATCH", nowPath+"task/"+more, `{"state":"3"}`)
+	equal(t, "repaired", mei.tale(id), "Done; Laptop Done: Order it=Cancelled Hand it over=Cancelled Repair it=Done []")
+	closed := ada.add("sc_task", `{"short_description":"Noted","request_item":"`+item+`","state":"3"}`)
+	equal(t, "closed from the start", ada.want(200, "GET", nowPath+"sc_task/"+closed, "").at("result", "active"), "false")
+}
+
 func TestWrongRequests(t *testing.T) {
 	t.Parallel()
 	s, ada, mei, laptop, _ := shelf(t)
