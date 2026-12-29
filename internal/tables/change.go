@@ -20,9 +20,12 @@ import (
 
 // Limits. docs/superpowers/specs/2026-12-28-t1-tables-fields-design.md says why.
 const (
-	maxTables   = 1000
-	maxFields   = 400
-	maxChoices  = 1000
+	maxTables  = 1000
+	maxFields  = 400
+	maxChoices = 1000
+	// For all tables together, because every server keeps them in memory.
+	allFields   = 20_000
+	allChoices  = 100_000
 	maxName     = 80
 	maxLabel    = 100
 	maxValue    = 100
@@ -43,7 +46,7 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 	if len(wrong) > 0 {
 		return nil, httpapi.Invalid(wrong)
 	}
-	return s.change(ctx, t.Name, func(tx pgx.Tx, c *Catalog) error {
+	return s.change(ctx, t.Name, func(tx *edit, c *Catalog) error {
 		if c.Table(t.Name) != nil {
 			return httpapi.Invalid(map[string]string{"name": "Another table has this name."})
 		}
@@ -83,7 +86,7 @@ func (s *Service) Relabel(ctx context.Context, table, label string) (*Table, err
 	if checkLabel(wrong, label); len(wrong) > 0 {
 		return nil, httpapi.Invalid(wrong)
 	}
-	return s.change(ctx, table, func(tx pgx.Tx, c *Catalog) error {
+	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
@@ -95,7 +98,7 @@ func (s *Service) Relabel(ctx context.Context, table, label string) (*Table, err
 
 // AddField adds a field to a table that may have records already.
 func (s *Service) AddField(ctx context.Context, table string, f Field) (*Table, error) {
-	return s.change(ctx, table, func(tx pgx.Tx, c *Catalog) error {
+	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
@@ -115,7 +118,7 @@ type FieldChange struct {
 // ChangeField changes a field. Its name and type stay, because programs and
 // records rely on them.
 func (s *Service) ChangeField(ctx context.Context, table, field string, change FieldChange) (*Table, error) {
-	return s.change(ctx, table, func(tx pgx.Tx, c *Catalog) error {
+	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
@@ -167,12 +170,12 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 		}
 		if f.MaxLength > old.MaxLength {
 			// Longer needs no look at the records.
-			if _, err := tx.Exec(ctx, fmt.Sprintf("ALTER TABLE %s ALTER %s TYPE varchar(%d)", t.SQL(), f.Column(), f.MaxLength)); err != nil {
+			if err := tx.alter(ctx, fmt.Sprintf("ALTER TABLE %s ALTER %s TYPE varchar(%d)", t.SQL(), f.Column(), f.MaxLength)); err != nil {
 				return err
 			}
 		}
 		if change.Choices != nil {
-			return saveChoices(ctx, tx, f)
+			return saveChoices(ctx, tx, c, old, f)
 		}
 		return nil
 	})
@@ -187,7 +190,7 @@ var (
 
 // change runs one change to the catalog and returns the table called name as it
 // is afterwards. Changes run one after another.
-func (s *Service) change(ctx context.Context, name string, do func(pgx.Tx, *Catalog) error) (*Table, error) {
+func (s *Service) change(ctx context.Context, name string, do func(*edit, *Catalog) error) (*Table, error) {
 	err := s.alone(ctx, func(conn *pgxpool.Conn) error {
 		if err := changeOnce(ctx, conn, do); err != nil {
 			return err
@@ -209,26 +212,47 @@ func (s *Service) change(ctx context.Context, name string, do func(pgx.Tx, *Cata
 	return c.Table(name), nil
 }
 
+// patience is how long one try waits for busy tables, all of them together.
+// Meanwhile it may hold up people who save records in the ones it got already.
+const patience = time.Second
+
+// edit is the transaction of one try.
+type edit struct {
+	pgx.Tx
+	end time.Time
+}
+
+// alter runs statements that each may wait for a busy table.
+func (e *edit) alter(ctx context.Context, statements ...string) error {
+	for _, sql := range statements {
+		left := max(time.Until(e.end).Milliseconds(), 1)
+		if _, err := e.Exec(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", left)); err != nil {
+			return err
+		}
+		if _, err := e.Exec(ctx, sql); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // changeOnce gives up on a busy table after a second and tries again, so that
 // nobody's save waits longer than that.
-func changeOnce(ctx context.Context, conn *pgxpool.Conn, do func(pgx.Tx, *Catalog) error) error {
+func changeOnce(ctx context.Context, conn *pgxpool.Conn, do func(*edit, *Catalog) error) error {
 	for try := 1; ; try++ {
 		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '1s'"); err != nil {
-				return err
-			}
 			c, err := read(ctx, tx)
 			if err != nil {
 				return err
 			}
-			if err := do(tx, c); err != nil {
+			if err := do(&edit{Tx: tx, end: time.Now().Add(patience)}, c); err != nil {
 				return err
 			}
 			_, err = tx.Exec(ctx, "UPDATE tables_revision SET revision = revision + 1")
 			return err
 		})
 		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code != "55P03" {
+		if !errors.As(err, &pg) || pg.Code != "55P03" && pg.Code != "40P01" {
 			return err
 		}
 		if try == 5 {
@@ -242,7 +266,7 @@ func changeOnce(ctx context.Context, conn *pgxpool.Conn, do func(pgx.Tx, *Catalo
 	}
 }
 
-func addField(ctx context.Context, tx pgx.Tx, c *Catalog, t *Table, f Field) error {
+func addField(ctx context.Context, tx *edit, c *Catalog, t *Table, f Field) error {
 	f.Label = strings.TrimSpace(f.Label)
 	column, err := checkField(c, t, &f)
 	if err != nil {
@@ -250,6 +274,13 @@ func addField(ctx context.Context, tx pgx.Tx, c *Catalog, t *Table, f Field) err
 	}
 	if len(t.Fields) >= maxFields {
 		return httpapi.Fail(http.StatusConflict, fmt.Sprintf("A table can't have more than %d fields.", maxFields))
+	}
+	fields := 0
+	for _, t := range c.byName {
+		fields += len(t.Fields)
+	}
+	if fields >= allFields {
+		return httpapi.Fail(http.StatusConflict, fmt.Sprintf("All tables together can't have more than %d fields.", allFields))
 	}
 	var length, decimals, target *int
 	switch f.Type {
@@ -265,13 +296,23 @@ func addField(ctx context.Context, tx pgx.Tx, c *Catalog, t *Table, f Field) err
 	if err != nil {
 		return err
 	}
-	if column != "" {
-		if _, err := tx.Exec(ctx, "ALTER TABLE "+t.SQL()+" ADD "+f.Column()+" "+column); err != nil {
+	if f.Type == Reference {
+		// Adding the field takes this lock too, but then it would wait for two
+		// tables in one statement.
+		if err := tx.alter(ctx, "LOCK TABLE "+c.Table(f.Table).SQL()+" IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 			return err
 		}
 	}
+	if column != "" {
+		if err := tx.alter(ctx, "ALTER TABLE "+t.SQL()+" ADD "+f.Column()+" "+column); err != nil {
+			return err
+		}
+	}
+	if err := saveChoices(ctx, tx, c, &Field{}, f); err != nil {
+		return err
+	}
 	t.Fields = append(t.Fields, f)
-	return saveChoices(ctx, tx, f)
+	return nil
 }
 
 // checkField fills in what f leaves out, and returns the type of its column.
@@ -391,7 +432,17 @@ func has(choices []Option, value string) bool {
 	return false
 }
 
-func saveChoices(ctx context.Context, tx pgx.Tx, f Field) error {
+// saveChoices replaces the choices of old, which c still has, with those of f.
+func saveChoices(ctx context.Context, tx *edit, c *Catalog, old *Field, f Field) error {
+	all := len(f.Choices) - len(old.Choices)
+	for _, t := range c.byName {
+		for i := range t.Fields {
+			all += len(t.Fields[i].Choices)
+		}
+	}
+	if len(f.Choices) > len(old.Choices) && all > allChoices {
+		return httpapi.Fail(http.StatusConflict, fmt.Sprintf("All fields together can't have more than %d choices.", allChoices))
+	}
 	batch := &pgx.Batch{}
 	batch.Queue("DELETE FROM field_choices WHERE field_id = $1", f.ID)
 	for i, o := range f.Choices {

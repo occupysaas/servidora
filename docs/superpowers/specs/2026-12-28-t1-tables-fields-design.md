@@ -19,7 +19,10 @@ fields are rows in a catalog, and each has a real table or column named after it
   its revision number, which each change raises.
 - **Nothing is ever taken away.** So a request can go on with the catalog it started with.
 - **Changes run one after another,** each in one transaction for the catalog and the table.
-  A change that waits a second for a busy table gives up, and tries five times in all.
+  A change that waits a second for busy tables gives up, and tries five times in all.
+- **A change also builds the index it needs,** and the next change waits for that. This takes
+  well under a second for a million records. With many millions, other changes to tables may
+  be asked to try again. Saving records goes on.
 - **Whoever waits for a change asks again every 50 ms,** and doesn't wait in the database.
   Building an index waits for all who wait there, so the first version could block itself.
   `TestChangesAtOnce` found that.
@@ -46,6 +49,7 @@ become mandatory while older records lack it.
 | What | Limit | Why |
 |---|---|---|
 | Tables | 1,000 | Each server keeps the whole catalog in memory. |
+| Fields and choices of all tables | 20,000 and 100,000 | The same. |
 | Fields of a table | 400 | PostgreSQL allows 1,600 columns, but a row's fixed part must fit in 8 KB: 400 long texts take 18 bytes each there. |
 | Name | 80 characters | Long enough for imported names, short enough for a list. |
 | Label, choice | 100 characters | They must fit in a form. |

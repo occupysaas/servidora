@@ -2,6 +2,7 @@ package tables
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -98,15 +99,17 @@ func addIndexes(ctx context.Context, conn *pgxpool.Conn) error {
 			_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		}
 	}()
+	var failed []error // one busy table doesn't stop the others
 	for _, i := range todo {
 		if i.Broken {
 			if _, err := conn.Exec(ctx, fmt.Sprintf("DROP INDEX CONCURRENTLY records.i%d", i.Field)); err != nil {
-				return err
+				failed = append(failed, err)
+				continue
 			}
 		}
 		if _, err := conn.Exec(ctx, fmt.Sprintf("CREATE INDEX CONCURRENTLY i%d ON records.t%d (f%d)", i.Field, i.Table, i.Field)); err != nil {
-			return err
+			failed = append(failed, err)
 		}
 	}
-	return nil
+	return errors.Join(failed...)
 }

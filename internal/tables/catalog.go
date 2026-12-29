@@ -4,6 +4,7 @@ package tables
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 
@@ -82,6 +83,35 @@ type Catalog struct {
 	byName   map[string]*Table
 }
 
+// UnmarshalJSON tells a length of 0, which is wrong, from none.
+func (f *Field) UnmarshalJSON(data []byte) error {
+	type plain Field
+	in := struct {
+		*plain
+		MaxLength *int `json:"maxLength"`
+	}{plain: (*plain)(f)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if in.MaxLength != nil {
+		if f.MaxLength = *in.MaxLength; f.MaxLength == 0 {
+			f.MaxLength = -1
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON makes a choice active unless it says otherwise.
+func (o *Option) UnmarshalJSON(data []byte) error {
+	type plain Option
+	in := plain{Active: true}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	*o = Option(in)
+	return nil
+}
+
 // Table finds a table by name. It is nil if there is none.
 func (c *Catalog) Table(name string) *Table { return c.byName[name] }
 
@@ -89,7 +119,7 @@ func (c *Catalog) Table(name string) *Table { return c.byName[name] }
 type Service struct {
 	DB *pgxpool.Pool
 
-	mu    sync.Mutex
+	mu    sync.Mutex // held while the catalog is read, so that only one request does
 	known *Catalog
 }
 
@@ -102,10 +132,9 @@ func (s *Service) Load(ctx context.Context) (*Catalog, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	known := s.known
-	s.mu.Unlock()
-	if known != nil && known.revision >= revision {
-		return known, nil
+	defer s.mu.Unlock()
+	if s.known != nil && s.known.revision >= revision {
+		return s.known, nil
 	}
 	var c *Catalog
 	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) (err error) {
@@ -115,11 +144,7 @@ func (s *Service) Load(ctx context.Context) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.known == nil || s.known.revision < c.revision {
-		s.known = c
-	}
+	s.known = c
 	return c, nil
 }
 

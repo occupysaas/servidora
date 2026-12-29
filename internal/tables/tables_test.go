@@ -2,6 +2,7 @@ package tables
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -240,7 +241,14 @@ func TestReferences(t *testing.T) {
 	}
 	// An index that a server didn't finish is made again.
 	index := fmt.Sprintf("records.i%d", f.ID)
-	s.exec(t, "UPDATE pg_index SET indisvalid = false WHERE indexrelid = $1::regclass", index)
+	s.exec(t, "INSERT INTO "+made.SQL()+who+") VALUES ($1, 'c', 'c')", made.ID)
+	s.exec(t, "DROP INDEX "+index)
+	if _, err := s.DB.Exec(t.Context(), fmt.Sprintf("CREATE UNIQUE INDEX CONCURRENTLY i%d ON %s (class)", f.ID, made.SQL())); err == nil {
+		t.Fatal("two records with the same class got a unique index")
+	}
+	if valid := s.scan(t, "SELECT indisvalid::text FROM pg_index WHERE indexrelid = $1::regclass", index); valid != "false" {
+		t.Fatalf("the half built index is valid: %s", valid)
+	}
 	if err := s.AddIndexes(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +282,11 @@ func TestBusyTable(t *testing.T) {
 	// Until the change waits for the table, and then until it has given up once.
 	for _, want := range []string{"1", "0"} {
 		for s.scan(t, "SELECT count(*)::text FROM pg_locks WHERE NOT granted AND relation = $1::regclass", made.SQL()) != want {
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case err := <-done:
+				t.Fatalf("the change ended early with %v", err)
+			case <-time.After(10 * time.Millisecond):
+			}
 		}
 	}
 	if err := report.Rollback(t.Context()); err != nil {
@@ -282,5 +294,42 @@ func TestBusyTable(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Errorf("the change ended with %v", err)
+	}
+}
+
+// A new table with many references waits a second for all of them, not for each.
+func TestPatience(t *testing.T) {
+	t.Parallel()
+	s := newService(t)
+	made := must(t)(s.Create(t.Context(), Table{Name: "thing", Label: "Thing"}))
+	err := pgx.BeginFunc(t.Context(), s.DB, func(tx pgx.Tx) error {
+		e := &edit{Tx: tx, end: time.Now().Add(-time.Second)}
+		if err := e.alter(t.Context(), "LOCK TABLE "+made.SQL()); err != nil {
+			return err // nobody else has it, so there is nothing to wait for
+		}
+		var left string
+		err := tx.QueryRow(t.Context(), "SHOW lock_timeout").Scan(&left)
+		if left != "1ms" {
+			t.Errorf("after its time is up, a try waits %s more", left)
+		}
+		return err
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+func TestReadingJSON(t *testing.T) {
+	t.Parallel()
+	var f Field
+	if err := json.Unmarshal([]byte(`{"name":"a","type":"choice","maxLength":0,"choices":[{"value":"x","label":"X"},{"value":"y","label":"Y","active":false}]}`), &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Name != "a" || f.MaxLength != -1 || !f.Choices[0].Active || f.Choices[1].Active {
+		t.Errorf("got %+v", f)
+	}
+	f = Field{}
+	if err := json.Unmarshal([]byte(`{"name":"a","maxLength":7}`), &f); err != nil || f.MaxLength != 7 {
+		t.Errorf("got %+v, %v", f, err)
 	}
 }
