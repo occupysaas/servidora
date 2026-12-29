@@ -7860,10 +7860,15 @@
                   "internal": {
                     "type": "boolean",
                     "description": "Who sees it: only agents, in work_notes (true), or the callers too, in comments (false)."
+                  },
+                  "workaround": {
+                    "type": "string",
+                    "description": "The text as the person read it. If the problem has another one now, nothing is posted."
                   }
                 },
                 "required": [
-                  "internal"
+                  "internal",
+                  "workaround"
                 ]
               }
             }
@@ -7891,6 +7896,16 @@
           },
           "400": {
             "description": "The problem has no workaround or the request body is invalid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The problem has another workaround now.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11494,7 +11509,7 @@
           "state",
           "stateValue",
           "knownError",
-          "hasWorkaround",
+          "workaround",
           "write",
           "next",
           "incidents",
@@ -11516,8 +11531,9 @@
           "knownError": {
             "type": "boolean"
           },
-          "hasWorkaround": {
-            "type": "boolean"
+          "workaround": {
+            "type": "string",
+            "description": "Empty also if the person may not read it."
           },
           "write": {
             "type": "boolean"

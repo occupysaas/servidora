@@ -623,7 +623,17 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 		}
 		return err
 	}
-	for _, table := range []string{"journal_entries", "record_history", "record_attachments"} {
+	// An imported record of another table can have the same ID.
+	var classes []int
+	for _, other := range c.Tables {
+		if other.Chain()[0] == top {
+			classes = append(classes, other.ID)
+		}
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM record_attachments WHERE record_id = ANY($1::text[]::uuid[]) AND table_id = ANY($2)", ids, classes); err != nil {
+		return err
+	}
+	for _, table := range []string{"journal_entries", "record_history"} {
 		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[])", ids); err != nil {
 			return err
 		}

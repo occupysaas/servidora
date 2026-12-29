@@ -108,10 +108,13 @@ async function submitShare() {
   if (shareBusy.value) return
   shareBusy.value = true
   shareError.value = ''
-  const { data: result, error } = await shareWorkaround(props.id, shareInternal.value === 'true')
+  const { data: result, error, status } = await shareWorkaround(props.id, shareInternal.value === 'true', data.value!.workaround)
   shareBusy.value = false
   if (!result) {
     shareError.value = error?.message ?? t('error.connection')
+    // Shows the new text, so that it can be read before trying again.
+    const now = status === 409 ? await getProblem(props.id) : undefined
+    if (now?.data) data.value = now.data
     return
   }
   sharing.value = false
@@ -157,7 +160,7 @@ async function addLinked(kind: 'incident' | 'change_request') {
       <template v-if="data.write">
         <AppButton v-for="(step, i) in data.next" :key="step.state" :variant="i === 0 && !isReopen(data.stateValue, step.state) ? 'primary' : 'secondary'" :aria-busy="busy" @click="choose(step)">{{ stepLabel(step) }}</AppButton>
         <AppButton v-if="form.fields.find((f) => f.name === 'known_error')?.write" :aria-busy="busy" @click="toggleKnownError">{{ t(data.knownError ? 'problem.unmarkKnownError' : 'problem.markKnownError') }}</AppButton>
-        <AppButton v-if="data.hasWorkaround && data.openIncidents > 0" @click="sharing = true">{{ t('problem.shareSubmit') }}</AppButton>
+        <AppButton v-if="data.workaround && data.openIncidents > 0" @click="sharing = true">{{ t('problem.shareSubmit') }}</AppButton>
       </template>
     </div>
     <div role="alert"><p v-if="failure && !resolving" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
@@ -210,6 +213,7 @@ async function addLinked(kind: 'incident' | 'change_request') {
 
     <AppDialog v-model:open="sharing" :busy="shareBusy" :title="t('problem.shareQuestion')">
       <p class="mb-3 text-muted">{{ t('problem.shareText', { count: data.openIncidents }) }}</p>
+      <p class="mb-3 rounded border border-hair p-3 wrap-anywhere whitespace-pre-wrap" dir="auto">{{ data.workaround }}</p>
       <form :id="shareFormId" novalidate @submit.prevent="submitShare">
         <FormField :label="t('problem.shareAudience')"><SelectInput v-model="shareInternal" :options="audiences" /></FormField>
         <div role="alert"><p v-if="shareError" class="mt-2 font-bold text-accent">{{ shareError }}</p></div>
