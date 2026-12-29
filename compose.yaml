@@ -1,0 +1,88 @@
+# Servidora and its database. Start it with `docker compose up`, then open
+# http://127.0.0.1:8080. README.md says how to add an account.
+name: servidora
+
+services:
+  servidora:
+    # In a copy of the repository this is built, unless SERVIDORA_VERSION names a
+    # release.
+    image: ghcr.io/occupysaas/servidora:${SERVIDORA_VERSION:-dev}
+    build: .
+    restart: unless-stopped
+    # It writes no files and needs no rights.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [&locked "no-new-privileges:true"]
+    # Finishes requests, and an email that is being sent.
+    stop_grace_period: 50s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SERVIDORA_DATABASE_URL: postgres://servidora@db/servidora?passfile=/run/database-password/pgpass
+      SERVIDORA_URL: ${SERVIDORA_URL:-}
+      # Networks of proxies in front of Servidora.
+      SERVIDORA_PROXIES: ${SERVIDORA_PROXIES:-}
+      # Sign-in with an OpenID Connect provider. It also needs SERVIDORA_URL.
+      SERVIDORA_OIDC_ISSUER: ${SERVIDORA_OIDC_ISSUER:-}
+      SERVIDORA_OIDC_CLIENT_ID: ${SERVIDORA_OIDC_CLIENT_ID:-}
+      SERVIDORA_OIDC_CLIENT_SECRET: ${SERVIDORA_OIDC_CLIENT_SECRET:-}
+      SERVIDORA_OIDC_NAME: ${SERVIDORA_OIDC_NAME:-}
+      SERVIDORA_OIDC_SIGN_OUT: ${SERVIDORA_OIDC_SIGN_OUT:-}
+      # Email. It also needs SERVIDORA_URL.
+      SERVIDORA_SMTP_ADDR: ${SERVIDORA_SMTP_ADDR:-}
+      SERVIDORA_SMTP_FROM: ${SERVIDORA_SMTP_FROM:-}
+      SERVIDORA_SMTP_USERNAME: ${SERVIDORA_SMTP_USERNAME:-}
+      SERVIDORA_SMTP_PASSWORD: ${SERVIDORA_SMTP_PASSWORD:-}
+      SERVIDORA_SMTP_TLS: ${SERVIDORA_SMTP_TLS:-}
+      SERVIDORA_SMTP_OAUTH_TOKEN_URL: ${SERVIDORA_SMTP_OAUTH_TOKEN_URL:-}
+      SERVIDORA_SMTP_OAUTH_CLIENT_ID: ${SERVIDORA_SMTP_OAUTH_CLIENT_ID:-}
+      SERVIDORA_SMTP_OAUTH_CLIENT_SECRET: ${SERVIDORA_SMTP_OAUTH_CLIENT_SECRET:-}
+      SERVIDORA_SMTP_OAUTH_SCOPES: ${SERVIDORA_SMTP_OAUTH_SCOPES:-}
+      SERVIDORA_SMTP_OAUTH_REFRESH_TOKEN: ${SERVIDORA_SMTP_OAUTH_REFRESH_TOKEN:-}
+    # Only this computer can reach it.
+    ports: ["127.0.0.1:${SERVIDORA_PORT:-8080}:8080"]
+    volumes: ["database-password:/run/database-password:ro"]
+
+  # Publishes no port: only the containers in this file can reach it.
+  db:
+    image: &postgres docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    restart: unless-stopped
+    security_opt: [*locked]
+    depends_on:
+      database-password:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: servidora
+      POSTGRES_PASSWORD_FILE: /run/database-password/password
+    volumes:
+      - database:/var/lib/postgresql
+      - database-password:/run/database-password:ro
+    healthcheck:
+      # Over TCP, because during the first start only the socket answers.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "servidora"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+
+  # Makes up the database's password the first time, then exits. pgpass is
+  # written last, so an interrupted start is repeated.
+  database-password:
+    image: *postgres
+    network_mode: none
+    security_opt: [*locked]
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        cd /run/database-password
+        [ ! -s pgpass ] || exit 0
+        password=$$(head -c 32 /dev/urandom | sha256sum | cut -d ' ' -f 1)
+        printf %s "$$password" > password
+        printf '*:*:*:*:%s\n' "$$password" > pgpass
+    volumes: ["database-password:/run/database-password"]
+    # Otherwise the image's own volume would be left behind each time.
+    tmpfs: [/var/lib/postgresql]
+
+volumes:
+  database:
+  database-password:

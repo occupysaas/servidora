@@ -1,0 +1,9 @@
+/servidora
+node_modules/
+/web/dist/*
+!/web/dist/.gitkeep
+/web/test-results/
+/web/playwright-report/
+/web/e2e/.session.json
+.env
+__pycache__/
