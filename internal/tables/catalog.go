@@ -241,8 +241,8 @@ type Service struct {
 	DB *pgxpool.Pool
 	// CheckCondition says what is wrong with the condition of a rule for t.
 	CheckCondition func(c *Catalog, t *Table, condition string) error
-	// CheckValue says what is wrong with a value for a field, if anything is.
-	CheckValue func(f *Field, value string) string
+	// CheckValue returns a value the way it is stored, or says what is wrong with it.
+	CheckValue func(f *Field, value string) (stored, wrong string)
 
 	mu    sync.Mutex // held while the catalog is read, so that only one request does
 	known *Catalog

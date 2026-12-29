@@ -439,29 +439,19 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 	}
 	quiet := r.Header.Get("X-No-Response-Body") == "true"
 	var body bytes.Buffer
+	made := id // a new one for each try
 	err = writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 		body.Reset()
-		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew, p)
-		if err != nil {
-			return err
-		}
-		var changed []string
-		if isNew {
-			id, changed, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
-		} else {
-			changed, err = update(ctx, tx, c, t, id, ch, p)
-		}
-		if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
-			err = follow(ctx, tx, c, id, changed, isNew, p)
-		}
+		saved, err := s.Save(ctx, tx, c, t, id, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", p)
+		made = saved
 		if err != nil || quiet {
 			return err
 		}
-		err = into(&body, func(out *bufio.Writer) error { return one(ctx, tx, c, t, id, p, v, out) })
+		err = into(&body, func(out *bufio.Writer) error { return one(ctx, tx, c, t, made, p, v, out) })
 		if errors.Is(err, errNoRecord) {
 			// The person may write the record but not read it, or not any more.
 			body.Reset()
-			body.WriteString(`{"result":{"sys_id":"` + id + "\"}}\n")
+			body.WriteString(`{"result":{"sys_id":"` + made + "\"}}\n")
 			return nil
 		}
 		return err
@@ -472,7 +462,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 	status := http.StatusOK
 	if isNew {
 		status = http.StatusCreated
-		w.Header().Set("Location", s.Auth.Origin(r)+tablePath+t.Name+"/"+id)
+		w.Header().Set("Location", s.Auth.Origin(r)+tablePath+t.Name+"/"+made)
 	} else if quiet {
 		status = http.StatusNoContent
 	}

@@ -56,6 +56,11 @@ that follows changes, such as that of requests and changes. Conditions are
 checked with Servidora's rights, not the person's. Changes to the rules are in
 the administration log and can be undone there. Approvals refuse save rules.
 
+Rules count when a person or a program saves a record and something in it is
+different. They don't count for steps that Servidora takes by itself, such as the
+tasks that a request makes, because those belong to a process with its own checks.
+The history shows what came out in the end, not what was there in between.
+
 ## Checks
 
 - `internal/server/save_rules_test.go` verifies admin/non-admin/anonymous access
