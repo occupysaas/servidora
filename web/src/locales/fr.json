@@ -160,6 +160,7 @@
   "list.shared": "Pour tout le monde",
   "list.sharedHint": "Toutes les personnes qui peuvent lire cette table voient la liste. Chacune ne voit que les enregistrements auxquels elle a accès.",
   "log.about": "Nom",
+  "log.approvalChanged": "Approbateur modifié",
   "log.extends": "Étend",
   "log.fieldAdded": "Champ ajouté",
   "log.fieldChanged": "Champ modifié",

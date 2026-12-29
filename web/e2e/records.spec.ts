@@ -107,7 +107,7 @@ test('a record shows what points to it, and links lead on and back', async ({ pa
   const child = await (await page.request.post('/api/now/table/task', { data: { short_description: 'Child', parent: parent.sys_id } })).json()
   await open(page, '/records/task')
   await page.getByLabel('Find by name').fill(parent.number.toLowerCase())
-  await page.getByRole('option', { name: parent.number }).click()
+  await page.getByRole('option', { name: parent.number, exact: true }).click()
   await expect(dialog(page).getByText(title)).toBeVisible()
   await dialog(page).getByRole('tab', { name: 'Related records' }).click()
   await dialog(page).getByRole('button', { name: child.result.number }).click()
