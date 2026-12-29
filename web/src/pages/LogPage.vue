@@ -32,7 +32,7 @@ watch(before, load, { immediate: true })
 const names: Record<Entry['action'], string> = {
   table_created: 'log.tableCreated', table_changed: 'log.tableChanged', form_changed: 'log.formChanged', field_added: 'log.fieldAdded', field_changed: 'log.fieldChanged',
   rules_changed: 'log.rulesChanged', save_rules_changed: 'log.saveRulesChanged', assignment_rules_changed: 'log.assignmentRulesChanged', questions_changed: 'log.questionsChanged', steps_changed: 'log.stepsChanged', email_settings_changed: 'log.emailSettingsChanged', email_template_changed: 'log.emailTemplateChanged', email_token_changed: 'log.emailTokenChanged', flow_created: 'log.flowCreated', flow_changed: 'log.flowChanged', flow_deleted: 'log.flowDeleted', approval_changed: 'log.approvalChanged',
-  sla_schedule_changed: 'log.slaScheduleChanged', sla_definition_changed: 'log.slaDefinitionChanged', imported: 'log.imported', gidora_changed: 'log.gidoraChanged', record_created: 'log.recordCreated', record_changed: 'log.recordChanged', record_deleted: 'log.recordDeleted',
+  sla_schedule_changed: 'log.slaScheduleChanged', sla_definition_changed: 'log.slaDefinitionChanged', report_changed: 'log.reportChanged', dashboard_changed: 'log.dashboardChanged', imported: 'log.imported', gidora_changed: 'log.gidoraChanged', record_created: 'log.recordCreated', record_changed: 'log.recordChanged', record_deleted: 'log.recordDeleted',
 }
 const linked = (e: Entry) => (e.detail.names as Record<string, string> | undefined) ?? {}
 /** What it is about. A record that only joins others has no name of its own. */

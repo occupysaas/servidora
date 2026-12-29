@@ -38,6 +38,8 @@ const (
 	EmailSettingsChanged   = "email_settings_changed"
 	EmailTemplateChanged   = "email_template_changed"
 	EmailTokenChanged      = "email_token_changed"
+	ReportChanged          = "report_changed"
+	DashboardChanged       = "dashboard_changed"
 	Imported               = "imported"       // a part of a file
 	RecordCreated          = "record_created" // these two only where records decide who can do what
 	RecordChanged          = "record_changed"

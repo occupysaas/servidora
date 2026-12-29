@@ -96,3 +96,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S4 | Exchange Online leaves its own name out of `Authentication-Results`, so Servidora can't trust that header. | Let a mail server of your own, with OpenDMARC for example, check messages and hand them over. |
 | S4 | The log of incoming and outgoing email grows without a limit. | |
 | S4 | Outbound notifications render in English because user accounts do not store a preferred language yet. | Templates can be edited into your organization's language on the Email page. |
+| P1 | Scheduled reports and emailed dashboard digests are out of scope. | Open a dashboard or export a report as CSV directly. |
+| P1 | Grouped reports return at most 100 groups and time-series buckets are grouped in UTC rather than the viewer's local time zone. | Add a filter condition to narrow the records, or open the underlying list. |

@@ -10,14 +10,14 @@ export interface Entry {
   id: number
   at: string
   by: string
-  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'assignment_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'email_settings_changed' | 'email_template_changed' | 'email_token_changed' | 'flow_created' | 'flow_changed' | 'flow_deleted' | 'sla_schedule_changed' | 'sla_definition_changed' | 'imported' | 'gidora_changed' | 'record_created' | 'record_changed' | 'record_deleted'
+  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'assignment_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'email_settings_changed' | 'email_template_changed' | 'email_token_changed' | 'flow_created' | 'flow_changed' | 'flow_deleted' | 'sla_schedule_changed' | 'sla_definition_changed' | 'report_changed' | 'dashboard_changed' | 'imported' | 'gidora_changed' | 'record_created' | 'record_changed' | 'record_deleted'
   table: string
   record?: string
   detail: Record<string, unknown>
 }
 
-/** Changes of records, imports, external credentials and service levels can't be undone from the log. */
-export const canUndo = (e: Entry) => !/^(record|sla)_/.test(e.action) && e.action !== 'imported' && e.action !== 'gidora_changed' && e.action !== 'email_token_changed' && e.action !== 'flow_deleted'
+/** Changes of records, imports, external credentials, reports and service levels can't be undone from the log. */
+export const canUndo = (e: Entry) => !/^(record|sla)_/.test(e.action) && e.action !== 'imported' && e.action !== 'gidora_changed' && e.action !== 'email_token_changed' && e.action !== 'flow_deleted' && e.action !== 'report_changed' && e.action !== 'dashboard_changed'
 
 /** Puts back what an entry of the log changed. Something new is hidden,
  * because tables and fields are never deleted. */
