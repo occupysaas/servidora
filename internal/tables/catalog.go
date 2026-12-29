@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -38,6 +39,10 @@ type Table struct {
 	// Prefix is what the numbers of new records start with. Without one, a table
 	// uses that of the table it extends.
 	Prefix string `json:"numberPrefix,omitempty"`
+	// Hidden tables and fields stay as they are, but the pages leave them out.
+	Hidden bool `json:"hidden,omitempty"`
+	// Form is how the table's own form is arranged, if someone did.
+	Form *Form `json:"form,omitempty"`
 	// Fields are the table's own. All has the others too.
 	Fields []Field `json:"fields"`
 	// Rules say who may do what, besides administrators.
@@ -46,6 +51,8 @@ type Table struct {
 	parent  *Table
 	storage string
 	link    bool
+	// own are the fields of tables above that have other choices here.
+	own map[string]*Field
 }
 
 // Field is one field of a table.
@@ -55,6 +62,7 @@ type Field struct {
 	Label     string `json:"label"`
 	Type      Type   `json:"type"`
 	Mandatory bool   `json:"mandatory"`
+	Hidden    bool   `json:"hidden,omitempty"`
 	// MaxLength is for text, in characters.
 	MaxLength int `json:"maxLength,omitempty"`
 	// Decimals is for numbers: how many digits come after the point.
@@ -68,6 +76,7 @@ type Field struct {
 
 	owner   *Table
 	storage string
+	below   []Option // what tables that extend this one have instead
 }
 
 const (
@@ -108,7 +117,7 @@ func (t *Table) All() []*Field {
 	var all []*Field
 	for _, level := range t.Chain() {
 		for i := range level.Fields {
-			all = append(all, &level.Fields[i])
+			all = append(all, t.version(&level.Fields[i]))
 		}
 	}
 	return all
@@ -128,11 +137,59 @@ func (f *Field) Column() string {
 // Field finds a field by name, also one of a table that t extends. It is nil if
 // there is none.
 func (t *Table) Field(name string) *Field {
-	for ; t != nil; t = t.parent {
-		for i := range t.Fields {
-			if t.Fields[i].Name == name {
-				return &t.Fields[i]
+	for level := t; level != nil; level = level.parent {
+		for i := range level.Fields {
+			if level.Fields[i].Name == name {
+				return t.version(&level.Fields[i])
 			}
+		}
+	}
+	return nil
+}
+
+// version is the field as the records of t have it. A table can have other
+// choices for a field than the table that it extends.
+func (t *Table) version(f *Field) *Field {
+	for level := t; level != nil && level != f.owner; level = level.parent {
+		if own := level.own[f.Name]; own != nil {
+			return own
+		}
+	}
+	return f
+}
+
+// Varies says whether tables below have other choices for the field.
+func (f *Field) Varies() bool { return len(f.below) > 0 }
+
+// Possible says whether a record of the table, or of one that extends it, can
+// have a choice.
+func (f *Field) Possible(value string) bool {
+	is := func(o Option) bool { return o.Value == value }
+	return slices.ContainsFunc(f.Choices, is) || slices.ContainsFunc(f.below, is)
+}
+
+// Versions are the choices of a field in t and the tables below, where they are
+// not those that f has in t itself. The key is the table.
+func (c *Catalog) Versions(t *Table, name string) map[*Table]*Field {
+	versions, here := map[*Table]*Field{}, t.Field(name)
+	if here == nil || !here.Varies() {
+		return versions
+	}
+	for _, other := range c.Tables {
+		if slices.Contains(other.Chain(), t) {
+			if f := other.Field(name); f != here {
+				versions[other] = f
+			}
+		}
+	}
+	return versions
+}
+
+// OfID finds a table by the number that its records have as their class.
+func (c *Catalog) OfID(id int) *Table {
+	for _, t := range c.Tables {
+		if t.ID == id {
+			return t
 		}
 	}
 	return nil
@@ -217,7 +274,7 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err := tx.QueryRow(ctx, "SELECT revision FROM tables_revision").Scan(&c.revision); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0), link FROM tables ORDER BY name COLLATE "C"`)
+	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0), link, hidden, form FROM tables ORDER BY name COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +282,7 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	c.Tables, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Table, error) {
 		t := &Table{Fields: []Field{}}
 		var parent int
-		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent, &t.link)
+		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent, &t.link, &t.Hidden, &t.Form)
 		parents[t] = parent
 		return t, err
 	})
@@ -256,14 +313,14 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 		return nil, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, ''), coalesce(preset, ''), coalesce(f.storage, '')
+	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, ''), coalesce(preset, ''), coalesce(f.storage, ''), f.hidden
 		FROM fields f LEFT JOIN tables t ON t.id = f.target ORDER BY f.id`)
 	if err != nil {
 		return nil, err
 	}
 	var f Field
 	var table int
-	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table, &f.Default, &f.storage}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table, &f.Default, &f.storage, &f.Hidden}, func() error {
 		f.Choices, f.owner = choices[f.ID], byID[table]
 		byID[table].Fields = append(byID[table].Fields, f)
 		return nil
@@ -271,5 +328,43 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := readOwnChoices(ctx, tx, byID); err != nil {
+		return nil, err
+	}
 	return c, readRules(ctx, tx, byID)
+}
+
+// readOwnChoices reads what tables have instead of the choices of a table above.
+func readOwnChoices(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
+	rows, err := tx.Query(ctx, `SELECT o.table_id, f.name, o.preset, o.choices FROM own_choices o JOIN fields f ON f.id = o.field_id ORDER BY o.table_id, f.id`)
+	if err != nil {
+		return err
+	}
+	var table int
+	var name, preset string
+	var choices []Option
+	_, err = pgx.ForEachRow(rows, []any{&table, &name, &preset, &choices}, func() error {
+		t := byID[table]
+		var above *Field
+		for level := t.parent; level != nil && above == nil; level = level.parent {
+			for i := range level.Fields {
+				if level.Fields[i].Name == name {
+					above = &level.Fields[i]
+				}
+			}
+		}
+		if above == nil {
+			return fmt.Errorf("the table %q has choices for %q, which no table above has", t.Name, name)
+		}
+		own := *above
+		own.Choices, own.Default, own.below = choices, preset, nil
+		if t.own == nil {
+			t.own = map[string]*Field{}
+		}
+		t.own[name] = &own
+		above.below = append(above.below, choices...)
+		choices = nil // the next one gets its own memory
+		return nil
+	})
+	return err
 }

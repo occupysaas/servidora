@@ -32,6 +32,9 @@ const (
 type Service struct {
 	Tables *tables.Service
 	Auth   *auth.Service
+	// Changed goes on after someone changed fields of a record or made a new one,
+	// in the same transaction. The key is the topmost table.
+	Changed map[string]func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
 }
 
 // Routes adds the operations. They also work with a version in the path.
@@ -120,8 +123,11 @@ func refuse(w http.ResponseWriter, r *http.Request, err error) {
 	for _, name := range slices.Sorted(maps.Keys(known.Fields)) {
 		detail = append(detail, name+": "+known.Fields[name])
 	}
-	httpapi.JSON(w, known.Status, map[string]any{
-		"error": map[string]string{"message": known.Message, "detail": strings.Join(detail, " ")}, "status": "failure"})
+	about := map[string]any{"message": known.Message, "detail": strings.Join(detail, " ")}
+	if len(known.Fields) > 0 {
+		about["fields"] = known.Fields // our own addition, for forms
+	}
+	httpapi.JSON(w, known.Status, map[string]any{"error": about, "status": "failure"})
 }
 
 func (s *Service) table(r *http.Request) (*tables.Catalog, *tables.Table, error) {
@@ -439,10 +445,19 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 		if err != nil {
 			return err
 		}
+		var changed []string
 		if isNew {
 			id, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
+			for _, set := range ch.sets {
+				if set.value != nil {
+					changed = append(changed, set.field.Name)
+				}
+			}
 		} else {
-			err = update(ctx, tx, c, t, id, ch, p)
+			changed, err = update(ctx, tx, c, t, id, ch, p)
+		}
+		if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
+			err = follow(ctx, tx, c, id, changed, isNew, p)
 		}
 		if err != nil || quiet {
 			return err
@@ -482,6 +497,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person
 	id, ok := recordID(r.PathValue("id"))
 	if !ok {
 		return errNoRecord
+	}
+	if t.Chain()[0].Name == "sysapproval_approver" {
+		return httpapi.Fail(http.StatusConflict, "Approvals can't be deleted. They go with what they are for.")
 	}
 	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err
