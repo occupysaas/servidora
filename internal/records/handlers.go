@@ -145,7 +145,7 @@ func (s *Service) table(r *http.Request) (*tables.Catalog, *tables.Table, error)
 func (s *Service) view(r *http.Request) (view, error) {
 	q := r.URL.Query()
 	v := view{stored: true}
-	switch q.Get("sysparm_display_value") {
+	switch strings.ToLower(q.Get("sysparm_display_value")) {
 	case "", "false":
 	case "true":
 		v.display, v.stored = true, false
@@ -154,7 +154,7 @@ func (s *Service) view(r *http.Request) (view, error) {
 	default:
 		return v, httpapi.Fail(http.StatusBadRequest, "sysparm_display_value must be true, false or all.")
 	}
-	if q.Get("sysparm_exclude_reference_link") != "true" {
+	if !strings.EqualFold(q.Get("sysparm_exclude_reference_link"), "true") {
 		v.links = s.Auth.Origin(r) + tablePath
 	}
 	if f := q.Get("sysparm_fields"); f != "" {
@@ -271,7 +271,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) 
 		if total >= 0 {
 			w.Header().Set("X-Total-Count", strconv.Itoa(total))
 		}
-		if links := s.links(r, params, offset, limit, total, more); links != "" && params.Get("sysparm_suppress_pagination_header") != "true" {
+		if links := s.links(r, params, offset, limit, total, more); links != "" && !strings.EqualFold(params.Get("sysparm_suppress_pagination_header"), "true") {
 			w.Header().Set("Link", links)
 		}
 		// Records go out as they come in, because a page of them can be large.
