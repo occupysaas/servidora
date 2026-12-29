@@ -54,12 +54,12 @@ func TestForms(t *testing.T) {
 	mine := ada.add("job", `{"number":"A","title":"Mine","state":"1"}`)
 	other := ada.add("job", `{"number":"B","title":"Other","state":"1"}`)
 	hidden := ada.add("job", `{"number":"C","title":"Mine","state":"2"}`)
-	for id, want := range map[string]string{mine: "map[delete:false table:job title:A write:true]", other: "map[delete:false table:job title:B write:false]"} {
+	for id, want := range map[string]string{mine: "map[delete:false extends:[] table:job title:A write:true]", other: "map[delete:false extends:[] table:job title:B write:false]"} {
 		equal(t, "actions", fmt.Sprint(mei.want(200, "GET", appPath+"/job/"+id, "").body), want)
 	}
 	mei.want(404, "GET", appPath+"/job/"+hidden, "")
 	mei.want(404, "GET", appPath+"/job/x", "")
-	equal(t, "Ada", fmt.Sprint(ada.want(200, "GET", appPath+"/job/"+hidden, "").body), "map[delete:true table:job title:C write:true]")
+	equal(t, "Ada", fmt.Sprint(ada.want(200, "GET", appPath+"/job/"+hidden, "").body), "map[delete:true extends:[] table:job title:C write:true]")
 
 	// Finding one by its name, without the ones that Mei can't read.
 	find := func(c *client, table, text string) string {
