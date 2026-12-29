@@ -24,9 +24,11 @@ export async function count(view: View, now: Date, signal?: AbortSignal) {
 }
 
 /** Gives a task to someone, unless another person got it since `before` was
- * read. Then it answers with `taken`. */
+ * read. Then it answers with `taken`, or with `gone` if the task was closed or
+ * deleted. */
 export async function assign(table: string, id: string, before: string, values: Record<string, string>) {
-  const { data, error } = await getRecord(table, id)
+  const { data, error, status } = await getRecord(table, id)
+  if (status === 404 || data?.active?.value === 'false') return { gone: true }
   if (!data) return { error }
   const has = data.assigned_to
   if (has && has.value !== before) return { taken: has.display_value || '–' }

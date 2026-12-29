@@ -29,7 +29,8 @@ the address keeps that.
 - **Give to…** opens a small dialog for the group and the person.
 
 Before either, the page looks who has the task now. If someone else got it
-meanwhile, it says who, and changes nothing. Closing a task isn't a quick action,
+meanwhile, it says who, and changes nothing. The same if the task was closed or
+deleted. Closing a task isn't a quick action,
 because tables ask for different things then. A click on the number opens the
 whole record.
 

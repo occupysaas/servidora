@@ -316,6 +316,7 @@
   "question.type": "סוג התשובה",
   "question.whole": "יש להזין מספר שלם מ־{least} עד {most}.",
   "queue.count": "{name} ({count})",
+  "queue.ended": "המשימה נסגרה או נמחקה בינתיים.",
   "queue.give": "להעביר אל…",
   "queue.giveOne": "להעביר אל…: {task}",
   "queue.given": "{task} הועברה.",

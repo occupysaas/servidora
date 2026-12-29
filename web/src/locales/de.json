@@ -316,6 +316,7 @@
   "question.type": "Art der Antwort",
   "question.whole": "Geben Sie eine ganze Zahl von {least} bis {most} ein.",
   "queue.count": "{name} ({count})",
+  "queue.ended": "Die Aufgabe wurde inzwischen geschlossen oder gelöscht.",
   "queue.give": "Weitergeben…",
   "queue.giveOne": "Weitergeben…: {task}",
   "queue.given": "{task} wurde weitergegeben.",

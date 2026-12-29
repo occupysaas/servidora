@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { catchFocus, pageHeading } from '../app/focus'
@@ -54,11 +54,34 @@ async function refresh() {
   version.value++
   running?.abort()
   const { signal } = (running = new AbortController())
-  const found = await Promise.all(views.map((key) => count(key, now.value, signal)))
-  if (!signal.aborted) counts.value = Object.fromEntries(views.map((key, i) => [key, found[i]]))
+  // The list that is shown says its own number.
+  await Promise.all(views.filter((key) => key !== active.value).map(async (key) => {
+    const found = await count(key, now.value, signal)
+    if (!signal.aborted) counts.value[key] = found
+  }))
+}
+/** The button that was pressed may be gone with its line. */
+let acted = false
+async function loaded(total: number) {
+  counts.value[active.value as View] = total
+  if (!acted) return
+  acted = false
+  await nextTick()
+  void catchFocus(pageHeading)
 }
 // Others give and take work while the page is open.
-const back = () => { if (document.visibilityState === 'visible' && !giving.value) void refresh() }
+// An open dialog keeps its line until it closes.
+let missed = false
+function back() {
+  if (document.visibilityState !== 'visible') return
+  if (giving.value) missed = true
+  else void refresh()
+}
+function closed() {
+  giving.value = undefined
+  if (missed) void refresh()
+  missed = false
+}
 onMounted(() => {
   void load()
   void refresh()
@@ -79,32 +102,40 @@ const giving = ref<Row>()
 const busy = ref('')
 const failure = ref('')
 const done = ref('')
-watch(active, () => (failure.value = done.value = ''))
+watch(active, () => {
+  failure.value = done.value = ''
+  closed()
+})
 const task = (row: Row) => row.number?.display_value || row.short_description?.display_value || t('records.unnamed')
+/** Keeps a name in one piece among words that run the other way. */
+const apart = (name: string) => `\u2068${name}\u2069`
 const mine = (row: Row) => row.assigned_to?.value === session.user?.id
 async function take(row: Row) {
   if (busy.value) return
   busy.value = row.sys_id!.value
   failure.value = done.value = ''
-  const { done: ok, taken, error } = await assign(row.sys_class_name!.value, row.sys_id!.value, row.assigned_to?.value ?? '', { assigned_to: session.user!.id })
+  const { done: ok, taken, gone, error } = await assign(row.sys_class_name!.value, row.sys_id!.value, row.assigned_to?.value ?? '', { assigned_to: session.user!.id })
   busy.value = ''
   if (taken) return lost(taken)
+  if (gone) return ended()
   if (!ok) return void (failure.value = [error?.message ?? t('error.connection'), ...Object.values(error?.fields ?? {})].join(' '))
-  done.value = t('queue.taken', { task: task(row) })
-  // The button that was pressed goes away.
-  void catchFocus(pageHeading)
+  done.value = t('queue.taken', { task: apart(task(row)) })
+  acted = true
   await refresh()
 }
 function given() {
-  done.value = t('queue.given', { task: task(giving.value!) })
-  failure.value = ''
-  giving.value = undefined
-  void refresh()
+  if (giving.value) done.value = t('queue.given', { task: apart(task(giving.value)) })
+  again('')
 }
-function lost(by: string) {
+const lost = (by: string) => again(t('queue.lost', { person: apart(by) }))
+const ended = () => again(t('queue.ended'))
+/** Shows what is there now, after an action. */
+function again(problem: string) {
+  if (problem) done.value = ''
+  failure.value = problem
   giving.value = undefined
-  done.value = ''
-  failure.value = t('queue.lost', { person: by })
+  missed = false
+  acted = true
   void refresh()
 }
 </script>
@@ -118,15 +149,15 @@ function lost(by: string) {
     <div role="alert"><p v-if="failure" class="mb-4 font-bold text-accent">{{ failure }}</p></div>
     <div role="status"><p v-if="done" class="mb-4 font-bold wrap-anywhere">{{ done }}</p></div>
     <TabPanel v-for="key in views" :key="key" :tab="key">
-      <RecordList v-if="active === key" v-model:page="page" table="task" :label="t(names[key])" :filter="filterOf(key, now)" :sorts="sorts" :columns="shown" :version="version" @open="show" @sort="sort">
+      <RecordList v-if="active === key" v-model:page="page" table="task" :label="t(names[key])" :filter="filterOf(key, now)" :sorts="sorts" :columns="shown" :version="version" @open="show" @sort="sort" @loaded="loaded">
         <template #empty><EmptyState :title="t('queue.none')" quiet /></template>
         <template #actions="{ row }">
-          <AppButton v-if="!mine(row)" :aria-label="t('queue.takeOne', { task: task(row) })" :aria-busy="busy === row.sys_id!.value" @click="take(row)">{{ t('queue.take') }}</AppButton>
-          <AppButton :aria-label="t('queue.giveOne', { task: task(row) })" @click="giving = row">{{ t('queue.give') }}</AppButton>
+          <AppButton v-if="!mine(row)" :aria-label="t('queue.takeOne', { task: task(row) })" :aria-busy="busy === row.sys_id!.value" :disabled="!!busy && busy !== row.sys_id!.value" @click="take(row)">{{ t('queue.take') }}</AppButton>
+          <AppButton :aria-label="t('queue.giveOne', { task: task(row) })" :disabled="!!busy" @click="giving = row">{{ t('queue.give') }}</AppButton>
         </template>
       </RecordList>
     </TabPanel>
-    <AssignDialog :row="giving" @close="giving = undefined" @saved="given" @taken="lost" />
+    <AssignDialog :row="giving" @close="closed" @saved="given" @taken="lost" @gone="ended" />
     <RecordDialog :record="opened" @close="show()" @open="show" @changed="refresh" />
   </template>
 </template>

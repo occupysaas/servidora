@@ -11,7 +11,7 @@ import { assign } from './queue'
 
 // Gives a task to another group or person.
 const props = defineProps<{ row?: Row }>()
-const emit = defineEmits<{ close: []; saved: []; taken: [by: string] }>()
+const emit = defineEmits<{ close: []; saved: []; taken: [by: string]; gone: [] }>()
 const { t } = useI18n()
 const id = useId()
 const open = computed({ get: () => !!props.row, set: (is) => { if (!is) emit('close') } })
@@ -35,9 +35,10 @@ async function save() {
   if (!dirty.value) return emit('close')
   busy.value = true
   failure.value = ''
-  const { done, taken, error } = await assign(at('sys_class_name'), at('sys_id'), at('assigned_to'), changed.value)
+  const { done, taken, gone, error } = await assign(at('sys_class_name'), at('sys_id'), at('assigned_to'), changed.value)
   busy.value = false
   if (taken) return emit('taken', taken)
+  if (gone) return emit('gone')
   if (done) return emit('saved')
   failure.value = [error?.message ?? t('error.connection'), ...Object.values(error?.fields ?? {})].join(' ')
   void focusError(`#${id}`)

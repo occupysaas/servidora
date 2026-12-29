@@ -33,11 +33,12 @@ test('someone takes work and passes it on', async ({ page }) => {
   const give = (person: string) => page.request.patch(`/api/now/table/incident/${id}`, { data: { assigned_to: person }, headers })
   await give(mei)
   await page.getByRole('button', { name: `Take it: ${number}` }).click()
-  await expect(page.getByText(`The task is with: Mei ${key}`)).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: `Mei ${key}` })).toContainText('Someone else was faster.')
   await expect(line).toContainText(`Mei ${key}`)
   await page.getByRole('button', { name: `Take it: ${number}` }).click()
-  await expect(page.getByText(`${number} is yours now.`)).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'is yours now.' })).toContainText(number)
   await expect(page.getByRole('button', { name: `Take it: ${number}` })).toHaveCount(0)
+  await expect(page.locator('main h1')).toBeFocused()
   await page.getByRole('tab', { name: /^Mine/ }).click()
   await expect(line).toBeVisible()
   await checkPage(page)
@@ -49,16 +50,30 @@ test('someone takes work and passes it on', async ({ page }) => {
   await dialog(page).getByRole('button', { name: 'Clear: Person' }).click()
   await checkPage(page)
   await dialog(page).getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByText(`${number} was passed on.`)).toBeVisible()
+  await expect(page.getByRole('status').filter({ hasText: 'was passed on.' })).toContainText(number)
   await expect(line).toHaveCount(0)
   const { result } = await (await page.request.get(`/api/now/table/incident/${id}?sysparm_exclude_reference_link=true`)).json()
   expect([result.assignment_group, result.assigned_to]).toEqual([other, ''])
+
+  // A task that was closed meanwhile isn't assigned any more.
+  const gone = await add('incident', { short_description: `Gone ${key}`, assignment_group: group })
+  await page.getByRole('tab', { name: /^My groups/ }).click()
+  const old = page.getByRole('row').filter({ hasText: `Gone ${key}` })
+  await expect(old).toBeVisible()
+  await page.request.delete(`/api/now/table/incident/${gone}`, { headers })
+  await old.getByRole('button', { name: /^Take it/ }).click()
+  await expect(page.getByText('The task is closed or was deleted meanwhile.')).toBeVisible()
+  await expect(old).toHaveCount(0)
 })
 
 for (const [locale, theme] of [['de', 'dark'], ['he', 'light']] as const) {
   test(`the work queue in ${locale}, ${theme}`, async ({ page }) => {
-    await open(page, '/queue', locale, theme)
-    await page.getByRole('tab').first().waitFor()
+    await open(page, '/', locale, theme)
+    const me = (await (await page.request.get('/api/servidora/1/session')).json()).user.id as string
+    const title = `Drucker ${test.info().project.name}${Date.now()}`
+    await page.request.post('/api/now/table/task', { data: { short_description: title, assigned_to: me, due_date: '2030-01-01 10:00:00' }, headers: { Origin: new URL(page.url()).origin } })
+    await page.goto('/queue')
+    await expect(page.getByRole('row').filter({ hasText: title })).toBeVisible()
     await checkPage(page)
   })
 }

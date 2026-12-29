@@ -12,7 +12,7 @@ import { join, type Sort } from './query'
 // One page of the records that fit a filter, as a table. The first column opens
 // a record. A new `version` loads the page again.
 const props = defineProps<{ table: string; label: string; filter: string; sorts?: readonly Sort[]; columns: readonly Field[]; version?: number }>()
-const emit = defineEmits<{ open: [table: string, id: string]; sort: [sort: Sort] }>()
+const emit = defineEmits<{ open: [table: string, id: string]; sort: [sort: Sort]; loaded: [total: number] }>()
 defineSlots<{ /** Buttons after the first column. */ actions?(line: { row: Row }): unknown; /** Instead of the usual text without records. */ empty?(): unknown }>()
 const page = defineModel<number>('page', { required: true })
 const { t } = useI18n()
@@ -38,7 +38,10 @@ async function load() {
   total.value = count ?? 0
   // The last record of the last page may be gone.
   if (data && !data.length && page.value > 1) page.value = Math.max(1, Math.ceil(total.value / size))
-  else if (data) rows.value = data
+  else if (data) {
+    rows.value = data
+    emit('loaded', total.value)
+  }
   else problem.value = error?.message ?? t('error.text')
 }
 const wanted = computed(() => JSON.stringify([props.table, props.filter, props.sorts, props.columns.map((c) => c.name), page.value, props.version]))

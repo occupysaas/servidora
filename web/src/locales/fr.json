@@ -316,6 +316,7 @@
   "question.type": "Type de réponse",
   "question.whole": "Saisissez un nombre entier de {least} à {most}.",
   "queue.count": "{name} ({count})",
+  "queue.ended": "La tâche a été fermée ou supprimée entre-temps.",
   "queue.give": "Confier à…",
   "queue.giveOne": "Confier à… : {task}",
   "queue.given": "{task} a été transmise.",

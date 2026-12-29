@@ -316,6 +316,7 @@
   "question.type": "Tipo de resposta",
   "question.whole": "Digite um número inteiro de {least} a {most}.",
   "queue.count": "{name} ({count})",
+  "queue.ended": "A tarefa foi fechada ou excluída nesse meio-tempo.",
   "queue.give": "Passar para…",
   "queue.giveOne": "Passar para…: {task}",
   "queue.given": "{task} foi repassada.",

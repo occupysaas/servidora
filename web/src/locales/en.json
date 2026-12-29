@@ -316,6 +316,7 @@
   "question.type": "Kind of answer",
   "question.whole": "Enter a whole number from {least} to {most}.",
   "queue.count": "{name} ({count})",
+  "queue.ended": "The task is closed or was deleted meanwhile.",
   "queue.give": "Give to…",
   "queue.giveOne": "Give to…: {task}",
   "queue.given": "{task} was passed on.",
