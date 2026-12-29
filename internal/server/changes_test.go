@@ -90,6 +90,9 @@ func TestOtherChanges(t *testing.T) {
 	// An emergency only needs to be authorized, here by a person.
 	settings := "/api/servidora/1/change-settings"
 	bo.want(403, "GET", settings, "")
+	equal(t, "administrators", ada.want(200, "GET", settings, "").at("authorize"), nil)
+	ada.want(400, "PUT", settings, `{}`)
+	ada.want(200, "PUT", settings, `{"authorize":null}`)
 	bo.want(403, "PUT", settings, `{"authorize":{"who":"person","id":"`+s.mei+`"}}`)
 	ada.want(200, "PUT", settings, `{"authorize":{"who":"person","id":"`+s.mei+`"}}`)
 	equal(t, "name", ada.want(200, "GET", settings, "").at("authorize", "name"), "Mei Tanaka")

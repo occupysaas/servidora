@@ -20,6 +20,7 @@ export const navigation = [
   { path: '/catalog', meta: { title: 'catalog.title' }, component: () => import('./catalog/CatalogPage.vue') },
   { path: '/requests', meta: { title: 'request.mine' }, component: () => import('./requests/RequestsPage.vue') },
   { path: '/approvals', meta: { title: 'approval.title' }, component: () => import('./approvals/ApprovalsPage.vue') },
+  { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
   { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
   { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]

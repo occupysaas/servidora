@@ -273,7 +273,11 @@ func (s *Service) enter(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id st
 		if err != nil {
 			return err
 		}
-		return s.Approvals.Ask(ctx, tx, c, id, rule, g.openedBy, g.requestedBy, p)
+		if rule == nil {
+			// A group without members leads to the administrators.
+			rule = &approvals.Rule{Who: approvals.Group}
+		}
+		return s.Approvals.Ask(ctx, tx, c, id, *rule, g.openedBy, g.requestedBy, p)
 	}
 	return nil
 }
@@ -355,12 +359,13 @@ func (s *Service) taskChanged(ctx context.Context, tx pgx.Tx, c *tables.Catalog,
 	return setTask(ctx, tx, c, id, state, p)
 }
 
-func settings(ctx context.Context, tx pgx.Tx) (approvals.Rule, error) {
+// settings says who authorizes changes. It is nil if nobody chose: then
+// administrators do.
+func settings(ctx context.Context, tx pgx.Tx) (*approvals.Rule, error) {
 	var rule approvals.Rule
 	err := tx.QueryRow(ctx, "SELECT rule FROM change_settings").Scan(&rule)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// A group without members leads to the administrators.
-		return approvals.Rule{Who: approvals.Group}, nil
+		return nil, nil
 	}
-	return rule, err
+	return &rule, err
 }

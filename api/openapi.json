@@ -6185,8 +6185,15 @@
         ],
         "properties": {
           "authorize": {
-            "$ref": "#/components/schemas/ApprovalRule",
-            "description": "Who authorizes changes."
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalRule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who authorizes changes. null for administrators."
           }
         }
       }

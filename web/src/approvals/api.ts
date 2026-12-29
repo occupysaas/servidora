@@ -27,6 +27,10 @@ export const answerApproval = (id: string, approve: boolean, reason: string) => 
 /** Reads what a link from an email is about. The token goes in the body, so it is in no log. */
 export const getLink = (token: string) => call<Approval>('POST', '/approval-link', { token })
 export const answerLink = (token: string, approve: boolean, reason: string) => worked(call('POST', '/approval-link/answer', { token, approve, reason }))
-export const setRule = (item: string, approval: Rule | null) => call<{ approval: Rule | null }>('PUT', `/catalog/${encodeURIComponent(item)}/approval`, { approval })
+/** Keeps who approves an item of the catalog. */
+export async function setRule(item: string, approval: Rule | null): Promise<Reply<{ rule: Rule | null }>> {
+  const { data, ...rest } = await call<{ approval: Rule | null }>('PUT', `/catalog/${encodeURIComponent(item)}/approval`, { approval })
+  return { ...rest, data: data && { rule: data.approval } }
+}
 export const getAbsence = () => call<Absence>('GET', '/absence')
 export const setAbsence = (deputy: string, until: string | null) => call<Absence>('PUT', '/absence', { deputy, deputyName: '', until })

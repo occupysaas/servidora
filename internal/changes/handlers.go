@@ -2,6 +2,8 @@ package changes
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
@@ -197,7 +199,7 @@ func Describe(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, abou
 		coalesce(risk_impact_analysis, ''), coalesce(backout_plan, ''), coalesce(test_plan, ''), coalesce(u.name, '')
 		FROM records.change_request c LEFT JOIN users u ON u.id = c.requested_by WHERE c.id = $1::uuid`, id).
 		Scan(&kind, &risk, &start, &end, &reason, &implementation, &analysis, &backout, &test, &requested)
-	if err == pgx.ErrNoRows {
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	} else if err != nil {
 		return err
@@ -229,7 +231,7 @@ func (s *Service) settings(w http.ResponseWriter, r *http.Request, p access.Pers
 	if !p.Administrator {
 		return httpapi.Fail(http.StatusForbidden, "Only administrators can see this.")
 	}
-	var rule approvals.Rule
+	var rule *approvals.Rule
 	err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) (err error) {
 		rule, err = settings(r.Context(), tx)
 		return err
@@ -246,27 +248,39 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, p access.P
 		return httpapi.Fail(http.StatusForbidden, "Only administrators can change this.")
 	}
 	in, err := httpapi.Read[struct {
-		Authorize approvals.Rule `json:"authorize"`
+		// Authorize is null for administrators.
+		Authorize json.RawMessage `json:"authorize"`
 	}](w, r)
 	if err != nil {
 		return err
 	}
+	var rule *approvals.Rule
+	if len(in.Authorize) == 0 || json.Unmarshal(in.Authorize, &rule) != nil {
+		return httpapi.Invalid(map[string]string{"authorize": "Send a rule, or null for administrators."})
+	}
 	err = records.Writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error {
-		if err := in.Authorize.Check(r.Context(), tx); err != nil {
-			return err
+		if rule != nil {
+			if err := rule.Check(r.Context(), tx); err != nil {
+				return err
+			}
 		}
 		old, err := settings(r.Context(), tx)
-		if err != nil || old == in.Authorize {
+		if err != nil || old == rule || old != nil && rule != nil && *old == *rule {
 			return err
 		}
-		if _, err := tx.Exec(r.Context(), "INSERT INTO change_settings (rule) VALUES ($1) ON CONFLICT (single) DO UPDATE SET rule = excluded.rule", in.Authorize); err != nil {
+		if _, err := tx.Exec(r.Context(), "DELETE FROM change_settings"); err != nil {
 			return err
 		}
-		return history.Log(r.Context(), tx, p.Email, history.ApprovalChanged, changeTable, "", map[string]any{"name": "", "old": old, "new": in.Authorize})
+		if rule != nil {
+			if _, err := tx.Exec(r.Context(), "INSERT INTO change_settings (rule) VALUES ($1)", rule); err != nil {
+				return err
+			}
+		}
+		return history.Log(r.Context(), tx, p.Email, history.ApprovalChanged, changeTable, "", map[string]any{"name": "", "old": old, "new": rule})
 	})
 	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusOK, in)
+	httpapi.JSON(w, http.StatusOK, map[string]any{"authorize": rule})
 	return nil
 }

@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { focusError } from '../app/focus'
+import { setRule } from '../approvals/api'
+import RuleDialog from '../approvals/RuleDialog.vue'
 import { sendRequest } from '../requests/api'
 import { useBasketStore, type Entry } from '../requests/basket'
 import AppButton from '../ui/AppButton.vue'
@@ -12,7 +14,6 @@ import { carry, start, toSend, wrong, type Answers } from './answers'
 import { getItem, type Item } from './api'
 import QuestionForm from './QuestionForm.vue'
 import QuestionsDialog from './QuestionsDialog.vue'
-import RuleDialog from './RuleDialog.vue'
 import StepsDialog from './StepsDialog.vue'
 
 // One item with what it asks. Someone sends it, or collects more in the basket.
@@ -126,7 +127,7 @@ function changed(now: Pick<Item, 'questions' | 'revision'>) {
       <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
       <QuestionsDialog v-model:open="arranging" :item="item" @saved="changed" @stale="refresh" />
       <StepsDialog v-if="item.manage" v-model:open="planning" :item="item" @saved="item = { ...item, ...$event }" @stale="refresh" />
-      <RuleDialog v-if="item.manage" v-model:open="ruling" :item="item" @saved="item = { ...item, ...$event }" />
+      <RuleDialog v-if="item.manage" v-model:open="ruling" :rule="item.approval" :text="t('approval.whoText')" :nobody="t('approval.nobody')" :send="(rule) => setRule(item!.id, rule)" @saved="item = { ...item, approval: $event }" />
     </template>
     <template v-if="item && !problem" #footer>
       <AppButton :variant="entry ? 'primary' : 'secondary'" @click="collect">{{ t(entry ? 'action.save' : 'basket.add') }}</AppButton>
