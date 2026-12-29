@@ -34,3 +34,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T5 | Deleting a record that very many others point to takes long, because each of them changes: 13 seconds for a person who opened 400,000 tasks. | Make people inactive instead. |
 | T8 | If two administrators arrange the form of a table at the same time, the last one wins. | The administration log has both, and can undo. |
 | T8 | There is one form for each table, the same for everyone. | Rules hide fields from people who may not read them. |
+| Q1 | A question can't depend on the answer to another, and can't take a file. | Ask it anyway, and say in the help text when it applies. S5 brings files. |
+| Q1 | An item is for everyone or for one role. | Give the role to groups. |
+| Q1 | Only administrators can add a question that points to records, because it needs the list of all tables. | |

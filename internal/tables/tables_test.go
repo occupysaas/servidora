@@ -77,7 +77,7 @@ func TestEveryType(t *testing.T) {
 }
 
 // builtIn is how many tables Servidora brings along.
-const builtIn = 7
+const builtIn = 9
 
 func TestExtend(t *testing.T) {
 	t.Parallel()
@@ -177,7 +177,7 @@ func TestWrongDefinitions(t *testing.T) {
 	if err != nil || len(c.Tables) != builtIn+1 || len(c.Table("thing").Fields) != 1 {
 		t.Errorf("the catalog is %+v, %v", c, err)
 	}
-	if n := s.scan(t, "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'records' AND tablename LIKE 't_'"); n != "1" {
+	if n := s.scan(t, "SELECT count(*)::text FROM pg_tables WHERE schemaname = 'records' AND tablename ~ '^t[0-9]+$'"); n != "1" {
 		t.Errorf("there are %s tables", n)
 	}
 }
@@ -258,7 +258,7 @@ func TestTwoServers(t *testing.T) {
 func TestChangesAtOnce(t *testing.T) {
 	t.Parallel()
 	one := newService(t)
-	must(t)(one.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing"}))
+	made := must(t)(one.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing"}))
 	servers := []*Service{one, {DB: one.DB}}
 	var wg sync.WaitGroup
 	for i := range 8 {
@@ -274,7 +274,7 @@ func TestChangesAtOnce(t *testing.T) {
 	if err != nil || len(c.Table("thing").Fields) != 8 {
 		t.Errorf("got %+v, %v", c.Table("thing"), err)
 	}
-	if n := one.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'records' AND indexname LIKE 'i%' AND tablename = 't8'"); n != "8" {
+	if n := one.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'records' AND indexname LIKE 'i%' AND 'records.' || tablename = $1", made.SQL()); n != "8" {
 		t.Errorf("there are %s indexes, want 8", n)
 	}
 }
