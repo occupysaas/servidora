@@ -52,7 +52,14 @@ administrator).
 - Listing Gidora projects and issue types requires either administrator rights or
   `write` access on `incident` or `problem`.
 - Configuring, testing, or disconnecting Gidora settings requires administrator
-  rights and writes an entry (without secrets) to `admin_log`.
+  rights. Saving and disconnecting write an entry (without secrets) to
+  `admin_log`. A test changes nothing, so it isn't there.
+- The token is only for the server and the account that it was entered for.
+  Saving or testing another address or account needs it again.
+- A link remembers the address of its Gidora. After another one is connected,
+  its status stays as it was, and webhooks of the new one don't change it.
+- A record can have up to 100 issues.
+- If Gidora made an issue and linking it fails, the answer has its key and address.
 
 ### 3. Outbound SSRF and URL safety
 

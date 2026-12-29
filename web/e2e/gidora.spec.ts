@@ -45,6 +45,9 @@ test('incident dialog creates and displays linked Gidora issues', async ({ page 
       })
       return
     }
+    expect(route.request().method()).toBe('POST')
+    const sent = route.request().postDataJSON()
+    expect(sent).toEqual({ projectKey: 'OPS', issueType: 'Task', summary: `${title} again`, description: '' })
     const created = {
       id: '01950000000070008000000000000001',
       table: 'incident',
@@ -53,7 +56,7 @@ test('incident dialog creates and displays linked Gidora issues', async ({ page 
       issueKey: 'OPS-1',
       projectKey: 'OPS',
       issueType: 'Bug',
-      summary: title,
+      summary: sent.summary,
       statusName: 'In Progress',
       statusCategory: 'indeterminate',
       priorityName: 'High',
@@ -87,6 +90,9 @@ test('incident dialog creates and displays linked Gidora issues', async ({ page 
   await dialog(page).getByRole('button', { name: 'Create Gidora issue' }).click()
   await expect(dialog(page).getByLabel('Project')).toHaveValue('OPS')
   await expect(dialog(page).getByLabel('Issue type')).toHaveValue('Bug')
+  await dialog(page).getByLabel('Issue type').selectOption('Task')
+  await dialog(page).getByLabel('Summary').fill(`${title} again`)
+  await dialog(page).getByLabel('Description').fill('')
   await checkPage(page)
 
   await dialog(page).getByRole('button', { name: 'Create Gidora issue' }).click()

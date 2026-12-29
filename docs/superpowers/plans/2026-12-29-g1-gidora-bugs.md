@@ -4,7 +4,7 @@ Spec: [2026-12-29-g1-gidora-bugs-design.md](../specs/2026-12-29-g1-gidora-bugs-d
 
 ## Tasks
 
-- [x] 1. Add PostgreSQL migration `internal/store/migrations/0018_gidora.sql` (`gidora_settings`, `gidora_issues`, `gidora_webhook_deliveries`).
+- [x] 1. Add PostgreSQL migration `internal/store/migrations/0019_gidora.sql` (`gidora_settings`, `gidora_issues`, `gidora_webhook_deliveries`).
 - [x] 2. Build `internal/gidora/outbound.go` (base URL validation, safe browse URLs, dial-time SSRF guard, `SERVIDORA_GIDORA_NETWORKS` parser, redirect-disabled HTTP client).
 - [x] 3. Build `internal/gidora/client.go` (Gidora REST API v3 client for `/myself`, `/project/search`, `/issue/createmeta/{project}/issuetypes`, `POST /issue`, `GET /issue/{key}`, ADF v1 description builder).
 - [x] 4. Build `internal/gidora/gidora.go` (settings CRUD, connection test, project/type lookup, record issue listing/creation, manual sync, unlink, signed & idempotent webhook receiver).

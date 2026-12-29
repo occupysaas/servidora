@@ -58,6 +58,8 @@ export type Row = Record<string, Cell | undefined>
 
 export interface Actions {
   table: string
+  /** The tables that its table extends. */
+  extends: string[]
   title: string
   write: boolean
   delete: boolean

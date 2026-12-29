@@ -24,6 +24,7 @@ import (
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
+	"github.com/occupysaas/servidora/internal/sophidora"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -40,6 +41,10 @@ type Config struct {
 	OIDC auth.OIDCConfig
 	// Proxies are the networks of proxies whose X-Forwarded-For is true.
 	Proxies []netip.Prefix
+	// Sophidora configures optional Sophidora wiki integration.
+	Sophidora sophidora.Config
+	// SophidoraClient overrides the HTTP client created from Sophidora, for tests.
+	SophidoraClient sophidora.API
 	// GidoraNetworks are extra private networks allowed for outbound Gidora calls.
 	GidoraNetworks gidora.Networks
 }
@@ -120,6 +125,28 @@ func routes(c Config) (*http.ServeMux, error) {
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
+	wikiClient := c.SophidoraClient
+	wikiCfg := c.Sophidora
+	if wikiClient == nil && wikiCfg.Configured() {
+		var err error
+		wikiCfg, err = wikiCfg.Validate()
+		if err != nil {
+			return nil, err
+		}
+		wikiClient, err = sophidora.NewClient(wikiCfg)
+		if err != nil {
+			return nil, err
+		}
+	}
+	(&sophidora.Service{
+		DB:           c.DB,
+		Tables:       catalog,
+		Auth:         accounts,
+		Client:       wikiClient,
+		BaseURL:      strings.TrimSuffix(strings.TrimSpace(wikiCfg.URL), "/"),
+		DefaultSpace: strings.TrimSpace(wikiCfg.DefaultSpace),
+		Origin:       accounts.Origin,
+	}).Routes(mux)
 	(&gidora.Service{DB: c.DB, Tables: catalog, Auth: accounts, URL: c.URL, Networks: c.GidoraNetworks}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.

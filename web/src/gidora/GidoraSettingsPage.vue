@@ -123,7 +123,11 @@ async function clearSecret() {
       defaultIssueType: loaded.value!.defaultIssueType,
       clearWebhookSecret: true,
     })
-    if (reply.data) apply(reply.data)
+    // What else was typed isn't saved, and stays.
+    if (reply.data) {
+      loaded.value = reply.data
+      form.webhookSecret = ''
+    }
     return reply
   })
   if (ok) {

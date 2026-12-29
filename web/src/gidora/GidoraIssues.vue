@@ -33,19 +33,16 @@ const { moment } = useFields()
 
 const state = ref<RecordGidoraIssues>()
 const loadProblem = ref('')
-const loading = ref(false)
 const syncingId = ref('')
 const syncProblem = ref('')
 
 let loadSeq = 0
 async function load() {
   const seq = ++loadSeq
-  loading.value = true
   loadProblem.value = ''
   syncProblem.value = ''
   const { data, error } = await getRecordGidoraIssues(props.table, props.id)
   if (seq !== loadSeq) return
-  loading.value = false
   if (data) state.value = data
   else loadProblem.value = error?.message ?? t('error.text')
 }
@@ -64,14 +61,14 @@ const metaProblem = ref('')
 const projects = ref<GidoraProject[]>([])
 const issueTypes = ref<GidoraIssueType[]>([])
 const draft = reactive({ projectKey: '', issueType: 'Bug', summary: '', description: '' })
+const now = computed(() => JSON.stringify([draft.summary, draft.description]))
+const start = ref('')
 
-const projectOptions = computed(() =>
-  projects.value.length
-    ? projects.value.map((p) => ({ value: p.key, label: `${p.key} – ${p.name}` }))
-    : draft.projectKey
-      ? [{ value: draft.projectKey, label: draft.projectKey }]
-      : [{ value: '', label: '–' }],
-)
+// A default that isn't in the list stays chosen, so that no other team gets the issue by accident.
+const projectOptions = computed(() => [
+  ...(projects.value.some((p) => p.key === draft.projectKey) ? [] : [{ value: draft.projectKey, label: draft.projectKey || '–' }]),
+  ...projects.value.map((p) => ({ value: p.key, label: `${p.key} – ${p.name}` })),
+])
 const typeOptions = computed(() =>
   issueTypes.value.length
     ? issueTypes.value.map((it) => ({ value: it.name, label: it.name }))
@@ -85,13 +82,14 @@ function defaultSummary() {
   return shortDesc || number
 }
 
+let typesSeq = 0
 async function loadTypes(projectKey: string) {
-  if (!projectKey) {
-    issueTypes.value = []
-    return
-  }
-  typesLoading.value = true
+  const seq = ++typesSeq
+  issueTypes.value = []
+  typesLoading.value = !!projectKey
+  if (!projectKey) return
   const { data } = await getGidoraIssueTypes(projectKey)
+  if (seq !== typesSeq) return
   typesLoading.value = false
   if (data) {
     issueTypes.value = data.issueTypes
@@ -108,24 +106,20 @@ async function openCreate() {
   draft.issueType = state.value?.defaultIssueType || 'Bug'
   draft.summary = defaultSummary()
   draft.description = props.row.description?.display_value || props.row.description?.value || ''
+  start.value = now.value
   createOpen.value = true
   metaLoading.value = true
   const { data, error } = await getGidoraProjects()
   metaLoading.value = false
   if (data) {
     projects.value = data.projects
-    if (data.projects.length && !data.projects.some((p) => p.key === draft.projectKey)) {
-      draft.projectKey = data.projects[0]!.key
-    }
-    if (draft.projectKey) await loadTypes(draft.projectKey)
+    if (!draft.projectKey && data.projects.length === 1) draft.projectKey = data.projects[0]!.key
   } else {
     metaProblem.value = error?.message ?? t('error.connection')
   }
 }
 
-watch(() => draft.projectKey, (next, prev) => {
-  if (createOpen.value && next && next !== prev) void loadTypes(next)
-})
+watch([createOpen, () => draft.projectKey], ([open, key]) => { if (open) void loadTypes(key) })
 
 async function createIssue() {
   const wrong: Record<string, string> = {}
@@ -193,8 +187,7 @@ async function confirmUnlink() {
       <p v-if="syncProblem" class="mt-2 font-bold text-accent">{{ syncProblem }}</p>
     </div>
 
-    <LoadingSpinner v-if="loading && !state" />
-    <p v-else-if="state && !state.issues.length" class="mt-2 text-muted">{{ t('gidora.noIssues') }}</p>
+    <p v-if="state && !state.issues.length" class="mt-2 text-muted">{{ t('gidora.noIssues') }}</p>
 
     <ul v-else-if="state" class="mt-3 divide-y divide-hair">
       <li v-for="issue in state.issues" :key="issue.id" class="flex flex-wrap items-center justify-between gap-3 py-2">
@@ -239,7 +232,7 @@ async function confirmUnlink() {
       </li>
     </ul>
 
-    <AppDialog v-model:open="createOpen" :busy="creating" :dirty="!!draft.summary" :title="t('gidora.createIssue')">
+    <AppDialog v-model:open="createOpen" :busy="creating" :dirty="now !== start" :title="t('gidora.createIssue')">
       <LoadingSpinner v-if="metaLoading" />
       <form v-else :id="createFormId" novalidate @submit.prevent="createIssue">
         <div role="alert"><p v-if="metaProblem" class="mb-3 font-bold text-accent">{{ metaProblem }}</p></div>
@@ -262,7 +255,7 @@ async function confirmUnlink() {
       </form>
       <template #footer="{ close }">
         <AppButton @click="close">{{ t('action.cancel') }}</AppButton>
-        <AppButton type="submit" :form="createFormId" variant="primary" :aria-busy="creating" :disabled="metaLoading || creating">
+        <AppButton type="submit" :form="createFormId" variant="primary" :aria-busy="creating" :disabled="metaLoading || typesLoading || creating">
           {{ t(creating ? 'state.saving' : 'gidora.createIssue') }}
         </AppButton>
       </template>

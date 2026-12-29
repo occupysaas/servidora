@@ -3,6 +3,7 @@ package gidora
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,18 +116,23 @@ func (c *Client) Myself(ctx context.Context) (Account, error) {
 	return out, nil
 }
 
-// Projects lists up to 100 projects visible to the service account.
+// Projects lists up to 1000 projects visible to the service account.
 func (c *Client) Projects(ctx context.Context) ([]Project, error) {
-	var page struct {
-		Values []Project `json:"values"`
+	all := []Project{}
+	for range 10 {
+		var page struct {
+			IsLast bool      `json:"isLast"`
+			Values []Project `json:"values"`
+		}
+		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/rest/api/3/project/search?maxResults=100&startAt=%d", len(all)), nil, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Values...)
+		if page.IsLast || len(page.Values) == 0 {
+			break
+		}
 	}
-	if err := c.do(ctx, http.MethodGet, "/rest/api/3/project/search?maxResults=100", nil, &page); err != nil {
-		return nil, err
-	}
-	if page.Values == nil {
-		return []Project{}, nil
-	}
-	return page.Values, nil
+	return all, nil
 }
 
 // IssueTypes lists non-subtask issue types available for projectKey.
@@ -277,7 +283,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, dst any)
 		return &UpstreamError{Status: http.StatusBadGateway, Message: "Gidora's answer was too large."}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parseUpstreamError(resp.StatusCode, data)
+		// The answer can repeat what was sent, and people get to see it.
+		clean := strings.NewReplacer(c.token, "***", base64.StdEncoding.EncodeToString([]byte(c.email+":"+c.token)), "***")
+		return parseUpstreamError(resp.StatusCode, []byte(clean.Replace(string(data))))
 	}
 	if dst != nil && len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, dst); err != nil {

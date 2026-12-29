@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	netmail "net/mail"
 	"regexp"
@@ -17,7 +18,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
@@ -33,6 +33,7 @@ const (
 	maxWebhookBody   = 1 << 20
 	maxSummaryRunes  = 255
 	maxDescRunes     = 20000
+	maxIssues        = 100 // for one record; the page shows them all
 )
 
 var projectKeyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,39}$`)
@@ -196,7 +197,8 @@ func validateSettingsInput(in settingsInput, existing storedSettings, hasExistin
 	}
 	token := strings.TrimSpace(in.APIToken)
 	if token == "" {
-		if hasExisting && existing.apiToken != "" {
+		// The token is only for the server and the account that it was entered for.
+		if hasExisting && existing.apiToken != "" && existing.baseURL == baseURL && existing.email == strings.ToLower(email) {
 			token = existing.apiToken
 		} else {
 			errs["apiToken"] = "Enter an API token."
@@ -216,7 +218,7 @@ func validateSettingsInput(in settingsInput, existing storedSettings, hasExistin
 	if in.ClearWebhookSecret {
 		secret = ""
 	} else if in.WebhookSecret != "" {
-		if n := len(in.WebhookSecret); n < minWebhookSecret || n > maxWebhookSecret {
+		if n := utf8.RuneCountInString(in.WebhookSecret); n < minWebhookSecret || n > maxWebhookSecret {
 			errs["webhookSecret"] = fmt.Sprintf("Use %d to %d characters.", minWebhookSecret, maxWebhookSecret)
 		} else {
 			secret = in.WebhookSecret
@@ -341,11 +343,12 @@ func (s *Service) testConnection(w http.ResponseWriter, r *http.Request, _ auth.
 	if email == "" && hasExisting {
 		email = existing.email
 	}
-	if token == "" && hasExisting {
+	errs := map[string]string{}
+	clean, err := ValidateBaseURL(baseURL)
+	if token == "" && hasExisting && clean == existing.baseURL && strings.ToLower(email) == existing.email {
 		token = existing.apiToken
 	}
-	errs := map[string]string{}
-	if _, err := ValidateBaseURL(baseURL); err != nil {
+	if err != nil {
 		errs["baseUrl"] = err.Error()
 	}
 	if a, err := netmail.ParseAddress(email); err != nil || a.Address != email {
@@ -470,6 +473,13 @@ func (s *Service) issueTypes(w http.ResponseWriter, r *http.Request, p access.Pe
 	return nil
 }
 
+// belongs says whether the record is in the table. Administrators may read and
+// change everything, so asking for their permission doesn't tell.
+func belongs(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) (yes bool, err error) {
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+t.SQL()+" WHERE id = $1::uuid)", id).Scan(&yes)
+	return yes, err
+}
+
 func (s *Service) listRecordIssues(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	ctx := r.Context()
 	tableName, id := r.PathValue("table"), r.PathValue("id")
@@ -497,6 +507,11 @@ func (s *Service) listRecordIssues(w http.ResponseWriter, r *http.Request, p acc
 			return err
 		}
 		if !readable {
+			return gone
+		}
+		if found, err := belongs(ctx, tx, t, id); err != nil {
+			return err
+		} else if !found {
 			return gone
 		}
 		canWrite, err = records.Writable(ctx, tx, c, t.Name, id, p)
@@ -575,10 +590,10 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 		return gone
 	}
 	in, err := httpapi.Read[struct {
-		ProjectKey  string `json:"projectKey"`
-		IssueType   string `json:"issueType"`
-		Summary     string `json:"summary"`
-		Description string `json:"description"`
+		ProjectKey  string  `json:"projectKey"`
+		IssueType   string  `json:"issueType"`
+		Summary     string  `json:"summary"`
+		Description *string `json:"description"` // empty stays empty
 	}](w, r)
 	if err != nil {
 		return err
@@ -603,6 +618,18 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 		}
 		if !writable {
 			return httpapi.Fail(http.StatusForbidden, "You cannot create a Gidora issue for this record.")
+		}
+		if found, err := belongs(ctx, tx, t, id); err != nil {
+			return err
+		} else if !found {
+			return gone
+		}
+		var count int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM gidora_issues WHERE record_id = $1::uuid", id).Scan(&count); err != nil {
+			return err
+		}
+		if count >= maxIssues {
+			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("A record can have up to %d Gidora issues.", maxIssues))
 		}
 		var number, shortDesc, desc, priority, state string
 		err = tx.QueryRow(ctx, `SELECT coalesce(number, ''), coalesce(short_description, ''), coalesce(description, ''),
@@ -671,9 +698,9 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 	} else if utf8.RuneCountInString(summary) > maxSummaryRunes {
 		fieldErrs["summary"] = fmt.Sprintf("Use at most %d characters.", maxSummaryRunes)
 	}
-	descText := strings.TrimSpace(in.Description)
-	if descText == "" {
-		descText = strings.TrimSpace(rec.description)
+	descText := strings.TrimSpace(rec.description)
+	if in.Description != nil {
+		descText = strings.TrimSpace(*in.Description)
 	}
 	if utf8.RuneCountInString(descText) > maxDescRunes {
 		fieldErrs["description"] = fmt.Sprintf("Use at most %d characters.", maxDescRunes)
@@ -699,6 +726,9 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 		}
 		lines = append(lines, strings.Join(meta, " | "))
 	}
+	if rec.shortDescription != "" && !strings.Contains(summary, rec.shortDescription) {
+		lines = append(lines, rec.shortDescription)
+	}
 	if descText != "" {
 		lines = append(lines, descText)
 	}
@@ -708,6 +738,10 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 	}
 	adf := PlainDocument(strings.Join(lines, "\n"), "Open "+sourceLabel+" in Servidora", linkHref)
 
+	// From here on, an issue without a link would be lost. It's finished even if
+	// the person closes the page.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*requestTimeout)
+	defer cancel()
 	// Outbound calls stay outside any database transaction.
 	created, err := client.CreateIssue(ctx, CreateRequest{
 		ProjectKey:  projectKey,
@@ -720,13 +754,11 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 	}
 
 	remote := RemoteIssue{
-		ID:             created.ID,
-		Key:            strings.ToUpper(created.Key),
-		ProjectKey:     projectKey,
-		IssueType:      issueType,
-		Summary:        summary,
-		StatusName:     "To Do",
-		StatusCategory: "new",
+		ID:         created.ID,
+		Key:        strings.ToUpper(created.Key),
+		ProjectKey: projectKey,
+		IssueType:  issueType,
+		Summary:    summary,
 	}
 	if fetched, err := client.GetIssue(ctx, created.Key); err == nil {
 		if fetched.ID != "" {
@@ -758,27 +790,24 @@ func (s *Service) createRecordIssue(w http.ResponseWriter, r *http.Request, p ac
 	var saved LinkedIssue
 	err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `INSERT INTO gidora_issues
-			(table_name, record_id, issue_id, issue_key, project_key, issue_type, summary,
+			(server, table_name, record_id, issue_id, issue_key, project_key, issue_type, summary,
 			 status_name, status_category, priority_name, resolution_name, issue_url, created_by, created_by_name)
-			VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14)
+			VALUES ($15, $1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14)
 			RETURNING replace(id::text, '-', ''), table_name, replace(record_id::text, '-', ''),
 				issue_id, issue_key, project_key, issue_type, summary, status_name, status_category,
 				priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at`,
 			t.Name, id, remote.ID, remote.Key, remote.ProjectKey, remote.IssueType, remote.Summary,
 			remote.StatusName, remote.StatusCategory, remote.PriorityName, remote.ResolutionName,
-			issueURL, p.ID, p.Name).
+			issueURL, p.ID, p.Name, cfg.baseURL).
 			Scan(&saved.ID, &saved.Table, &saved.RecordID,
 				&saved.IssueID, &saved.IssueKey, &saved.ProjectKey, &saved.IssueType, &saved.Summary,
 				&saved.StatusName, &saved.StatusCategory, &saved.PriorityName, &saved.ResolutionName,
 				&saved.IssueURL, &saved.DeletedInGidora, &saved.CreatedBy, &saved.CreatedAt, &saved.SyncedAt)
-		var pg *pgconn.PgError
-		if errors.As(err, &pg) && pg.Code == "23505" {
-			return httpapi.Fail(http.StatusConflict, "This Gidora issue is already linked to the record.")
-		}
 		return err
 	})
 	if err != nil {
-		return err
+		slog.Error("a Gidora issue was made but not linked", "record", id, "issue", remote.Key, "error", err)
+		return httpapi.Fail(http.StatusInternalServerError, "The issue was made in Gidora, but couldn't be linked. Don't make it again: "+remote.Key+" "+issueURL)
 	}
 	httpapi.JSON(w, http.StatusCreated, saved)
 	return nil
@@ -800,15 +829,16 @@ func (s *Service) syncIssue(w http.ResponseWriter, r *http.Request, p access.Per
 		return err
 	}
 	var current LinkedIssue
+	var server string
 	err = pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT replace(id::text, '-', ''), table_name, replace(record_id::text, '-', ''),
 				issue_id, issue_key, project_key, issue_type, summary, status_name, status_category,
-				priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at
+				priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at, server
 			FROM gidora_issues WHERE id = $1::uuid`, linkID).
 			Scan(&current.ID, &current.Table, &current.RecordID,
 				&current.IssueID, &current.IssueKey, &current.ProjectKey, &current.IssueType, &current.Summary,
 				&current.StatusName, &current.StatusCategory, &current.PriorityName, &current.ResolutionName,
-				&current.IssueURL, &current.DeletedInGidora, &current.CreatedBy, &current.CreatedAt, &current.SyncedAt)
+				&current.IssueURL, &current.DeletedInGidora, &current.CreatedBy, &current.CreatedAt, &current.SyncedAt, &server)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return gone
 		}
@@ -831,6 +861,9 @@ func (s *Service) syncIssue(w http.ResponseWriter, r *http.Request, p access.Per
 		return err
 	}
 
+	if server != cfg.baseURL {
+		return httpapi.Fail(http.StatusConflict, "This issue is in another Gidora than the one that is connected: "+server)
+	}
 	lookup := current.IssueKey
 	if current.IssueID != "" {
 		lookup = current.IssueID
@@ -842,10 +875,10 @@ func (s *Service) syncIssue(w http.ResponseWriter, r *http.Request, p access.Per
 		err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `UPDATE gidora_issues
 				SET deleted_in_gidora = true, status_category = 'deleted', synced_at = now()
-				WHERE id = $1::uuid
+				WHERE id = $1::uuid AND synced_at = $2
 				RETURNING replace(id::text, '-', ''), table_name, replace(record_id::text, '-', ''),
 					issue_id, issue_key, project_key, issue_type, summary, status_name, status_category,
-					priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at`, linkID).
+					priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at`, linkID, current.SyncedAt).
 				Scan(&updated.ID, &updated.Table, &updated.RecordID,
 					&updated.IssueID, &updated.IssueKey, &updated.ProjectKey, &updated.IssueType, &updated.Summary,
 					&updated.StatusName, &updated.StatusCategory, &updated.PriorityName, &updated.ResolutionName,
@@ -880,17 +913,30 @@ func (s *Service) syncIssue(w http.ResponseWriter, r *http.Request, p access.Per
 				SET issue_id = $2, issue_key = $3, project_key = $4, issue_type = $5, summary = $6,
 					status_name = $7, status_category = $8, priority_name = $9, resolution_name = $10,
 					issue_url = $11, deleted_in_gidora = false, synced_at = now()
-				WHERE id = $1::uuid
+				WHERE id = $1::uuid AND synced_at = $12
 				RETURNING replace(id::text, '-', ''), table_name, replace(record_id::text, '-', ''),
 					issue_id, issue_key, project_key, issue_type, summary, status_name, status_category,
 					priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at`,
 				linkID, issueID, issueKey, projectKey, issueType, summary,
-				remote.StatusName, remote.StatusCategory, remote.PriorityName, remote.ResolutionName, issueURL).
+				remote.StatusName, remote.StatusCategory, remote.PriorityName, remote.ResolutionName, issueURL, current.SyncedAt).
 				Scan(&updated.ID, &updated.Table, &updated.RecordID,
 					&updated.IssueID, &updated.IssueKey, &updated.ProjectKey, &updated.IssueType, &updated.Summary,
 					&updated.StatusName, &updated.StatusCategory, &updated.PriorityName, &updated.ResolutionName,
 					&updated.IssueURL, &updated.DeletedInGidora, &updated.CreatedBy, &updated.CreatedAt, &updated.SyncedAt)
 		})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A webhook was faster, and knows more than the answer from before it.
+		var rows pgx.Rows
+		if rows, err = s.DB.Query(ctx, `SELECT replace(id::text, '-', ''), table_name, replace(record_id::text, '-', ''),
+				issue_id, issue_key, project_key, issue_type, summary, status_name, status_category,
+				priority_name, resolution_name, issue_url, deleted_in_gidora, created_by_name, created_at, synced_at
+			FROM gidora_issues WHERE id = $1::uuid`, linkID); err == nil {
+			updated, err = pgx.CollectExactlyOneRow(rows, pgx.RowToStructByPos[LinkedIssue])
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gone
+		}
 	}
 	if err != nil {
 		return err
@@ -1042,11 +1088,11 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) error {
 					deleted_in_gidora = false,
 					synced_at = now(),
 					last_event_at = greatest(last_event_at, $11)
-				WHERE (($1 <> '' AND issue_id = $1) OR ($2 <> '' AND issue_key = $2))
+				WHERE server = $12 AND (($1 <> '' AND issue_id = $1) OR ($2 <> '' AND issue_key = $2 AND ($1 = '' OR issue_id = '')))
 				  AND ($11 = 0 OR $11 >= last_event_at)`,
 				issue.ID, issue.Key, issue.ProjectKey, issue.IssueType, issue.Summary,
 				issue.StatusName, issue.StatusCategory, issue.PriorityName, issue.ResolutionName,
-				issueURL, payload.Timestamp)
+				issueURL, payload.Timestamp, cfg.baseURL)
 			if err != nil {
 				return err
 			}
@@ -1061,9 +1107,9 @@ func (s *Service) webhook(w http.ResponseWriter, r *http.Request) error {
 			tag, err := tx.Exec(ctx, `UPDATE gidora_issues
 				SET deleted_in_gidora = true, status_category = 'deleted', synced_at = now(),
 					last_event_at = greatest(last_event_at, $3)
-				WHERE (($1 <> '' AND issue_id = $1) OR ($2 <> '' AND issue_key = $2))
+				WHERE server = $4 AND (($1 <> '' AND issue_id = $1) OR ($2 <> '' AND issue_key = $2 AND ($1 = '' OR issue_id = '')))
 				  AND ($3 = 0 OR $3 >= last_event_at)`,
-				issue.ID, issue.Key, payload.Timestamp)
+				issue.ID, issue.Key, payload.Timestamp, cfg.baseURL)
 			if err != nil {
 				return err
 			}
@@ -1088,8 +1134,6 @@ func mapUpstreamError(err error) error {
 		switch ue.Status {
 		case http.StatusBadRequest:
 			return httpapi.Fail(http.StatusBadRequest, ue.Message)
-		case http.StatusNotFound:
-			return httpapi.Fail(http.StatusNotFound, ue.Message)
 		default:
 			return httpapi.Fail(http.StatusBadGateway, ue.Message)
 		}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,7 @@ type fakeGidora struct {
 	nextNum int
 	lastADF string
 	issues  map[string]*fakeGidoraIssue
+	reading func() bool // before an issue is read; false fails
 }
 
 func newFakeGidora(t *testing.T, email, token string) *fakeGidora {
@@ -80,11 +82,13 @@ func newFakeGidora(t *testing.T, email, token string) *fakeGidora {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		at, _ := strconv.Atoi(r.URL.Query().Get("startAt")) // one on each page
 		_ = json.NewEncoder(w).Encode(map[string]any{
+			"isLast": r.URL.Query().Get("startAt") == "1",
 			"values": []map[string]any{
 				{"id": "100", "key": "OPS", "name": "Operations"},
 				{"id": "101", "key": "ENG", "name": "Engineering"},
-			},
+			}[at : at+1],
 		})
 	})
 	mux.HandleFunc("GET /rest/api/3/issue/createmeta/{project}/issuetypes", func(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +132,7 @@ func newFakeGidora(t *testing.T, email, token string) *fakeGidora {
 			ProjectKey: strings.ToUpper(body.Fields.Project.Key),
 			IssueType:  body.Fields.IssueType.Name,
 			Summary:    body.Fields.Summary,
-			StatusName: "To Do",
+			StatusName: "Triage",
 			StatusCat:  "new",
 			Priority:   "High",
 		}
@@ -147,6 +151,14 @@ func newFakeGidora(t *testing.T, email, token string) *fakeGidora {
 			return
 		}
 		lookup := r.PathValue("idOrKey")
+		fg.mu.Lock()
+		reading := fg.reading
+		fg.mu.Unlock()
+		if reading != nil && !reading() {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"errorMessages":["Sent with ` + fg.token + `"]}`))
+			return
+		}
 		fg.mu.Lock()
 		var found *fakeGidoraIssue
 		for _, item := range fg.issues {
@@ -273,6 +285,19 @@ func TestGidoraSettingsAndAccess(t *testing.T) {
 	equal(t, "test ok", tested.at("ok"), true)
 	equal(t, "displayName", tested.at("displayName"), "Servidora Bot")
 
+	// The token isn't sent to another server or for another account.
+	other := newFakeGidora(t, "bot@example.com", "gidora-super-secret-token")
+	for _, tc := range [][2]string{{"PUT", "settings"}, {"POST", "test"}} {
+		for _, body := range []string{
+			fmt.Sprintf(`{"baseUrl":%q,"email":"bot@example.com"}`, other.srv.URL),
+			fmt.Sprintf(`{"baseUrl":%q,"email":"else@example.com"}`, fg.srv.URL),
+		} {
+			refused := ada.want(400, tc[0], "/api/servidora/1/gidora/"+tc[1], body)
+			equal(t, "token needed", refused.at("error", "fields", "apiToken") != nil, true)
+		}
+	}
+	equal(t, "calls to the other server", other.calls, 0)
+
 	// Clearing webhook secret works.
 	cleared := ada.want(200, "PUT", "/api/servidora/1/gidora/settings", fmt.Sprintf(
 		`{"baseUrl":%q,"email":"bot@example.com","clearWebhookSecret":true}`, fg.srv.URL))
@@ -350,7 +375,7 @@ func TestGidoraIssueLifecycleAndAccess(t *testing.T) {
 	linkID := created.at("id").(string)
 	equal(t, "issueKey", created.at("issueKey"), "OPS-1")
 	equal(t, "issueType", created.at("issueType"), "Bug")
-	equal(t, "statusName", created.at("statusName"), "To Do")
+	equal(t, "statusName", created.at("statusName"), "Triage")
 	equal(t, "statusCategory", created.at("statusCategory"), "new")
 	equal(t, "createdBy", created.at("createdBy"), "Bob Agent")
 	equal(t, "issueUrl", created.at("issueUrl"), fg.srv.URL+"/browse/OPS-1")
@@ -360,11 +385,16 @@ func TestGidoraIssueLifecycleAndAccess(t *testing.T) {
 	fg.mu.Lock()
 	adf := fg.lastADF
 	fg.mu.Unlock()
-	for _, want := range []string{"Bob Agent", "bob@example.com", incNum, "https://servidora.example.com/records/incident?open=incident/" + incID} {
+	for _, want := range []string{"Bob Agent", "bob@example.com", incNum, "Reproduced on Safari", "https://servidora.example.com/records/incident?open=incident/" + incID} {
 		if !strings.Contains(adf, want) {
 			t.Errorf("ADF description missing %q: %s", want, adf)
 		}
 	}
+
+	// A record of another table isn't an incident, also for an administrator.
+	plain := ada.want(201, "POST", nowPath+"task", `{"short_description":"Plain task"}`).at("result", "sys_id").(string)
+	ada.want(404, "GET", "/api/servidora/1/gidora/records/incident/"+plain+"/issues", "")
+	ada.want(404, "POST", "/api/servidora/1/gidora/records/incident/"+plain+"/issues", `{}`)
 
 	// Update issue in Gidora (including moving to ENG-42), then sync as Mei (readable!).
 	fg.mu.Lock()
@@ -399,12 +429,55 @@ func TestGidoraIssueLifecycleAndAccess(t *testing.T) {
 	afterUnlink := bob.want(200, "GET", "/api/servidora/1/gidora/records/incident/"+incID+"/issues", "")
 	equal(t, "unlinked", len(afterUnlink.at("issues").([]any)), 0)
 
+	// What someone empties isn't sent, and neither is what Bob can't read. A status
+	// that Gidora didn't say isn't made up, and errors don't repeat the token.
+	path := "/api/servidora/1/gidora/records/incident/" + incID + "/issues"
+	sent := func(body string) string {
+		bob.want(201, "POST", path, body)
+		fg.mu.Lock()
+		defer fg.mu.Unlock()
+		return fg.lastADF
+	}
+	if adf := sent(`{"summary":"Safe words","description":""}`); strings.Contains(adf, "Safari") || !strings.Contains(adf, "Checkout returns 500") {
+		t.Errorf("sent with an empty description: %s", adf)
+	}
+	ada.want(201, "POST", nowPath+"sys_user_role", `{"name":"keeper"}`)
+	rules := ada.want(200, "GET", tablesPath+"/task/rules", "").at("rules").([]any)
+	rules = append(rules, map[string]any{"action": "read", "field": "description", "role": "keeper"})
+	encoded, err := json.Marshal(map[string]any{"rules": rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada.want(200, "PUT", tablesPath+"/task/rules", string(encoded))
+	if adf := sent(`{}`); strings.Contains(adf, "Safari") {
+		t.Errorf("sent what Bob can't read: %s", adf)
+	}
+	fg.mu.Lock()
+	fg.reading = func() bool { return false }
+	fg.mu.Unlock()
+	unknown := bob.want(201, "POST", path, `{}`)
+	equal(t, "unknown status", unknown.at("statusName"), "")
+	failed := bob.want(502, "POST", "/api/servidora/1/gidora/issues/"+unknown.at("id").(string)+"/sync", "")
+	if message := failed.at("error", "message").(string); strings.Contains(message, "secret-token") {
+		t.Errorf("the token is in an error: %s", message)
+	}
+	fg.mu.Lock()
+	fg.reading = nil
+	fg.mu.Unlock()
+
+	// A table that extends incident works like it, and the page can tell.
+	ada.want(201, "POST", tablesPath, `{"name":"security_incident","label":"Security incident","extends":"incident","numberPrefix":"SEC"}`)
+	secID := ada.want(201, "POST", nowPath+"security_incident", `{"short_description":"Phishing"}`).at("result", "sys_id").(string)
+	ada.want(201, "POST", "/api/servidora/1/gidora/records/security_incident/"+secID+"/issues", `{}`)
+	ada.want(200, "GET", "/api/servidora/1/gidora/records/security_incident/"+secID+"/issues", "")
+	equal(t, "extends", fmt.Sprint(ada.want(200, "GET", "/api/servidora/1/records/incident/"+secID, "").at("extends")), "[task incident]")
+
 	// Problem table (when H2 adds it) works automatically.
 	ada.want(201, "POST", tablesPath, `{"name":"problem","label":"Problem","extends":"task","numberPrefix":"PRB"}`)
 	probID := ada.want(201, "POST", nowPath+"problem", `{"short_description":"Memory leak in worker"}`).at("result", "sys_id").(string)
 	probBug := ada.want(201, "POST", "/api/servidora/1/gidora/records/problem/"+probID+"/issues", `{"projectKey":"ENG","issueType":"Bug","summary":"Fix worker leak"}`)
 	equal(t, "problem issue table", probBug.at("table"), "problem")
-	equal(t, "problem issue key", probBug.at("issueKey"), "ENG-2")
+	equal(t, "problem issue key", probBug.at("projectKey"), "ENG")
 
 	// Deleting the parent record cascades and removes its Gidora links.
 	ada.want(204, "DELETE", nowPath+"problem/"+probID, "")
@@ -491,10 +564,38 @@ func TestGidoraWebhooks(t *testing.T) {
 	equal(t, "done category", listedDone.at("issues", 0, "statusCategory"), "done")
 	equal(t, "done resolution", listedDone.at("issues", 0, "resolutionName"), "Fixed")
 
+	// Another issue that has the old key by now doesn't change the link.
+	otherBody := fmt.Sprintf(`{"timestamp":3500,"webhookEvent":"jira:issue_updated","issue":{"id":"77777","key":%q,"fields":{"summary":"Another"}}}`, issueKey)
+	equal(t, "another issue", sendHook(200, otherBody, signWebhook(secret, otherBody), "deliv-other").at("updated"), 0.0)
+
+	// A webhook that comes while the status is read counts, not the older answer.
+	fg.mu.Lock()
+	fg.reading = func() bool {
+		body := fmt.Sprintf(`{"timestamp":3600,"webhookEvent":"jira:issue_updated","issue":{"id":%q,"key":%q,"fields":{"status":{"name":"Reopened","statusCategory":{"key":"new"}}}}}`, issueID, issueKey)
+		sendHook(200, body, signWebhook(secret, body), "deliv-during")
+		return true
+	}
+	fg.mu.Unlock()
+	linkID := created.at("id").(string)
+	raced := ada.want(200, "POST", "/api/servidora/1/gidora/issues/"+linkID+"/sync", "")
+	equal(t, "the newer status", raced.at("statusName"), "Reopened")
+	fg.mu.Lock()
+	fg.reading = nil
+	fg.mu.Unlock()
+
 	// jira:issue_deleted marks deletedInGidora.
 	delBody := fmt.Sprintf(`{"timestamp":4000,"webhookEvent":"jira:issue_deleted","issue":{"id":%q,"key":%q}}`, issueID, issueKey)
 	sendHook(200, delBody, signWebhook(secret, delBody), "deliv-4")
 	listedDel := ada.want(200, "GET", "/api/servidora/1/gidora/records/incident/"+incID+"/issues", "")
 	equal(t, "webhook deletedInGidora", listedDel.at("issues", 0, "deletedInGidora"), true)
 	equal(t, "webhook deleted category", listedDel.at("issues", 0, "statusCategory"), "deleted")
+
+	// Another Gidora has an issue with the same number. It isn't this one.
+	second := newFakeGidora(t, "bot@example.com", "secret-token")
+	ada.want(200, "PUT", "/api/servidora/1/gidora/settings", fmt.Sprintf(
+		`{"baseUrl":%q,"email":"bot@example.com","apiToken":"secret-token","defaultProject":"OPS"}`, second.srv.URL))
+	ada.want(409, "POST", "/api/servidora/1/gidora/issues/"+linkID+"/sync", "")
+	equal(t, "calls to the second server", second.calls, 0)
+	foreign := fmt.Sprintf(`{"timestamp":5000,"webhookEvent":"jira:issue_updated","issue":{"id":%q,"key":%q,"fields":{"summary":"Payroll"}}}`, issueID, issueKey)
+	equal(t, "from the second server", sendHook(200, foreign, signWebhook(secret, foreign), "deliv-5").at("updated"), 0.0)
 }

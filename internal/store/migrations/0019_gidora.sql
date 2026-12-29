@@ -19,6 +19,8 @@ CREATE TABLE gidora_issues (
     id                uuid PRIMARY KEY DEFAULT uuidv7(),
     table_name        text NOT NULL,
     record_id         uuid NOT NULL REFERENCES records.task (id) ON DELETE CASCADE,
+    -- The address it was made at. Another server can have the same numbers.
+    server            text NOT NULL,
     issue_id          text NOT NULL DEFAULT '',
     issue_key         text NOT NULL,
     project_key       text NOT NULL,
@@ -34,9 +36,9 @@ CREATE TABLE gidora_issues (
     created_by_name   text NOT NULL DEFAULT '',
     created_at        timestamptz NOT NULL DEFAULT now(),
     synced_at         timestamptz NOT NULL DEFAULT now(),
-    last_event_at     bigint NOT NULL DEFAULT 0,
-    UNIQUE (record_id, issue_key)
+    last_event_at     bigint NOT NULL DEFAULT 0
 );
+CREATE UNIQUE INDEX gidora_issues_once_idx ON gidora_issues (record_id, server, issue_id) WHERE issue_id <> '';
 CREATE INDEX gidora_issues_record_idx ON gidora_issues (record_id, created_at DESC, id DESC);
 CREATE INDEX gidora_issues_key_idx ON gidora_issues (issue_key);
 CREATE INDEX gidora_issues_issue_id_idx ON gidora_issues (issue_id) WHERE issue_id <> '';
