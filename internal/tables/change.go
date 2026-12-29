@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 )
 
@@ -43,8 +45,9 @@ var (
 	validPrefix = regexp.MustCompile(`^[A-Z]{1,10}$`)
 )
 
-// Create adds a table with its first fields, and returns it.
-func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
+// Create adds a table with its first fields, and returns it. Like the other
+// changes, it goes into the administration log with who made it.
+func (s *Service) Create(ctx context.Context, by string, t Table) (*Table, error) {
 	t.Label = strings.TrimSpace(t.Label)
 	wrong := map[string]string{}
 	checkName(wrong, t.Name)
@@ -101,6 +104,13 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 				return within(err, fmt.Sprintf("fields.%d.", i))
 			}
 		}
+		names := []string{}
+		for _, f := range made.Fields {
+			names = append(names, f.Name)
+		}
+		if err := history.Log(ctx, tx, by, history.TableCreated, t.Name, "", map[string]any{"label": t.Label, "extends": t.Extends, "fields": names}); err != nil {
+			return err
+		}
 		if t.Prefix == "" {
 			return nil
 		}
@@ -113,7 +123,7 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 }
 
 // Relabel gives a table another label.
-func (s *Service) Relabel(ctx context.Context, table, label string) (*Table, error) {
+func (s *Service) Relabel(ctx context.Context, by, table, label string) (*Table, error) {
 	label = strings.TrimSpace(label)
 	wrong := map[string]string{}
 	if checkLabel(wrong, label); len(wrong) > 0 {
@@ -124,19 +134,27 @@ func (s *Service) Relabel(ctx context.Context, table, label string) (*Table, err
 		if t == nil {
 			return errNoTable
 		}
-		_, err := tx.Exec(ctx, "UPDATE tables SET label = $2 WHERE id = $1", t.ID, label)
-		return err
+		if t.Label == label {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "UPDATE tables SET label = $2 WHERE id = $1", t.ID, label); err != nil {
+			return err
+		}
+		return history.Log(ctx, tx, by, history.TableChanged, table, "", map[string]any{"old": map[string]any{"label": t.Label}, "new": map[string]any{"label": label}})
 	})
 }
 
 // AddField adds a field to a table that may have records already.
-func (s *Service) AddField(ctx context.Context, table string, f Field) (*Table, error) {
+func (s *Service) AddField(ctx context.Context, by, table string, f Field) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
 		}
-		return addField(ctx, tx, c, t, f)
+		if err := addField(ctx, tx, c, t, f); err != nil {
+			return err
+		}
+		return history.Log(ctx, tx, by, history.FieldAdded, table, "", map[string]any{"field": f.Name, "new": t.Fields[len(t.Fields)-1]})
 	})
 }
 
@@ -150,7 +168,7 @@ type FieldChange struct {
 
 // ChangeField changes a field. Its name and type stay, because programs and
 // records rely on them.
-func (s *Service) ChangeField(ctx context.Context, table, field string, change FieldChange) (*Table, error) {
+func (s *Service) ChangeField(ctx context.Context, by, table, field string, change FieldChange) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
@@ -213,9 +231,14 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 			}
 		}
 		if change.Choices != nil {
-			return saveChoices(ctx, tx, c, old, f)
+			if err := saveChoices(ctx, tx, c, old, f); err != nil {
+				return err
+			}
 		}
-		return nil
+		if reflect.DeepEqual(*old, f) {
+			return nil
+		}
+		return history.Log(ctx, tx, by, history.FieldChanged, table, "", map[string]any{"field": f.Name, "old": *old, "new": f})
 	})
 }
 

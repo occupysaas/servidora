@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 )
 
@@ -39,9 +40,12 @@ type Rule struct {
 }
 
 // Protected says whether records of t decide who can do what. Whoever could
-// change them could make themselves an administrator of everything.
+// change them could make themselves an administrator of everything. Records of
+// a table that extends one of these are records of it too.
 func (t *Table) Protected() bool {
-	return slices.Contains([]string{"sys_user", "sys_user_group", "sys_user_role", "sys_user_has_role", "sys_group_has_role", "sys_user_grmember"}, t.Name)
+	return slices.ContainsFunc(t.Chain(), func(level *Table) bool {
+		return slices.Contains([]string{"sys_user", "sys_user_group", "sys_user_role", "sys_user_has_role", "sys_group_has_role", "sys_user_grmember"}, level.Name)
+	})
 }
 
 // Joins says whether f is one of the two references that a record of its table
@@ -65,7 +69,7 @@ func readRules(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
 }
 
 // SetRules replaces the rules of a table.
-func (s *Service) SetRules(ctx context.Context, table string, rules []Rule) (*Table, error) {
+func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
@@ -133,6 +137,14 @@ func (s *Service) SetRules(ctx context.Context, table string, rules []Rule) (*Ta
 		if len(wrong) > 0 {
 			return httpapi.Invalid(wrong)
 		}
-		return nil
+		old := make([]Rule, len(t.Rules))
+		copy(old, t.Rules)
+		for i := range old {
+			old[i].RoleID = ""
+		}
+		if slices.Equal(old, rules) {
+			return nil
+		}
+		return history.Log(ctx, tx, by, history.RulesChanged, table, "", map[string]any{"old": old, "new": rules})
 	})
 }

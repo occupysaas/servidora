@@ -11,6 +11,7 @@ import SelectInput from '../ui/SelectInput.vue'
 import TabPanel from '../ui/TabPanel.vue'
 import { deleteRecord, getActions, getForm, getRecord, type Actions, type Field, type Form, type Row } from './api'
 import { isLong, useFields, usualColumns } from './fields'
+import HistoryList from './HistoryList.vue'
 import RecordEditor from './RecordEditor.vue'
 import RecordList from './RecordList.vue'
 
@@ -51,7 +52,11 @@ watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
 }, { immediate: true })
 
 const title = computed(() => (loaded.value ? `${loaded.value.form.label}: ${loaded.value.can.title}` : t('record.title')))
-const tabs = computed(() => (loaded.value?.form.related.length ? [{ key: 'details', label: t('record.details') }, { key: 'related', label: t('record.related') }] : []))
+const tabs = computed(() => (loaded.value ? [
+  { key: 'details', label: t('record.details') },
+  ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
+  { key: 'history', label: t('history.title') },
+] : []))
 const groups = computed(() => {
   const all = [...(loaded.value?.form.fields ?? []), ...standard.value]
   return [all.filter((f) => !isLong(f)), all.filter(isLong)]
@@ -108,7 +113,7 @@ async function remove() {
     <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
     <LoadingSpinner v-else-if="!loaded" />
     <template v-else>
-      <component :is="tabs.length ? TabPanel : 'div'" :tab="tabs.length ? 'details' : undefined">
+      <TabPanel tab="details">
         <div v-if="loaded.can.write || loaded.can.delete" class="mb-4 flex flex-wrap gap-2">
           <AppButton v-if="loaded.can.write" variant="primary" @click="editing = true">{{ t('action.edit') }}</AppButton>
           <AppButton v-if="loaded.can.delete" variant="danger" @click="deleting = true">{{ t('action.delete') }}</AppButton>
@@ -119,13 +124,14 @@ async function remove() {
             <dd class="wrap-anywhere whitespace-pre-wrap" dir="auto"><button v-if="target(f)" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', target(f)!.table, target(f)!.id)">{{ show(f, loaded.row[f.name]) }}</button><template v-else>{{ show(f, loaded.row[f.name]) || '–' }}</template></dd>
           </div>
         </dl>
-      </component>
-      <TabPanel v-if="tabs.length" tab="related">
+      </TabPanel>
+      <TabPanel v-if="loaded.form.related.length" tab="related">
         <FormField class="max-w-md" :label="t('record.relatedFrom')"><SelectInput v-model="source" :options="sources" /></FormField>
         <EmptyState v-if="relatedFailed" :title="t('error.title')" :text="t('error.text')"><AppButton @click="loadRelated">{{ t('error.retry') }}</AppButton></EmptyState>
         <LoadingSpinner v-else-if="!related" />
         <RecordList v-else v-model:page="page" :table="related.name" :label="related.label" :filter="`${source.split('.')[1]}=${record!.id}`" :columns="relatedColumns" @open="(table, id) => emit('open', table, id)" />
       </TabPanel>
+      <TabPanel tab="history"><HistoryList v-if="tab === 'history'" :form="loaded.form" :id="record!.id" /></TabPanel>
       <RecordEditor v-model:open="editing" :form="loaded.form" :record="loaded.row" @saved="saved" />
       <AppDialog v-model:open="deleting" :busy="busy" :title="t('record.deleteQuestion')">
         <p class="wrap-anywhere"><bdi>{{ title }}</bdi></p>

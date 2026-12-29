@@ -45,5 +45,6 @@ export function useFields() {
     }
     return cell.display_value
   }
-  return { standard, show }
+  const moment = (at: string) => time.value.format(new Date(at))
+  return { standard, show, moment }
 }

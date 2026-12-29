@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -284,6 +285,11 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
 		return "", errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
 	}
+	if t.Protected() {
+		if err := logged(ctx, tx, c, t, []string{id}, history.RecordCreated, ch.values(), who); err != nil {
+			return "", err
+		}
+	}
 	return id, write(ctx, tx, id, ch.entries, who)
 }
 
@@ -324,13 +330,18 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		return err
 	}
 	args, compare := []any{id}, []string{}
+	var before, after []string
 	for _, s := range ch.sets {
 		args = append(args, s.value)
+		before = append(before, column{sql: fieldSQL(s.field, "a"), kind: s.field.Type}.value()+"::text")
+		after = append(after, column{sql: s.sql(fmt.Sprintf("$%d", len(args))), kind: s.field.Type}.value()+"::text")
 		compare = append(compare, fieldSQL(s.field, "a")+" IS DISTINCT FROM "+s.sql(fmt.Sprintf("$%d", len(args))))
 	}
 	different := make([]bool, len(compare))
+	var old, now []*string // the values as text, for the history
 	if len(compare) > 0 {
-		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different)
+		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"], ARRAY["+strings.Join(before, ", ")+"], ARRAY["+strings.Join(after, ", ")+
+			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different, &old, &now)
 		if err != nil {
 			return explain(err, t)
 		}
@@ -356,6 +367,7 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	if err := reachable(ctx, tx, c, changed, p); err != nil {
 		return err
 	}
+	var version int
 	for i, level := range t.Chain() {
 		args, sets := []any{id}, []string{}
 		if i == 0 {
@@ -369,8 +381,27 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		if len(sets) == 0 {
 			continue
 		}
-		if _, err := tx.Exec(ctx, "UPDATE "+level.SQL()+" SET "+strings.Join(sets, ", ")+" WHERE id = $1::uuid", args...); err != nil {
+		sql := "UPDATE " + level.SQL() + " SET " + strings.Join(sets, ", ") + " WHERE id = $1::uuid"
+		var err error
+		if i == 0 {
+			err = tx.QueryRow(ctx, sql+" RETURNING version", args...).Scan(&version)
+		} else {
+			_, err = tx.Exec(ctx, sql, args...)
+		}
+		if err != nil {
 			return explain(err, level)
+		}
+	}
+	for i, s := range ch.sets {
+		if different[i] {
+			if err := remember(ctx, tx, id, version, s.field, old[i], now[i], who); err != nil {
+				return err
+			}
+		}
+	}
+	if len(changed.sets) > 0 && t.Protected() {
+		if err := logged(ctx, tx, c, t, []string{id}, history.RecordChanged, changed.values(), who); err != nil {
+			return err
 		}
 	}
 	for _, s := range changed.sets {
@@ -410,19 +441,24 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	if err := may(ctx, tx, c, t, id, p, tables.Delete); err != nil {
 		return err
 	}
+	return erase(ctx, tx, c, t, []string{id}, who)
+}
+
+// erase deletes records of t, or of tables above and below it, with everything
+// that belongs to them. It doesn't check whether the person may.
+func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ids []string, who string) error {
 	top := t.Chain()[0]
-	// The record can belong to a table below t. Once it is locked in all of its
-	// tables, nobody can point to it any more.
-	var class int
-	if err := tx.QueryRow(ctx, "SELECT class FROM "+top.SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
-		return err
-	}
 	for _, own := range c.Tables {
-		if own.ID == class {
-			if _, err := tx.Exec(ctx, "SELECT FROM "+source(own, "a")+" WHERE a.id = $1::uuid FOR UPDATE", id); err != nil {
-				return err
-			}
+		if own.Chain()[0] != top {
+			continue
 		}
+		// Once a record is locked in all of its tables, nobody can point to it any more.
+		if _, err := tx.Exec(ctx, "SELECT FROM "+source(own, "a")+" WHERE a.id = ANY($1::text[]::uuid[]) AND a.class = $2 ORDER BY a.id FOR UPDATE", ids, own.ID); err != nil {
+			return err
+		}
+	}
+	if err := logged(ctx, tx, c, t, ids, history.RecordDeleted, nil, who); err != nil {
+		return err
 	}
 	changed := map[*tables.Table]map[string]bool{} // by topmost table: one change for each record
 	for _, other := range c.Tables {
@@ -433,17 +469,28 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 				continue
 			}
 			if f.Joins() {
-				if _, err := tx.Exec(ctx, "DELETE FROM "+other.SQL()+" WHERE "+f.Column()+" = $1::uuid", id); err != nil {
+				// Nothing is left of these without the record.
+				rows, err := tx.Query(ctx, "SELECT id::text FROM "+other.SQL()+" WHERE "+f.Column()+" = ANY($1::text[]::uuid[]) ORDER BY id FOR UPDATE", ids)
+				if err != nil {
 					return err
+				}
+				links, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				if err != nil {
+					return err
+				}
+				if len(links) > 0 {
+					if err := erase(ctx, tx, c, other, links, who); err != nil {
+						return err
+					}
 				}
 				continue
 			}
-			ids, err := empty(ctx, tx, f, id)
+			emptied, err := empty(ctx, tx, c, f, ids, who)
 			if err != nil {
 				return err
 			}
 			root := other.Chain()[0]
-			for _, id := range ids {
+			for _, id := range emptied {
 				if changed[root] == nil {
 					changed[root] = map[string]bool{}
 				}
@@ -451,37 +498,53 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			}
 		}
 	}
-	for root, ids := range changed {
+	for root, records := range changed {
 		if _, err := tx.Exec(ctx, "UPDATE "+root.SQL()+" SET version = version + 1, updated_by = $2, updated_at = "+later+
-			" WHERE id = ANY($1::text[]::uuid[])", slices.Collect(maps.Keys(ids)), who); err != nil {
+			" WHERE id = ANY($1::text[]::uuid[])", slices.Collect(maps.Keys(records)), who); err != nil {
 			return err
 		}
 	}
 	// The tables that extend the topmost one follow by themselves.
-	if _, err := tx.Exec(ctx, "DELETE FROM "+top.SQL()+" WHERE id = $1::uuid", id); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM "+top.SQL()+" WHERE id = ANY($1::text[]::uuid[])", ids); err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.ConstraintName == "access_rules_role_id_fkey" {
 			return httpapi.Fail(http.StatusConflict, "Access rules still name this role. Change them first.")
 		}
 		return err
 	}
-	_, err := tx.Exec(ctx, "DELETE FROM journal_entries WHERE record_id = $1::uuid", id)
-	return err
+	for _, table := range []string{"journal_entries", "record_history"} {
+		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[])", ids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// empty empties a field in all records where it points to id, and returns theirs.
-func empty(ctx context.Context, tx pgx.Tx, f *tables.Field, id string) ([]string, error) {
+// empty empties a field in all records where it points to one of ids, and
+// returns theirs.
+func empty(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, ids []string, who string) ([]string, error) {
 	// The topmost table first, like every other change.
-	rows, err := tx.Query(ctx, "SELECT a.id::text FROM "+source(f.Owner(), "a")+" WHERE "+fieldSQL(f, "a")+" = $1::uuid ORDER BY a.id FOR NO KEY UPDATE OF a", id)
+	where := " FROM " + source(f.Owner(), "a") + " WHERE " + fieldSQL(f, "a") + " = ANY($1::text[]::uuid[])"
+	rows, err := tx.Query(ctx, "SELECT a.id::text"+where+" ORDER BY a.id FOR NO KEY UPDATE OF a", ids)
 	if err != nil {
 		return nil, err
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(ids) == 0 {
+	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(found) == 0 {
 		return nil, err
 	}
-	_, err = tx.Exec(ctx, "UPDATE "+f.Owner().SQL()+" SET "+f.Column()+" = NULL WHERE "+f.Column()+" = $1::uuid", id)
-	return ids, err
+	// erase counts all fields that it empties in a record as one change.
+	if _, err := tx.Exec(ctx, "INSERT INTO record_history (record_id, version, field_id, old_value, at, by) SELECT a.id, a.version + 1, $2, replace("+
+		fieldSQL(f, "a")+"::text, '-', ''), date_trunc('second', clock_timestamp()), $3"+where, ids, f.ID, who); err != nil {
+		return nil, err
+	}
+	if f.Owner().Protected() {
+		if err := logged(ctx, tx, c, f.Owner(), found, history.RecordChanged, map[string]any{f.Name: nil}, who); err != nil {
+			return nil, err
+		}
+	}
+	_, err = tx.Exec(ctx, "UPDATE "+f.Owner().SQL()+" SET "+f.Column()+" = NULL WHERE "+f.Column()+" = ANY($1::text[]::uuid[])", ids)
+	return found, err
 }
 
 // writing runs a change, and runs it again if the database ended it because two

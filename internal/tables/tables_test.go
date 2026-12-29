@@ -64,7 +64,7 @@ var every = []Field{
 func TestEveryType(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
-	made := must(t)(s.Create(t.Context(), Table{Name: "thing", Label: " Thing ", Fields: every}))
+	made := must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: " Thing ", Fields: every}))
 	if made.Label != "Thing" || len(made.Fields) != len(every) || made.Field("notes").MaxLength != 255 ||
 		made.Field("part_of").Table != "thing" || len(made.Field("size").Choices) != 2 || made.Field("nothing") != nil {
 		t.Errorf("got %+v", made)
@@ -83,16 +83,16 @@ func TestExtend(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
 	text := func(name string) []Field { return []Field{{Name: name, Label: "A", Type: Text}} }
-	low := must(t)(s.Create(t.Context(), Table{Name: "low", Label: "Low", Extends: "task", Prefix: "LOW", Fields: text("one")}))
+	low := must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "low", Label: "Low", Extends: "task", Prefix: "LOW", Fields: text("one")}))
 	if low.Extends != "task" || low.Prefix != "LOW" || len(low.Fields) != 1 || low.Field("number") == nil || low.All()[0].Name != "number" {
 		t.Errorf("got %+v", low)
 	}
-	must(t)(s.Create(t.Context(), Table{Name: "lower", Label: "Lower", Extends: "low", Fields: text("two")}))
-	must(t)(s.Create(t.Context(), Table{Name: "beside", Label: "Beside", Extends: "task", Fields: text("two")})) // not in one record with the other
+	must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "lower", Label: "Lower", Extends: "low", Fields: text("two")}))
+	must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "beside", Label: "Beside", Extends: "task", Fields: text("two")})) // not in one record with the other
 
 	// A name means one field in every record.
 	for table, name := range map[string]string{"lower": "number", "low": "two", "task": "two", "beside": "state"} {
-		_, err := s.AddField(t.Context(), table, text(name)[0])
+		_, err := s.AddField(t.Context(), "ada@example.com", table, text(name)[0])
 		refused(t, table+"."+name, err, "name")
 	}
 	for wrong, table := range map[string]Table{
@@ -100,28 +100,28 @@ func TestExtend(t *testing.T) {
 		"numberPrefix":  {Name: "a", Label: "A", Prefix: "NUM"}, // has no field for it
 		"fields.0.name": {Name: "a", Label: "A", Extends: "low", Fields: text("one")},
 	} {
-		_, err := s.Create(t.Context(), table)
+		_, err := s.Create(t.Context(), "ada@example.com", table)
 		refused(t, wrong, err, wrong)
 	}
-	_, err := s.Create(t.Context(), Table{Name: "a", Label: "A", Extends: "task", Prefix: "x'"})
+	_, err := s.Create(t.Context(), "ada@example.com", Table{Name: "a", Label: "A", Extends: "task", Prefix: "x'"})
 	refused(t, "a wrong prefix", err, "numberPrefix")
-	_, err = s.Create(t.Context(), Table{Name: "a", Label: "A", Extends: "sys_user"})
+	_, err = s.Create(t.Context(), "ada@example.com", Table{Name: "a", Label: "A", Extends: "sys_user"})
 	refused(t, "another kind of person", err, "extends")
 	label := "B"
-	if _, err := s.ChangeField(t.Context(), "low", "number", FieldChange{Label: &label}); err == nil {
+	if _, err := s.ChangeField(t.Context(), "ada@example.com", "low", "number", FieldChange{Label: &label}); err == nil {
 		t.Error("a field changed through a table that only inherits it")
 	}
 	above := "lower"
 	for i := range 3 {
 		name := fmt.Sprintf("deep_%d", i)
-		must(t)(s.Create(t.Context(), Table{Name: name, Label: "Deep", Extends: above}))
+		must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: name, Label: "Deep", Extends: above}))
 		above = name
 	}
-	_, err = s.Create(t.Context(), Table{Name: "deeper", Label: "Deeper", Extends: above})
+	_, err = s.Create(t.Context(), "ada@example.com", Table{Name: "deeper", Label: "Deeper", Extends: above})
 	refused(t, "a sixth level", err, "extends")
 
 	// What Servidora brings along can grow too, also with a reference to people.
-	person := must(t)(s.AddField(t.Context(), "sys_user", Field{Name: "boss", Label: "Boss", Type: Reference, Table: "sys_user", Default: "me"}))
+	person := must(t)(s.AddField(t.Context(), "ada@example.com", "sys_user", Field{Name: "boss", Label: "Boss", Type: Reference, Table: "sys_user", Default: "me"}))
 	if f := person.Field("boss"); f.Default != "" || s.scan(t, "SELECT count(*)::text FROM pg_indexes WHERE schemaname = 'public' AND indexname = $1", fmt.Sprintf("i%d", f.ID)) != "1" {
 		t.Errorf("got %+v", f)
 	}
@@ -130,7 +130,7 @@ func TestExtend(t *testing.T) {
 func TestWrongDefinitions(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
-	must(t)(s.Create(t.Context(), Table{Name: "thing", Label: "Thing", Fields: every[:1]}))
+	must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing", Fields: every[:1]}))
 	long := strings.Repeat("x", 101)
 	for _, tc := range []struct {
 		wrong string
@@ -162,14 +162,14 @@ func TestWrongDefinitions(t *testing.T) {
 		{"choices", Field{Name: "a", Label: "A", Type: Choice, Choices: []Option{{"", "A", true}}}},
 		{"mandatory", Field{Name: "a", Label: "A", Type: YesNo, Mandatory: true}},
 	} {
-		_, err := s.AddField(t.Context(), "thing", tc.field)
+		_, err := s.AddField(t.Context(), "ada@example.com", "thing", tc.field)
 		refused(t, fmt.Sprintf("%+v", tc.field), err, tc.wrong)
 	}
-	_, err := s.Create(t.Context(), Table{Name: "thing", Label: "Again"})
+	_, err := s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Again"})
 	refused(t, "a second table", err, "name")
-	_, err = s.Create(t.Context(), Table{Name: "sys_user", Label: "People"})
+	_, err = s.Create(t.Context(), "ada@example.com", Table{Name: "sys_user", Label: "People"})
 	refused(t, "a table of Servidora's own", err, "name")
-	_, err = s.Create(t.Context(), Table{Name: "other", Label: "Other", Fields: []Field{every[0], {Name: "x", Label: "X", Type: "json"}}})
+	_, err = s.Create(t.Context(), "ada@example.com", Table{Name: "other", Label: "Other", Fields: []Field{every[0], {Name: "x", Label: "X", Type: "json"}}})
 	refused(t, "a wrong field in a new table", err, "fields.1.type")
 
 	// None of that left anything behind.
@@ -193,13 +193,13 @@ func refused(t *testing.T, what string, err error, field string) {
 func TestChangeField(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
-	made := must(t)(s.Create(t.Context(), Table{Name: "thing", Label: "Thing", Fields: every}))
+	made := must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing", Fields: every}))
 	title := made.Field("title")
 	s.exec(t, "INSERT INTO "+made.SQL()+who+", "+title.Column()+") SELECT $1, 'ada', 'ada', repeat('x', 80)", made.ID)
 	file := s.scan(t, "SELECT relfilenode::text FROM pg_class WHERE oid = $1::regclass", made.SQL())
 
 	label, no, length := "Headline", false, 200
-	changed := must(t)(s.ChangeField(t.Context(), "thing", "title", FieldChange{Label: &label, Mandatory: &no, MaxLength: &length}))
+	changed := must(t)(s.ChangeField(t.Context(), "ada@example.com", "thing", "title", FieldChange{Label: &label, Mandatory: &no, MaxLength: &length}))
 	if f := changed.Field("title"); f.Label != label || f.Mandatory || f.MaxLength != 200 || f.ID != title.ID {
 		t.Errorf("got %+v", f)
 	}
@@ -209,7 +209,7 @@ func TestChangeField(t *testing.T) {
 	}
 
 	sizes := []Option{{"m", "Medium", true}, {"l", "Large", true}, {"s", "Tiny", false}}
-	changed = must(t)(s.ChangeField(t.Context(), "thing", "size", FieldChange{Choices: &sizes}))
+	changed = must(t)(s.ChangeField(t.Context(), "ada@example.com", "thing", "size", FieldChange{Choices: &sizes}))
 	if got := changed.Field("size").Choices; len(got) != 3 || got[0].Value != "m" || got[2] != sizes[2] {
 		t.Errorf("choices = %+v", got)
 	}
@@ -223,13 +223,13 @@ func TestChangeField(t *testing.T) {
 		{"title", "maxLength", FieldChange{MaxLength: &shorter}},
 		{"cost", "maxLength", FieldChange{MaxLength: &shorter}},
 	} {
-		_, err := s.ChangeField(t.Context(), "thing", tc.field, tc.change)
+		_, err := s.ChangeField(t.Context(), "ada@example.com", "thing", tc.field, tc.change)
 		refused(t, tc.field, err, tc.wrong)
 	}
-	if _, err := s.ChangeField(t.Context(), "thing", "nothing", FieldChange{}); !errors.Is(err, errNoField) {
+	if _, err := s.ChangeField(t.Context(), "ada@example.com", "thing", "nothing", FieldChange{}); !errors.Is(err, errNoField) {
 		t.Errorf("a missing field gave %v", err)
 	}
-	if _, err := s.AddField(t.Context(), "nothing", every[0]); !errors.Is(err, errNoTable) {
+	if _, err := s.AddField(t.Context(), "ada@example.com", "nothing", every[0]); !errors.Is(err, errNoTable) {
 		t.Errorf("a missing table gave %v", err)
 	}
 }
@@ -239,7 +239,7 @@ func TestTwoServers(t *testing.T) {
 	t.Parallel()
 	one := newService(t)
 	two := &Service{DB: one.DB}
-	must(t)(one.Create(t.Context(), Table{Name: "thing", Label: "Thing"}))
+	must(t)(one.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing"}))
 	before, err := two.Load(t.Context())
 	if err != nil || before.Table("thing") == nil {
 		t.Fatalf("the second server has %+v, %v", before, err)
@@ -247,7 +247,7 @@ func TestTwoServers(t *testing.T) {
 	if again, _ := two.Load(t.Context()); again != before {
 		t.Error("it read the catalog again without a change")
 	}
-	must(t)(one.AddField(t.Context(), "thing", every[1]))
+	must(t)(one.AddField(t.Context(), "ada@example.com", "thing", every[1]))
 	after, err := two.Load(t.Context())
 	if err != nil || len(after.Table("thing").Fields) != 1 || len(before.Table("thing").Fields) != 0 {
 		t.Errorf("after the change it has %+v, %v", after, err)
@@ -258,13 +258,13 @@ func TestTwoServers(t *testing.T) {
 func TestChangesAtOnce(t *testing.T) {
 	t.Parallel()
 	one := newService(t)
-	must(t)(one.Create(t.Context(), Table{Name: "thing", Label: "Thing"}))
+	must(t)(one.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing"}))
 	servers := []*Service{one, {DB: one.DB}}
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
 			f := Field{Name: fmt.Sprintf("part_%d", i), Label: "Part", Type: Reference, Table: "thing"}
-			if _, err := servers[i%2].AddField(t.Context(), "thing", f); err != nil {
+			if _, err := servers[i%2].AddField(t.Context(), "ada@example.com", "thing", f); err != nil {
 				t.Error(err)
 			}
 		})
@@ -282,7 +282,7 @@ func TestChangesAtOnce(t *testing.T) {
 func TestReferences(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
-	made := must(t)(s.Create(t.Context(), Table{Name: "thing", Label: "Thing", Fields: every}))
+	made := must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing", Fields: every}))
 	f := made.Field("part_of")
 	s.exec(t, "INSERT INTO "+made.SQL()+who+") VALUES ($1, 'a', 'a')", made.ID)
 	s.exec(t, "INSERT INTO "+made.SQL()+who+", "+f.Column()+") SELECT $1, 'b', 'b', id FROM "+made.SQL(), made.ID)
@@ -316,7 +316,7 @@ func TestReferences(t *testing.T) {
 func TestBusyTable(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
-	made := must(t)(s.Create(t.Context(), Table{Name: "thing", Label: "Thing"}))
+	made := must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing"}))
 	report, err := s.DB.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +327,7 @@ func TestBusyTable(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.AddField(t.Context(), "thing", every[1])
+		_, err := s.AddField(t.Context(), "ada@example.com", "thing", every[1])
 		done <- err
 	}()
 	// Until the change waits for the table, and then until it has given up once.
@@ -352,7 +352,7 @@ func TestBusyTable(t *testing.T) {
 func TestPatience(t *testing.T) {
 	t.Parallel()
 	s := newService(t)
-	made := must(t)(s.Create(t.Context(), Table{Name: "thing", Label: "Thing"}))
+	made := must(t)(s.Create(t.Context(), "ada@example.com", Table{Name: "thing", Label: "Thing"}))
 	err := pgx.BeginFunc(t.Context(), s.DB, func(tx pgx.Tx) error {
 		e := &edit{Tx: tx, end: time.Now().Add(-time.Second)}
 		if err := e.alter(t.Context(), "LOCK TABLE "+made.SQL()); err != nil {

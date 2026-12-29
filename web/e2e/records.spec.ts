@@ -137,6 +137,8 @@ test('the back button asks before it throws away what was typed', async ({ page 
   await page.goBack()
   await button(page, 'Keep editing').click()
   await expect(dialog(page).getByLabel('Name')).toHaveValue('Someone else')
+  // The browser had gone back already. The router puts the address right first.
+  await expect(page).toHaveURL(/open=sys_user/)
   await page.goBack()
   await button(page, 'Discard').click()
   await expect(dialog(page).getByRole('heading')).toContainText('TASK')
@@ -203,8 +205,45 @@ for (const [locale, theme] of [['en', 'dark'], ['de', 'light'], ['he', 'light']]
     await page.goto(`/records/task?open=task/${id}`)
     await expect(dialog(page).locator('dl').first()).toBeVisible()
     await checkPage(page)
-    await dialog(page).getByRole('tab').last().click()
+    await dialog(page).getByRole('tab').nth(1).click()
     await expect(dialog(page).locator('select').first()).toBeVisible()
     await checkPage(page)
   })
 }
+
+test('a record shows who changed what', async ({ page }) => {
+  const title = `History ${unique()}`
+  const { sys_id: id } = await add(page, title)
+  await open(page, `/records/task?open=task/${id}&tab=history`)
+  await expect(dialog(page).getByText('Nothing has changed')).toBeVisible()
+  await page.request.patch(`/api/now/table/task/${id}`, { data: { short_description: `${title} again`, priority: '2' } })
+  await page.reload()
+  const change = dialog(page).getByRole('tabpanel', { name: 'History' }).getByRole('listitem')
+  await expect(change).toHaveCount(1)
+  await expect(change).toContainText('@example.com')
+  await expect(change.getByRole('deletion').filter({ hasText: 'Medium' })).toBeVisible()
+  await expect(change.getByRole('insertion').filter({ hasText: 'High' })).toBeVisible()
+  await checkPage(page)
+
+  for (let i = 0; i < 50; i++) await page.request.patch(`/api/now/table/task/${id}`, { data: { short_description: String(i) } })
+  await page.reload()
+  await expect(change).toHaveCount(50)
+  await button(page, 'Older').click()
+  await expect(change).toHaveCount(1)
+  await expect(button(page, 'Newer')).toBeFocused()
+  await button(page, 'Newer').click()
+  await expect(change).toHaveCount(50)
+})
+
+test('administrators find deleted records in the log', async ({ page }) => {
+  const title = `Gone ${unique()}`
+  const { sys_id: id, number } = await add(page, title)
+  await page.request.delete(`/api/now/table/task/${id}`)
+  await open(page, '/log')
+  const row = page.getByRole('row').filter({ hasText: number })
+  await expect(row).toContainText('Record deleted')
+  await checkPage(page)
+  await row.getByRole('button').click()
+  await expect(dialog(page).getByText(id)).toBeVisible()
+  await checkPage(page)
+})
