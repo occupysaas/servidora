@@ -119,6 +119,26 @@ type runState struct {
 	triggeredByID   string
 }
 
+// lockRun locks the record of a run and then the run. Everything takes these
+// locks in this order: a change of the record first, then an approval round, then
+// the run. So nobody changes the record while the run looks at it.
+func lockRun(ctx context.Context, tx pgx.Tx, c *tables.Catalog, runID string) (*runState, error) {
+	var tableID int
+	var recordID string
+	err := tx.QueryRow(ctx, "SELECT table_id, replace(record_id::text, '-', '') FROM flow_runs WHERE id = $1::uuid", runID).Scan(&tableID, &recordID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errNoRun
+	} else if err != nil {
+		return nil, err
+	}
+	if t := c.OfID(tableID); t != nil {
+		if _, err := records.Lock(ctx, tx, t, recordID); err != nil {
+			return nil, err
+		}
+	}
+	return loadRunForUpdate(ctx, tx, runID)
+}
+
 func loadRunForUpdate(ctx context.Context, tx pgx.Tx, runID string) (*runState, error) {
 	var r runState
 	var rawSteps, rawCursor []byte
@@ -347,7 +367,7 @@ func (s *Service) resumeTaskWaits(ctx context.Context, tx pgx.Tx, c *tables.Cata
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT replace(id::text, '-', ''), waiting_step_id
-		FROM flow_runs WHERE waiting_task_id = $1::uuid AND status = 'waiting' AND waiting_kind = 'task' ORDER BY id FOR UPDATE`, taskID)
+		FROM flow_runs WHERE waiting_task_id = $1::uuid AND status = 'waiting' AND waiting_kind = 'task' ORDER BY id`, taskID)
 	if err != nil {
 		return err
 	}
@@ -357,11 +377,13 @@ func (s *Service) resumeTaskWaits(ctx context.Context, tx pgx.Tx, c *tables.Cata
 		return err
 	}
 	for _, w := range waiters {
-		r, err := loadRunForUpdate(ctx, tx, w.ID)
-		if err != nil {
+		r, err := lockRun(ctx, tx, c, w.ID)
+		if errors.Is(err, errNoRun) {
+			continue // its flow was deleted meanwhile
+		} else if err != nil {
 			return err
 		}
-		if r.status != StatusWaiting || r.waitingKind != "task" {
+		if r.status != StatusWaiting || r.waitingKind != "task" || r.waitingTaskID != taskID {
 			continue
 		}
 		r.status = StatusRunning
@@ -451,7 +473,7 @@ func (s *Service) CancelRun(ctx context.Context, by, runID string) (Run, error) 
 		return Run{}, err
 	}
 	err = records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
-		r, err := loadRunForUpdate(ctx, tx, runID)
+		r, err := lockRun(ctx, tx, c, runID)
 		if err != nil {
 			return err
 		}
@@ -504,16 +526,22 @@ func (s *Service) resumeOneDue(ctx context.Context) (bool, error) {
 		var runID string
 		err := tx.QueryRow(ctx, `SELECT replace(id::text, '-', '') FROM flow_runs
 			WHERE status = 'waiting' AND (waiting_kind = 'duration' AND resume_at <= now() OR waiting_kind = 'task' AND waiting_task_id IS NULL)
-			ORDER BY resume_at, id LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&runID)
+			ORDER BY resume_at, id LIMIT 1`).Scan(&runID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		} else if err != nil {
 			return err
 		}
 		did = true
-		r, err := loadRunForUpdate(ctx, tx, runID)
-		if err != nil {
+		r, err := lockRun(ctx, tx, c, runID)
+		if errors.Is(err, errNoRun) {
+			return nil // its flow was deleted meanwhile
+		} else if err != nil {
 			return err
+		}
+		// Another server or a person may have been first.
+		if due := r.waitingKind == WaitDuration && r.resumeAt != nil && !r.resumeAt.After(time.Now()) || r.waitingKind == "task" && r.waitingTaskID == ""; r.status != StatusWaiting || !due {
+			return nil
 		}
 		p := systemPerson(r.triggeredBy)
 		if r.triggeredByID != "" {
