@@ -1,6 +1,7 @@
 import type { Reply } from '../api/client'
 import { setRule, type Rule as ApprovalRule } from '../approvals/api'
 import { setQuestions, setSteps, type Question, type Step } from '../catalog/api'
+import { setSettings } from '../changes/api'
 import { changeField, changeTable, getTable, setForm, setRules, type Arrangement, type Own, type Rule } from './api'
 
 export interface Entry {
@@ -26,7 +27,10 @@ export async function undo(e: Entry): Promise<Reply<unknown>> {
     case 'rules_changed': return setRules(e.table, e.detail.old as Rule[], e.detail.new as Rule[])
     case 'questions_changed': return setQuestions(e.record!, e.detail.old as Question[], e.detail.revision as number)
     case 'steps_changed': return setSteps(e.record!, e.detail.old as Step[], e.detail.revision as number)
-    case 'approval_changed': return setRule(e.record!, e.detail.old as ApprovalRule | null)
+    case 'approval_changed': {
+      const old = e.detail.old as ApprovalRule | null
+      return e.record ? setRule(e.record, old) : setSettings(old)
+    }
     case 'field_added': return changeField(e.table, e.detail.field as string, { hidden: true, mandatory: false })
     case 'field_changed': {
       const old = e.detail.old as Own

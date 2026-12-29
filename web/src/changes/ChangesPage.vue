@@ -102,7 +102,7 @@ async function choose() {
           <tr v-for="week in cells.length / 7" :key="week">
             <td v-for="{ day, changes } in cells.slice(week * 7 - 7, week * 7)" :key="day.getTime()" class="h-28 border border-hair p-1 align-top">
               <p class="mb-1 px-1" :class="{ 'text-muted': !inMonth(day), 'font-bold': inMonth(day) }"><time :datetime="`${nameOf(day)}-${String(day.getDate()).padStart(2, '0')}`" :aria-current="day.toDateString() === today.toDateString() ? 'date' : undefined" class="aria-[current=date]:rounded aria-[current=date]:bg-selected aria-[current=date]:px-2 aria-[current=date]:text-selected-ink">{{ n(day.getDate()) }}</time></p>
-              <ul v-if="changes.length" class="grid gap-1">
+              <ul v-if="changes.length" class="grid grid-cols-[minmax(0,1fr)] gap-1">
                 <li v-for="change in changes.slice(0, inDay)" :key="change.id"><RouterLink :to="link(change)" class="block min-h-6 truncate rounded bg-tag px-1 text-sm hover:underline"><span class="text-muted">{{ time(change, day) }}</span> <bdi>{{ change.name || change.number }}</bdi></RouterLink></li>
                 <li v-if="changes.length > inDay"><button type="button" class="min-h-6 cursor-pointer px-1 text-sm font-bold text-accent underline hover:text-accent-hover" @click="opened = day">{{ t('change.more', { n: n(changes.length - inDay) }) }}</button></li>
               </ul>

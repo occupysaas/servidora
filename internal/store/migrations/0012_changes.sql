@@ -59,6 +59,7 @@ CREATE TABLE records.change_task (
     planned_start_date timestamptz,
     planned_end_date   timestamptz
 );
+CREATE INDEX change_task_change ON records.change_task (change_request);
 DO $$ DECLARE t integer; BEGIN
     FOR t IN SELECT id FROM tables WHERE name IN ('change_request', 'change_task') LOOP
         EXECUTE format('CREATE SEQUENCE records.n%s', t);
