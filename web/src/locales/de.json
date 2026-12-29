@@ -422,6 +422,7 @@
   "sla.ended": "Beendet",
   "sla.holidayAnnual": "Wiederholt sich jährlich",
   "sla.holidayDate": "Datum",
+  "sla.holidayName": "Feiertagsname",
   "sla.holidays": "Feiertage",
   "sla.inactive": "Inaktiv",
   "sla.newDefinition": "Neues Ziel",

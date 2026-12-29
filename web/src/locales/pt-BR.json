@@ -422,6 +422,7 @@
   "sla.ended": "Encerrado",
   "sla.holidayAnnual": "Repete todos os anos",
   "sla.holidayDate": "Data",
+  "sla.holidayName": "Nome do feriado",
   "sla.holidays": "Feriados",
   "sla.inactive": "Inativo",
   "sla.newDefinition": "Nova meta",

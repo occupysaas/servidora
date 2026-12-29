@@ -403,7 +403,7 @@ async function confirmDelete() {
             <FormField :label="t('sla.holidayDate')" :error="schedErrors[`holidays.${i}.date`]">
               <TextInput v-model="h.date" placeholder="YYYY-MM-DD" />
             </FormField>
-            <FormField :label="t('table.nameField')" :error="schedErrors[`holidays.${i}.name`]">
+            <FormField :label="t('sla.holidayName')" :error="schedErrors[`holidays.${i}.name`]">
               <TextInput v-model="h.name" />
             </FormField>
             <FormActions>

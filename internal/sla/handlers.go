@@ -399,6 +399,9 @@ func validateDefinition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, in de
 	if d.WarningPercent < 0 || d.WarningPercent > 99 {
 		wrong["warningPercent"] = "Enter a whole number from 0 to 99."
 	}
+	if d.Position < 0 || d.Position > 100000 {
+		wrong["position"] = "Enter a whole number from 0 to 100000."
+	}
 	if d.ScheduleID != "" {
 		if !records.IsID(d.ScheduleID) {
 			wrong["scheduleId"] = "There is no such schedule."

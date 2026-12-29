@@ -72,12 +72,13 @@ func TestSLAAccessAndValidation(t *testing.T) {
 	equal(t, "bad timezone", badSched.at("error", "fields", "timezone") != nil, true)
 	equal(t, "empty windows", badSched.at("error", "fields", "windows") != nil, true)
 
-	// Definition validation: non-task table and invalid condition refused.
-	badDef := ada.want(400, "POST", slaPath+"/definitions", `{"name":"Bad","table":"sys_user","targetType":"other","durationSeconds":0,"warningPercent":100,"startCondition":"nope=1"}`)
+	// Definition validation: non-task table, invalid condition, and out-of-range position refused.
+	badDef := ada.want(400, "POST", slaPath+"/definitions", `{"name":"Bad","table":"sys_user","targetType":"other","durationSeconds":0,"warningPercent":100,"position":-1,"startCondition":"nope=1"}`)
 	equal(t, "non-task table", badDef.at("error", "fields", "table") != nil, true)
 	equal(t, "bad targetType", badDef.at("error", "fields", "targetType") != nil, true)
 	equal(t, "bad duration", badDef.at("error", "fields", "durationSeconds") != nil, true)
 	equal(t, "bad warning", badDef.at("error", "fields", "warningPercent") != nil, true)
+	equal(t, "bad position", badDef.at("error", "fields", "position") != nil, true)
 
 	badCond := ada.want(400, "POST", slaPath+"/definitions", `{"name":"BadCond","table":"incident","targetType":"response","durationSeconds":900,"startCondition":"not_a_field=1"}`)
 	equal(t, "bad startCondition", badCond.at("error", "fields", "startCondition") != nil, true)
