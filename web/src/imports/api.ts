@@ -1,37 +1,20 @@
 import { call } from '../api/client'
 
-export interface FieldOption {
-  name: string
-  label: string
-  type: string
-  mandatory: boolean
+export interface Column { name: string; sample: string[]; field?: string; match: boolean }
+export interface Preview { rows: number; fields: { name: string; label: string; mandatory: boolean }[]; columns: Column[] }
+export interface Part { rows: number; next: number; created: number; updated: number; failed: number; problems: { row: number; text: string }[] }
+export interface File { table: string; format: 'csv' | 'json'; content: string }
+export interface Choice { mapping: Record<string, string>; match: string[] }
+
+export const previewImport = (file: File) => call<Preview>('POST', '/imports/preview', file)
+/** Imports the rows from `from` on, as far as one request gets. With `check`, it only tries the first ones. */
+export const runImport = (file: File, choice: Choice, from: number, check = false) => call<Part>('POST', '/imports/run', { ...file, ...choice, from, check })
+
+/** The text of a file. Exports from some programs aren't in UTF-8. */
+export function decode(data: ArrayBuffer) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(data)
+  } catch {
+    return new TextDecoder('windows-1252').decode(data)
+  }
 }
-
-export interface PreviewResult {
-  table: string
-  headers: string[]
-  fields: FieldOption[]
-  suggested_mapping: Record<string, string>
-  suggested_match: string
-  total_rows: number
-  preview_rows: Record<string, string>[]
-}
-
-export interface RunResult {
-  table: string
-  created: number
-  updated: number
-  skipped: number
-  errors?: string[]
-}
-
-export const previewImport = (table: string, format: 'csv' | 'json', content: string) =>
-  call<PreviewResult>('POST', '/imports/preview', { table, format, content })
-
-export const runImport = (
-  table: string,
-  format: 'csv' | 'json',
-  content: string,
-  mapping: Record<string, string>,
-  match_column: string,
-) => call<RunResult>('POST', '/imports/run', { table, format, content, mapping, match_column })

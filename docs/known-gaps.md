@@ -58,3 +58,8 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T7 | Save rules don't count for tasks that the catalog makes, nor for other steps that Servidora takes by itself. | They count as soon as someone changes the task. |
 | S1 | The table that gives the priority for impact and urgency has no page and no API. | Choose the priority by hand, or add a save rule. |
 | S1 | People who aren't agents can't add anything to their incident after they reported it. | S5 brings comments. |
+| X2 | When a record was made and last changed isn't imported. It is the time of the import. | Import it into a field of your own. |
+| X2 | Only the current values are imported, without history, comments or files. | S5 brings comments and files. |
+| X2 | An import can't empty a field. | Empty it by hand or through the API. |
+| X2 | If two systems call different records the same, for example 1, 2 and 3, a file from the second one finds the records of the first. | Mark a column that goes into a field, or make the values different first. |
+| X2 | Requests and changes that are closed already may be refused, because their own checks count for imports too. | The report says which rows. |

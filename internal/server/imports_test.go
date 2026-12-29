@@ -1,61 +1,113 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
-func TestFileImportsPreviewCrossFileReferencesAndIdempotency(t *testing.T) {
+const importsPath = "/api/servidora/1/imports"
+
+func TestImports(t *testing.T) {
 	t.Parallel()
 	s := newSite(t)
 	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	mei.want(403, "POST", importsPath+"/preview", `{"table":"task","format":"csv","content":"short_description\nHello"}`)
+	mei.want(403, "POST", importsPath+"/run", `{"table":"task","format":"csv","content":"short_description\nHello"}`)
+	s.anonymous().want(401, "POST", importsPath+"/preview", `{}`)
 
-	// Access checks: only administrators can preview or run imports.
-	mei.want(403, "POST", "/api/servidora/1/imports/preview", `{"table":"task","format":"csv","content":"short_description\nHello"}`)
-	mei.want(403, "POST", "/api/servidora/1/imports/run", `{"table":"task","format":"csv","content":"short_description\nHello"}`)
-	s.anonymous().want(401, "POST", "/api/servidora/1/imports/preview", `{}`)
+	send := func(table, format, content string, mapping map[string]string, match []string, check bool) reply {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{"table": table, "format": format, "content": content, "mapping": mapping, "match": match, "check": check})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ada.want(200, "POST", importsPath+"/run", string(body))
+	}
+	counts := func(r reply) string {
+		return fmt.Sprint(r.at("created"), " ", r.at("updated"), " ", r.at("failed"), " ", r.at("problems"))
+	}
 
-	// 1. Preview a groups CSV and verify auto-suggested mapping + match column.
-	groupsCSV := "sys_id,name,description\nlegacy-grp-01,Platform Ops,Runs production clusters\nlegacy-grp-02,Service Desk,Tier 1 support\n"
-	prev := ada.want(200, "POST", "/api/servidora/1/imports/preview", fmt.Sprintf(`{"table":"sys_user_group","format":"csv","content":%q}`, groupsCSV))
-	equal(t, "total rows", prev.at("total_rows"), 2.0)
-	equal(t, "suggested match", prev.at("suggested_match"), "sys_id")
-	equal(t, "mapped name", prev.at("suggested_mapping", "name"), "name")
+	// What a file has.
+	id := "0123456789abcdef0123456789abcdef"
+	groups := "\ufeffsys_id;Name;Extra\n" + id + ";Platform;x\nold-2;Desk;y\n"
+	body, _ := json.Marshal(map[string]any{"table": "sys_user_group", "format": "csv", "content": groups})
+	seen := ada.want(200, "POST", importsPath+"/preview", string(body))
+	equal(t, "rows", seen.at("rows"), 2.0)
+	equal(t, "columns", names(seen.at("columns"), "name"), "sys_id Name Extra")
+	equal(t, "suggestion", seen.at("columns", 1, "field"), "name")
+	equal(t, "says which", fmt.Sprint(seen.at("columns", 0, "match"), seen.at("columns", 1, "match")), "true false")
+	equal(t, "sample", seen.at("columns", 0, "sample", 1), "old-2")
 
-	// 2. Import groups (records legacy-grp-01 and legacy-grp-02 in import_keys).
-	runGroups := ada.want(200, "POST", "/api/servidora/1/imports/run", fmt.Sprintf(`{
-		"table":"sys_user_group","format":"csv","content":%q,
-		"match_column":"sys_id",
-		"mapping":{"name":"name","description":"description"}
-	}`, groupsCSV))
-	equal(t, "groups created", runGroups.at("created"), 2.0)
-	equal(t, "groups updated", runGroups.at("updated"), 0.0)
+	// A check saves nothing. A record keeps its ID, and a second time it is the same.
+	mapping, match := map[string]string{"Name": "name"}, []string{"sys_id"}
+	equal(t, "check", counts(send("sys_user_group", "csv", groups, mapping, match, true)), "2 0 0 []")
+	ada.want(404, "GET", nowPath+"sys_user_group/"+id, "")
+	equal(t, "first", counts(send("sys_user_group", "csv", groups, mapping, match, false)), "2 0 0 []")
+	equal(t, "kept ID", ada.want(200, "GET", nowPath+"sys_user_group/"+id, "").at("result", "name"), "Platform")
+	equal(t, "second", counts(send("sys_user_group", "csv", groups, mapping, match, false)), "0 2 0 []")
 
-	// 3. Import tasks JSON referencing legacy-grp-01 by its exported sys_id!
-	tasksJSON := `[
-		{"sys_id":"legacy-task-1","short_description":"Migrate database","assignment_group":"legacy-grp-01","priority":"High"},
-		{"sys_id":"legacy-task-2","short_description":"Reset VPN cert","assignment_group":"Service Desk","priority":"2"}
-	]`
-	runTasks1 := ada.want(200, "POST", "/api/servidora/1/imports/run", fmt.Sprintf(`{
-		"table":"task","format":"json","content":%q,
-		"match_column":"sys_id",
-		"mapping":{"short_description":"short_description","assignment_group":"assignment_group","priority":"priority"}
-	}`, tasksJSON))
-	equal(t, "tasks created", runTasks1.at("created"), 2.0)
-	equal(t, "tasks updated", runTasks1.at("updated"), 0.0)
+	// References: by ID, by what the other file called it, by name, by email address.
+	// Choices by label. One bad row doesn't stop the others.
+	tasks := `{"result":[
+		{"sys_id":"t1","short_description":"By ID","assignment_group":{"link":"x","value":"` + strings.ToUpper(id) + `"},"priority":"High"},
+		{"sys_id":"t2","short_description":"By key","assignment_group":"old-2","assigned_to":"MEI@example.com","priority":1},
+		{"sys_id":"t3","short_description":"By name","assignment_group":"Desk"},
+		{"sys_id":"t4","short_description":"Wrong","assignment_group":"Nobody"},
+		{"sys_id":"t5","short_description":"Wrong too","priority":"Huge"}]}`
+	mapping = map[string]string{"short_description": "short_description", "assignment_group": "assignment_group", "assigned_to": "assigned_to", "priority": "priority"}
+	first := send("task", "json", tasks, mapping, match, false)
+	equal(t, "tasks", counts(first), "3 0 2 [map[row:4 text:Assignment group: There is no such record.] map[row:5 text:Priority: This isn't one of the choices.]]")
+	find := func(title string) reply {
+		return ada.want(200, "GET", nowPath+"task?sysparm_display_value=true&sysparm_query=short_description="+strings.ReplaceAll(title, " ", "%20"), "")
+	}
+	equal(t, "by ID", find("By ID").at("result", 0, "assignment_group", "display_value"), "Platform")
+	equal(t, "label", find("By ID").at("result", 0, "priority"), "High")
+	equal(t, "by key", find("By key").at("result", 0, "assignment_group", "display_value"), "Desk")
+	equal(t, "by email", find("By key").at("result", 0, "assigned_to", "display_value"), "Mei Tanaka")
+	equal(t, "by name", find("By name").at("result", 0, "assignment_group", "display_value"), "Desk")
 
-	// Verify cross-file reference resolved legacy-grp-01 -> Platform Ops.
-	listed := ada.want(200, "GET", nowPath+"task?sysparm_query=short_description=Migrate+database&sysparm_display_value=true", "")
-	equal(t, "resolved group display", listed.at("result", 0, "assignment_group", "display_value"), "Platform Ops")
-	equal(t, "mapped priority choice", listed.at("result", 0, "priority"), "High")
+	// A later file finds them again, changes them with a history, and empties nothing.
+	again := send("task", "csv", "sys_id,short_description,assignment_group\nt1,Changed,\n", map[string]string{"short_description": "short_description", "assignment_group": "assignment_group"}, match, false)
+	equal(t, "again", counts(again), "0 1 0 []")
+	changed := find("Changed")
+	equal(t, "not emptied", changed.at("result", 0, "assignment_group", "display_value"), "Platform")
+	var lines int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM record_history WHERE record_id = $1::uuid", changed.at("result", 0, "sys_id")).Scan(&lines); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "history", lines, 1)
 
-	// 4. Re-running the same tasks import updates in place with ZERO duplicates.
-	runTasks2 := ada.want(200, "POST", "/api/servidora/1/imports/run", fmt.Sprintf(`{
-		"table":"task","format":"json","content":%q,
-		"match_column":"sys_id",
-		"mapping":{"short_description":"short_description","assignment_group":"assignment_group","priority":"priority"}
-	}`, tasksJSON))
-	equal(t, "re-run created 0", runTasks2.at("created"), 0.0)
-	equal(t, "re-run updated 2", runTasks2.at("updated"), 2.0)
-	equal(t, "total tasks still 2", len(ada.want(200, "GET", nowPath+"task", "").at("result").([]any)), 2)
+	// By a field. Incidents go through their own rules.
+	incidents := "Number,Title,Status\nINC0009001,Old printer,Closed\n"
+	mapping, match = map[string]string{"Number": "number", "Title": "short_description", "Status": "state"}, []string{"Number"}
+	equal(t, "incident", counts(send("incident", "csv", incidents, mapping, match, false)), "1 0 0 []")
+	equal(t, "incident again", counts(send("incident", "csv", incidents, mapping, match, false)), "0 1 0 []")
+	equal(t, "closed", ada.want(200, "GET", nowPath+"incident?sysparm_query=number=INC0009001", "").at("result", 0, "active"), "false")
+
+	// What can't be imported.
+	for _, c := range []struct{ body, field string }{
+		{`{"table":"sys_user_has_role","format":"csv","content":"user,role\na,b"}`, "table"},
+		{`{"table":"nothing","format":"csv","content":"a\nb"}`, "table"},
+		{`{"table":"task","format":"csv","content":"a,a\nb,c"}`, "content"},
+		{`{"table":"task","format":"csv","content":"a\nb,c"}`, "content"},
+		{`{"table":"task","format":"csv","content":"a\n"}`, "content"},
+		{`{"table":"task","format":"json","content":"{}"}`, "content"},
+		{`{"table":"task","format":"xml","content":"x"}`, "content"},
+		{`{"table":"task","format":"csv","content":"a\nb"}`, "mapping"},
+		{`{"table":"task","format":"csv","content":"a\nb","mapping":{"a":"nothing"}}`, "mapping"},
+		{`{"table":"task","format":"csv","content":"a,c\nb,d","mapping":{"a":"number","c":"number"}}`, "mapping"},
+		{`{"table":"task","format":"csv","content":"a\nb","mapping":{"a":"number"},"match":["c"]}`, "match"},
+		{`{"table":"task","format":"csv","content":"a\nb","mapping":{"a":"number"},"from":2}`, "from"},
+	} {
+		if ada.want(400, "POST", importsPath+"/run", c.body).at("error", "fields", c.field) == nil {
+			t.Errorf("%s: nothing about %s", c.body, c.field)
+		}
+	}
+	var logged int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM admin_log WHERE action = 'imported'").Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "log entries", logged, 6)
 }

@@ -4,54 +4,56 @@ Status: ready for review (2026-12-28).
 
 ## Goal
 
-Let administrators import a customer's own exported CSV or JSON files into any
-table in Servidora: match columns to fields, preview the result before writing,
-run the import with per-row reporting, and re-run safely without creating
-duplicates.
+Administrators bring a customer's own exported CSV or JSON files into any table:
+match columns with fields, check, import with a report for each row, and import
+the same file again without duplicates.
 
 ## Decisions
 
+### Every row is saved like a request to the Table API
+
+`internal/imports` gives each row to `records.Service`, in a transaction of its
+own. So the checks of values, choices and references, access rules, save rules,
+numbers, the history, and what follows from a change (requests, changes) all
+count. A row that fails is reported and doesn't stop the others.
+
+### Which record a row is
+
+People mark the columns that say it, the best one first. For each of them, in
+their order, Servidora looks for:
+
+1. the record with this ID, if the column is `sys_id`,
+2. the record that an earlier file called this (`import_keys`, `0015_imports.sql`),
+   if the column doesn't go into a field, or
+3. the only record with this value in the column's field.
+
+If nothing is found, the row becomes a new record. It keeps its `sys_id`, so that
+addresses and other programs that have it still find it. Empty values don't empty
+a field of a record that is there already.
+
 ### How references between files are matched
 
-Exported files from different tables (for example, groups/people in one file and
-tasks in another) reference each other by their source IDs or display names.
-Servidora resolves cross-file references deterministically using a three-step
-lookup backed by `import_keys` (`0007_imports.sql`):
+A value in a reference field is, in this order: the ID of a record, what an
+imported file called a record, its email address or number, or its name. Import
+what is pointed to first. Otherwise, the row is reported, and importing the file
+again after that completes it.
 
-1. **`import_keys` lookup (source key → local `record_id`):** Every imported
-   record with a non-empty `match_column` value (defaulting to `sys_id`, then
-   `number`) records `(root_table_id, source_key, record_id)` in `import_keys`.
-   When a later file imports a reference field pointing to that table family,
-   Servidora first looks up the raw value in `import_keys` — so exported foreign
-   `sys_id`s resolve seamlessly across files even though Servidora generates its
-   own UUIDv7 primary keys.
-2. **Direct UUID lookup:** If the reference value is already a local `sys_id`
-   in the target table, it matches directly.
-3. **Display-field lookup:** Otherwise, Servidora matches case-insensitively on
-   the target table's natural identifier (`email` or `name` for `sys_user`,
-   `number` if present, or its first text field such as `name`).
+### Large files
 
-### Idempotent re-runs without duplicates
+A file has up to 10 MiB and 50,000 rows. One request goes on for about 8 seconds
+and says where to go on, and the page sends the next one and shows how far it is.
+The check tries the first 50 rows in a transaction that is then rolled back.
 
-Before inserting a row, Servidora checks `import_keys` for `(root_table_id,
-source_key)` (and, when `match_column` maps to a unique natural field like
-`number` or `email`, checks that column too). Matching rows are updated in
-place; unmatched rows are inserted and registered in `import_keys`. Re-running
-the same export therefore produces `created: 0` and updates existing records
-without duplicates.
+### Safety
 
-### Security and clean-room rules
-
-- Only administrators may call `POST /api/servidora/1/imports/preview` and
-  `POST /api/servidora/1/imports/run`.
-- Customer export files are processed in memory per request and are never
-  written to the repository or logs.
-- No live connection to any external ServiceNow instance (out of scope).
+- Only administrators import. Files can't give roles or approvals.
+- Files are read in memory and never stored or logged. The administration log
+  says who imported how many records into which table.
+- There is no connection to a ServiceNow site (out of scope).
 
 ## Checks
 
-- `internal/server/imports_test.go` verifies admin/non-admin/anonymous access
-  checks, CSV & JSON preview auto-mapping, cross-file reference matching via
-  exported `sys_id`, and idempotent re-run without duplicates.
-- `web/src/imports/ImportPage.vue` is keyboard-accessible, translated across
-  all locale files (`check:locales`), and type-checked (`tsc`).
+- `internal/server/imports_test.go`: access, suggestions, a check that saves
+  nothing, kept IDs, all ways to find references, a second import, the history,
+  and files that can't be read.
+- `web/e2e/imports.spec.ts`: the page on a computer and a phone.

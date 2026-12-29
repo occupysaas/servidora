@@ -8,14 +8,14 @@ export interface Entry {
   id: number
   at: string
   by: string
-  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'record_created' | 'record_changed' | 'record_deleted'
+  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'imported' | 'record_created' | 'record_changed' | 'record_deleted'
   table: string
   record?: string
   detail: Record<string, unknown>
 }
 
-/** Changes of records are in the records themselves. A deleted one is gone. */
-export const canUndo = (e: Entry) => !e.action.startsWith('record_')
+/** Changes of records, also by an import, are in the records themselves. A deleted one is gone. */
+export const canUndo = (e: Entry) => !e.action.startsWith('record_') && e.action !== 'imported'
 
 /** Puts back what an entry of the log changed. Something new is hidden,
  * because tables and fields are never deleted. */

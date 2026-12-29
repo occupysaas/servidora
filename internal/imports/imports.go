@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/history"
@@ -186,6 +187,10 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 			return err
 		})
 		if err != nil {
+			var pg *pgconn.PgError
+			if errors.As(err, &pg) && pg.Code == "40P01" {
+				return err // the whole row again
+			}
 			known := httpapi.Known(r, err)
 			if known.Status == http.StatusInternalServerError {
 				return err // the server's fault, not the file's

@@ -22,6 +22,7 @@ export const navigation = [
   { path: '/approvals', meta: { title: 'approval.title' }, component: () => import('./approvals/ApprovalsPage.vue') },
   { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
   { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
+  { path: '/imports', meta: { title: 'imports.title', administrator: true }, component: () => import('./imports/ImportPage.vue') },
   { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]
 
@@ -30,7 +31,6 @@ export const router = createRouter({
   routes: [
     ...navigation,
     { path: '/records/:table', meta: { title: 'nav.records' }, component: () => import('./records/RecordsPage.vue') },
-    { path: '/imports', meta: { title: 'imports.title' }, component: () => import('./imports/ImportPage.vue') },
     { path: '/account', meta: { title: 'account.title' }, component: () => import('./pages/AccountPage.vue') },
     { path: '/approve', meta: { title: 'approval.one', public: true }, component: () => import('./approvals/LinkPage.vue') },
     { path: '/sign-in', meta: { title: 'signIn.title', public: true }, component: SignInPage },
