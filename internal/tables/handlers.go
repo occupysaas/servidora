@@ -1,0 +1,128 @@
+package tables
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/httpapi"
+)
+
+// maxPage is the most tables in one answer.
+const maxPage = 100
+
+// Routes adds the operations to manage tables. Only administrators may use them.
+func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
+	mux.HandleFunc("GET "+auth.Path+"/tables", a.RequireAdministrator(s.list))
+	mux.HandleFunc("POST "+auth.Path+"/tables", a.RequireAdministrator(s.create))
+	mux.HandleFunc("GET "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.get))
+	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.relabel))
+	mux.HandleFunc("POST "+auth.Path+"/tables/{table}/fields", a.RequireAdministrator(s.addField))
+	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}/fields/{field}", a.RequireAdministrator(s.changeField))
+}
+
+type summary struct {
+	Name   string `json:"name"`
+	Label  string `json:"label"`
+	Fields int    `json:"fields"`
+}
+
+func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	q := r.URL.Query()
+	offset, limit := 0, maxPage
+	wrong := map[string]string{}
+	for _, p := range []struct {
+		name  string
+		to    *int
+		least int
+		most  int
+	}{{"offset", &offset, 0, 1 << 30}, {"limit", &limit, 1, maxPage}} {
+		if !q.Has(p.name) {
+			continue
+		}
+		n, err := strconv.Atoi(q.Get(p.name))
+		if err != nil || n < p.least || n > p.most {
+			wrong[p.name] = "Enter a whole number from " + strconv.Itoa(p.least) + " to " + strconv.Itoa(p.most) + "."
+			continue
+		}
+		*p.to = n
+	}
+	if len(wrong) > 0 {
+		return httpapi.Invalid(wrong)
+	}
+	c, err := s.Load(r.Context())
+	if err != nil {
+		return err
+	}
+	search := strings.ToLower(strings.TrimSpace(q.Get("search")))
+	found := []summary{}
+	total := 0
+	for _, t := range c.Tables {
+		if !strings.Contains(t.Name, search) && !strings.Contains(strings.ToLower(t.Label), search) {
+			continue
+		}
+		if total >= offset && len(found) < limit {
+			found = append(found, summary{t.Name, t.Label, len(t.Fields)})
+		}
+		total++
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"tables": found, "total": total})
+	return nil
+}
+
+func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	c, err := s.Load(r.Context())
+	if err != nil {
+		return err
+	}
+	t := c.Table(r.PathValue("table"))
+	if t == nil {
+		return errNoTable
+	}
+	httpapi.JSON(w, http.StatusOK, t)
+	return nil
+}
+
+func (s *Service) create(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	in, err := httpapi.Read[Table](w, r)
+	if err != nil {
+		return err
+	}
+	return answer(w, http.StatusCreated)(s.Create(r.Context(), in))
+}
+
+func (s *Service) relabel(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	in, err := httpapi.Read[struct{ Label string }](w, r)
+	if err != nil {
+		return err
+	}
+	return answer(w, http.StatusOK)(s.Relabel(r.Context(), r.PathValue("table"), in.Label))
+}
+
+func (s *Service) addField(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	in, err := httpapi.Read[Field](w, r)
+	if err != nil {
+		return err
+	}
+	return answer(w, http.StatusCreated)(s.AddField(r.Context(), r.PathValue("table"), in))
+}
+
+func (s *Service) changeField(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	in, err := httpapi.Read[FieldChange](w, r)
+	if err != nil {
+		return err
+	}
+	return answer(w, http.StatusOK)(s.ChangeField(r.Context(), r.PathValue("table"), r.PathValue("field"), in))
+}
+
+// answer sends the table as it is after a change.
+func answer(w http.ResponseWriter, status int) func(*Table, error) error {
+	return func(t *Table, err error) error {
+		if err != nil {
+			return err
+		}
+		httpapi.JSON(w, status, t)
+		return nil
+	}
+}

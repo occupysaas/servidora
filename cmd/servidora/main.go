@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/server"
 	"github.com/occupysaas/servidora/internal/store"
+	"github.com/occupysaas/servidora/internal/tables"
 	"github.com/occupysaas/servidora/web"
 	"golang.org/x/term"
 )
@@ -212,6 +214,24 @@ func run(ctx context.Context, ready func(address string)) error {
 	if err != nil {
 		return err
 	}
+	// Builds indexes that a change to the tables couldn't. The site works without them.
+	working, stop := context.WithCancel(ctx)
+	var work sync.WaitGroup
+	defer func() { stop(); work.Wait() }() // before the database closes
+	work.Go(func() {
+		every := time.NewTicker(time.Minute)
+		defer every.Stop()
+		for {
+			if err := (&tables.Service{DB: db}).AddIndexes(working); err != nil && working.Err() == nil {
+				slog.Error("add indexes", "error", err)
+			}
+			select {
+			case <-working.Done():
+				return
+			case <-every.C:
+			}
+		}
+	})
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	address := "http://" + ln.Addr().String()
 	slog.Info("servidora is ready", "address", address, "version", version)
