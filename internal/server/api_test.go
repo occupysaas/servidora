@@ -28,8 +28,14 @@ type site struct {
 
 func newSite(t *testing.T) *site {
 	t.Helper()
+	return newSiteWith(t, Config{})
+}
+
+func newSiteWith(t *testing.T, c Config) *site {
+	t.Helper()
 	db := storetest.New(t)
-	handler, err := New(Config{App: fstest.MapFS{}, DB: db})
+	c.App, c.DB = fstest.MapFS{}, db
+	handler, err := New(c)
 	if err != nil {
 		t.Fatal(err)
 	}

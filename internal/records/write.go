@@ -18,7 +18,6 @@ import (
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
-	"github.com/occupysaas/servidora/internal/rules"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -216,6 +215,26 @@ func nextNumber(ctx context.Context, tx pgx.Tx, t *tables.Table) (string, error)
 	return "", nil
 }
 
+// fits checks choices once it is known to which table the record belongs. A
+// table can have others than the one that it extends.
+func fits(t *tables.Table, ch change) error {
+	wrong := map[string]string{}
+	for _, s := range ch.sets {
+		if s.value == nil || s.field.Type != tables.Choice {
+			continue
+		}
+		if f := t.Field(s.field.Name); !hasChoice(f, *s.value) {
+			wrong[f.Name] = "This isn't one of the choices."
+		} else if s.field.Varies() && inactive(f, *s.value) {
+			wrong[f.Name] = "This choice is no longer offered."
+		}
+	}
+	if len(wrong) > 0 {
+		return httpapi.Invalid(wrong)
+	}
+	return nil
+}
+
 func inactive(f *tables.Field, value string) bool {
 	return f.Type == tables.Choice && slices.ContainsFunc(f.Choices, func(o tables.Option) bool { return o.Value == value && !o.Active })
 }
@@ -257,25 +276,23 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 	return s, "", nil
 }
 
-// CheckValue validates a literal value for field f and returns an error message,
-// or "" if valid.
-func CheckValue(f *tables.Field, raw string) string {
-	val, msg := check(f, raw)
-	if msg != "" {
-		return msg
-	}
-	if inactive(f, val) {
+// CheckValue says what is wrong with a value for a field, if anything is.
+func CheckValue(f *tables.Field, value string) string {
+	value, wrong := check(f, value)
+	if wrong == "" && inactive(f, value) {
 		return "This choice is no longer offered."
 	}
-	return ""
+	return wrong
 }
 
-// insert adds a record and returns its ID.
-func (svc *Service) insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
-	if err := reachable(ctx, tx, c, ch, p); err != nil {
-		return "", err
+// insert adds a record. It returns its ID and the fields that have a value.
+func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (id string, fields []string, err error) {
+	if err := fits(t, ch); err != nil {
+		return "", nil, err
 	}
-	var id string
+	if err := reachable(ctx, tx, c, ch, p); err != nil {
+		return "", nil, err
+	}
 	who := p.Email
 	for i, level := range t.Chain() {
 		columns := []string{"class", "created_at", "updated_at", "created_by", "updated_by"}
@@ -292,156 +309,29 @@ func (svc *Service) insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t 
 		err := tx.QueryRow(ctx, "INSERT INTO "+level.SQL()+" ("+strings.Join(columns, ", ")+") VALUES ("+
 			strings.Join(values, ", ")+") RETURNING replace(id::text, '-', '')", args...).Scan(&id)
 		if err != nil {
-			return "", explain(err, level)
+			return "", nil, explain(err, level)
 		}
 	}
-	if err := svc.applySaveRules(ctx, tx, c, t, id, p, true); err != nil {
-		return "", err
+	for _, s := range ch.sets {
+		if s.value != nil {
+			fields = append(fields, s.field.Name)
+		}
 	}
+	more, err := derive(ctx, tx, c, t, id, 0, true, p)
+	if err != nil {
+		return "", nil, err
+	}
+	fields = append(fields, more...)
 	// The conditions of a rule are about the record as it would be.
 	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
-		return "", errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
+		return "", nil, errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
 	}
 	if t.Protected() {
 		if err := logged(ctx, tx, c, t, []string{id}, history.RecordCreated, ch.values(), who); err != nil {
-			return "", err
+			return "", nil, err
 		}
 	}
-	return id, write(ctx, tx, id, ch.entries, who)
-}
-
-func (svc *Service) applySaveRules(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, isNew bool) error {
-	if svc == nil || svc.Rules == nil {
-		return nil
-	}
-	all, err := svc.Rules.LoadActiveForChain(ctx, tx, c, t)
-	if err != nil || len(all) == 0 {
-		return err
-	}
-	event := rules.WhenUpdate
-	if isNew {
-		event = rules.WhenCreate
-	}
-
-	var active []rules.Rule
-	for _, rl := range all {
-		if rl.When == rules.WhenBoth || rl.When == event {
-			active = append(active, rl)
-		}
-	}
-	if len(active) == 0 {
-		return nil
-	}
-
-	matches := func(cond string) (bool, error) {
-		if cond == "" {
-			return true, nil
-		}
-		q, err := parse(cond)
-		if err != nil {
-			return false, err
-		}
-		b := newBuilder(c, t, p)
-		b.strict = true
-		w, err := b.where(q)
-		if err != nil {
-			return false, err
-		}
-		if w == "" {
-			return true, nil
-		}
-		var ok bool
-		sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND (" + w + "))"
-		if err := tx.QueryRow(ctx, sql, b.args...).Scan(&ok); err != nil {
-			return false, err
-		}
-		return ok, nil
-	}
-
-	resolveVal := func(f *tables.Field, raw string) (string, error) {
-		switch {
-		case raw == tables.DefaultNow && f.Type == tables.DateTime:
-			var now time.Time
-			if err := tx.QueryRow(ctx, "SELECT date_trunc('second', now())").Scan(&now); err != nil {
-				return "", err
-			}
-			return now.UTC().Format(time.RFC3339), nil
-		case raw == tables.DefaultMe && f.Type == tables.Reference && f.Table == "sys_user":
-			return p.ID, nil
-		default:
-			return raw, nil
-		}
-	}
-
-	isEmpty := func(f *tables.Field) (bool, error) {
-		var empty bool
-		expr := fieldSQL(f, "a")
-		var checkSQL string
-		if f.Type == tables.Text || f.Type == tables.Choice {
-			checkSQL = "(" + expr + " IS NULL OR " + expr + " = '')"
-		} else {
-			checkSQL = "(" + expr + " IS NULL)"
-		}
-		err := tx.QueryRow(ctx, "SELECT "+checkSQL+" FROM "+source(t, "a")+" WHERE a.id = $1::uuid", id).Scan(&empty)
-		return empty, err
-	}
-
-	// Pass 1: default & set rules in deterministic order.
-	for _, rl := range active {
-		if rl.Action != rules.ActionDefault && rl.Action != rules.ActionSet {
-			continue
-		}
-		ok, err := matches(rl.Condition)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		if rl.Action == rules.ActionDefault {
-			empty, err := isEmpty(rl.FieldRef)
-			if err != nil {
-				return err
-			}
-			if !empty {
-				continue
-			}
-		}
-		val, err := resolveVal(rl.FieldRef, rl.Value)
-		if err != nil {
-			return err
-		}
-		s := set{field: rl.FieldRef, value: &val}
-		if _, err := tx.Exec(ctx, "UPDATE "+rl.FieldRef.Owner().SQL()+" SET "+rl.FieldRef.Column()+" = "+s.sql("$2")+" WHERE id = $1::uuid", id, val); err != nil {
-			return explain(err, rl.FieldRef.Owner())
-		}
-	}
-
-	// Pass 2: require rules evaluated against the post-default/set record state.
-	missing := map[string]string{}
-	for _, rl := range active {
-		if rl.Action != rules.ActionRequire {
-			continue
-		}
-		ok, err := matches(rl.Condition)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		empty, err := isEmpty(rl.FieldRef)
-		if err != nil {
-			return err
-		}
-		if empty {
-			missing[rl.FieldRef.Name] = "Enter a value."
-		}
-	}
-	if len(missing) > 0 {
-		return httpapi.Invalid(missing)
-	}
-	return nil
+	return id, fields, write(ctx, tx, id, ch.entries, who)
 }
 
 // of is what the change writes to the columns of one table.
@@ -470,15 +360,16 @@ func lock(ctx context.Context, tx pgx.Tx, t *tables.Table, id, how string) error
 const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 
 // update changes a record. If nothing is different, the record stays as it is,
-// with the same person and time of its last change.
-func (svc *Service) update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) error {
+// with the same person and time of its last change. It returns the fields that
+// were.
+func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
 	who := p.Email
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
-		return err
+		return nil, err
 	}
 	// Only now, because someone else may have changed the record until then.
 	if err := may(ctx, tx, c, t, id, p, tables.Write); err != nil {
-		return err
+		return nil, err
 	}
 	args, compare := []any{id}, []string{}
 	var before, after []string
@@ -494,7 +385,7 @@ func (svc *Service) update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t 
 		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"], ARRAY["+strings.Join(before, ", ")+"], ARRAY["+strings.Join(after, ", ")+
 			"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different, &old, &now)
 		if err != nil {
-			return explain(err, t)
+			return nil, explain(err, t)
 		}
 	}
 	var changed change
@@ -505,18 +396,31 @@ func (svc *Service) update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t 
 			continue
 		}
 		if !p.Field(s.field, tables.Write) {
-			return forbid(map[string]string{s.field.Name: cantChange})
+			return nil, forbid(map[string]string{s.field.Name: cantChange})
 		}
 		if s.value != nil && inactive(s.field, *s.value) {
-			return httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
+			return nil, httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
 		}
-		changed.sets = append(changed.sets, s)
+		changed.sets, fields = append(changed.sets, s), append(fields, s.field.Name)
 	}
 	if len(changed.sets) == 0 && len(ch.entries) == 0 {
-		return nil
+		return nil, nil
+	}
+	own := t
+	if slices.ContainsFunc(changed.sets, func(s set) bool { return s.field.Varies() }) {
+		var class int
+		if err := tx.QueryRow(ctx, "SELECT class FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
+			return nil, err
+		}
+		if own = c.OfID(class); own == nil {
+			return nil, fmt.Errorf("no table has the number %d", class)
+		}
+	}
+	if err := fits(own, changed); err != nil {
+		return nil, err
 	}
 	if err := reachable(ctx, tx, c, changed, p); err != nil {
-		return err
+		return nil, err
 	}
 	var version int
 	for i, level := range t.Chain() {
@@ -533,46 +437,46 @@ func (svc *Service) update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t 
 			continue
 		}
 		sql := "UPDATE " + level.SQL() + " SET " + strings.Join(sets, ", ") + " WHERE id = $1::uuid"
-		var err error
 		if i == 0 {
 			err = tx.QueryRow(ctx, sql+" RETURNING version", args...).Scan(&version)
 		} else {
 			_, err = tx.Exec(ctx, sql, args...)
 		}
 		if err != nil {
-			return explain(err, level)
+			return nil, explain(err, level)
 		}
 	}
 	for i, s := range ch.sets {
 		if different[i] {
 			if err := remember(ctx, tx, id, version, s.field, old[i], now[i], who); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	if len(changed.sets) > 0 && t.Protected() {
 		if err := logged(ctx, tx, c, t, []string{id}, history.RecordChanged, changed.values(), who); err != nil {
-			return err
+			return nil, err
 		}
-	}
-	if err := svc.applySaveRules(ctx, tx, c, t, id, p, false); err != nil {
-		return err
 	}
 	for _, s := range changed.sets {
 		if s.field.Name == "name" && s.field.Owner().Name == "sys_user_role" {
 			// The rules that every server keeps in memory name the role.
 			if _, err := tx.Exec(ctx, "UPDATE tables_revision SET revision = revision + 1"); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if s.field.Name == "active" && s.field.Owner().Name == "sys_user" && *s.value == "false" {
 			// For good: the person signs in anew if the account becomes active again.
 			if err := auth.SignOut(ctx, tx, id); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return write(ctx, tx, id, ch.entries, who)
+	more, err := derive(ctx, tx, c, t, id, version, false, p)
+	if err != nil {
+		return nil, err
+	}
+	return append(fields, more...), write(ctx, tx, id, ch.entries, who)
 }
 
 func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string) error {
@@ -686,6 +590,10 @@ func empty(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, i
 	found, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil || len(found) == 0 {
 		return nil, err
+	}
+	if f.Owner().Name == "sc_cat_item" && f.Name == "role" {
+		// Without the role, everyone could ask for them.
+		return nil, httpapi.Fail(http.StatusConflict, "Catalog items are only for this role. Change them first.")
 	}
 	// erase counts all fields that it empties in a record as one change.
 	if _, err := tx.Exec(ctx, "INSERT INTO record_history (record_id, version, field_id, old_value, at, by) SELECT a.id, a.version + 1, $2, replace("+

@@ -33,7 +33,7 @@ execution.
 
 ### Evaluation order and safety
 
-- Rules are stored in `save_rules` (`0007_save_rules.sql`) and evaluated in
+- Rules are stored in `save_rules` (`0013_save_rules.sql`) and evaluated in
   `(position ASC, id ASC)` order along `t.Chain()` (parent table rules first,
   then child table rules) inside the same PostgreSQL transaction as the insert
   or update.
@@ -46,6 +46,15 @@ execution.
   `GET/PUT /api/servidora/1/tables/{table}/save-rules`. Every rule's condition,
   target field, action, and typed value are strictly validated before replacing
   the table's rules; invalid input leaves existing rules untouched.
+
+### Where the rules are
+
+The rules are part of the table catalog (`internal/tables/save_rules.go`), so
+saving a record reads nothing more when a table has none. `internal/records/derive.go`
+carries them out. What they change goes into the record's history and to the code
+that follows changes, such as that of requests and changes. Conditions are
+checked with Servidora's rights, not the person's. Changes to the rules are in
+the administration log and can be undone there. Approvals refuse save rules.
 
 ## Checks
 

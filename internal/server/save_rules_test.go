@@ -72,4 +72,41 @@ func TestSaveRulesLifecycleAndAccess(t *testing.T) {
 	done := ada.want(200, "PATCH", nowPath+"x_ticket/"+hiID, `{"state":"3","resolution":"Rolled back config"}`)
 	equal(t, "state=3", done.at("result", "state"), "3")
 	equal(t, "resolution saved", done.at("result", "resolution"), "Rolled back config")
+
+	// What a rule changes is in the history like any other change.
+	low := ada.want(201, "POST", nowPath+"x_ticket", `{"short_description":"Slow page","severity":"low","priority":"3"}`).at("result", "sys_id").(string)
+	ada.want(200, "PATCH", nowPath+"x_ticket/"+low, `{"severity":"high"}`)
+	var old, now string
+	if err := s.db.QueryRow(t.Context(), `SELECT h.old_value, h.new_value FROM record_history h JOIN fields f ON f.id = h.field_id
+		WHERE h.record_id = $1::uuid AND f.name = 'priority'`, low).Scan(&old, &now); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "history", old+" to "+now, "3 to 1")
+
+	// The rules count for records saved through a table above too.
+	other := ada.want(201, "POST", nowPath+"x_ticket", `{"short_description":"Other","severity":"low"}`).at("result", "sys_id").(string)
+	ada.want(400, "PATCH", nowPath+"task/"+other, `{"state":"3"}`)
+
+	// Nobody overwrites the rules of someone else unknowingly, and the log has them.
+	ada.want(409, "PUT", tablesPath+"/x_ticket/save-rules", `{"rules":[],"was":[]}`)
+	var logged int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM admin_log WHERE action = 'save_rules_changed'").Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "log entries", logged, 2)
+
+	// Approvals decide who can do what, too.
+	ada.want(400, "PUT", tablesPath+"/sysapproval_approver/save-rules", `{"rules":[{"name":"Approve","when":"create","action":"set","field":"state","value":"approved","active":true}]}`)
+}
+
+// The rules that go with a table's records see what a save rule sets.
+func TestSaveRulesAndRequests(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	ada.want(200, "PUT", tablesPath+"/sc_task/save-rules", `{"rules":[{"name":"Close","when":"update","condition":"short_description=close me","action":"set","field":"state","value":"3","active":true}]}`)
+	id := ada.want(201, "POST", nowPath+"sc_task", `{"short_description":"open"}`).at("result", "sys_id").(string)
+	done := ada.want(200, "PATCH", nowPath+"sc_task/"+id, `{"short_description":"close me"}`)
+	equal(t, "state", done.at("result", "state"), "3")
+	equal(t, "active follows", done.at("result", "active"), "false")
 }

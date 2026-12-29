@@ -7,7 +7,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | F4 | People can't change or reset their own password. | Whoever runs the server uses `servidora set-password`. |
 | F4 | There are no pages for accounts or API tokens. | `servidora add-user`, and the API for tokens. |
 | F4 | One sign-in provider, without groups from it. Someone needs an account before their first single sign-on. | `servidora add-user -no-password` |
-| F4 | Nothing sends email yet except `servidora test-email`. | |
 | F4 | Pull requests aren't checked against GitHub's list of vulnerable packages. That needs a public repository. | `security.yml` checks each week and when packages change on `main`. |
 | F4 | If a proxy isn't named in `SERVIDORA_PROXIES`, or someone on your own private network pretends to be one, wrong passwords are only counted for each account, not for each network. Counting them for the proxy would lock everyone out at once. | Name your proxies. The log warns when one isn't named. |
 | T1 | Tables and fields can't be deleted, and their names for programs can't change. | Hide them, or change the label. |
@@ -34,3 +33,25 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T5 | Deleting a record that very many others point to takes long, because each of them changes: 13 seconds for a person who opened 400,000 tasks. | Make people inactive instead. |
 | T8 | If two administrators arrange the form of a table at the same time, the last one wins. | The administration log has both, and can undo. |
 | T8 | There is one form for each table, the same for everyone. | Rules hide fields from people who may not read them. |
+| Q1 | A question can't depend on the answer to another, and can't take a file. | Ask it anyway, and say in the help text when it applies. S5 brings files. |
+| Q1 | An item is for everyone or for one role. | Give the role to groups. |
+| Q1 | Only administrators can add a question that points to records, because it needs the list of all tables. | |
+| Q1 | The catalog offers at most 200 categories to choose from, by name. | Search finds items of all of them. |
+| Q2 | The tasks of an item open one after the other, never at the same time. | Make further tasks by hand and choose the item in them. |
+| Q2 | Whoever asked can't change, cancel or comment on their request. | Ask an agent. S5 brings comments. |
+| Q2 | If the open task of an item is deleted, the next one doesn't open. Only administrators can delete tasks. | Close the item, or open it again. |
+| Q2 | If an administrator adds a field to one of the three tables that needs a value and has no default, nobody can send requests. | Give the field a default. |
+| Q3 | Emails are in English, because accounts have no language yet. The page behind the link has all languages. | |
+| Q3 | Emails about approvals are the only ones. Nobody gets an email when their request is approved or refused. | "My requests" shows it. |
+| Q3 | If someone becomes inactive after they were asked, nobody else is asked. | An administrator answers for them. |
+| Q3 | Someone who becomes a deputy gets no email about what was asked before. | It is on their "Approvals" page. |
+| Q3 | An email can arrive twice if the mail server's answer got lost. | One answer counts. |
+| H1 | Changes at the same time are found by their times, groups and people, not by what they change. That needs H3. There are no times in which changes are forbidden. | The calendar shows what else is planned. |
+| H1 | Everyone in the assignment group is asked to assess a change, and the first answer counts. | |
+| H1 | The same people authorize all changes, whatever their risk. | Choose a group in which all must approve. |
+| H1 | A change that repeats has to be made each time. | Standard changes take their plan from a template. |
+| H1 | The states of changes can't be edited in the administration. Neither can choices that a table has of its own for a field that it inherits. | |
+| H1 | Programs that count on ServiceNow's values for risk, type and result may need other ones. | The labels are the usual ones. X3 checks the values. |
+| H1 | If a group is deleted, it disappears from changes that were approved with it. | They can't start without a group. Make groups inactive, or set the change back to New. |
+| T7 | Save rules have no page. | Administrators set them through the API, and undo them in the administration log. |
+| T7 | A default from a save rule comes too late for a field that always needs a value. | Make the field optional and add a rule that requires it. |

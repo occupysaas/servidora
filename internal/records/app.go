@@ -184,6 +184,16 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 			}
 		}
 	}
+	// First what is of the same kind, such as the tasks below a task.
+	slices.SortStableFunc(f.Related, func(a, b related) int {
+		far := func(r related) int {
+			if c.Table(r.Table).Chain()[0] == chain[0] {
+				return 0
+			}
+			return 1
+		}
+		return far(a) - far(b)
+	})
 	if f.Lists, err = s.lists(r.Context(), t, p); err != nil {
 		return err
 	}

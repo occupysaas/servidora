@@ -13,3 +13,5 @@ CREATE TABLE save_rules (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX save_rules_table_id ON save_rules (table_id, position, id);
+
+UPDATE tables_revision SET revision = revision + 1;
