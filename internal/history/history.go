@@ -24,6 +24,7 @@ const (
 	FieldAdded       = "field_added"
 	FieldChanged     = "field_changed"
 	RulesChanged     = "rules_changed"
+	SaveRulesChanged = "save_rules_changed"
 	QuestionsChanged = "questions_changed"
 	StepsChanged     = "steps_changed"
 	ApprovalChanged  = "approval_changed" // of an item in the catalog

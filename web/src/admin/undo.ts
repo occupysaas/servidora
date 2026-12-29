@@ -2,13 +2,13 @@ import type { Reply } from '../api/client'
 import { setRule, type Rule as ApprovalRule } from '../approvals/api'
 import { setQuestions, setSteps, type Question, type Step } from '../catalog/api'
 import { setSettings } from '../changes/api'
-import { changeField, changeTable, getTable, setForm, setRules, type Arrangement, type Own, type Rule } from './api'
+import { changeField, changeTable, getTable, setForm, setRules, setSaveRules, type Arrangement, type Own, type Rule, type SaveRule } from './api'
 
 export interface Entry {
   id: number
   at: string
   by: string
-  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'record_created' | 'record_changed' | 'record_deleted'
+  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'record_created' | 'record_changed' | 'record_deleted'
   table: string
   record?: string
   detail: Record<string, unknown>
@@ -25,6 +25,7 @@ export async function undo(e: Entry): Promise<Reply<unknown>> {
     case 'table_changed': return changeTable(e.table, e.detail.old as { label?: string; hidden?: boolean })
     case 'form_changed': return setForm(e.table, (e.detail.old as Arrangement | null) ?? { sections: [], hidden: [] })
     case 'rules_changed': return setRules(e.table, e.detail.old as Rule[], e.detail.new as Rule[])
+    case 'save_rules_changed': return setSaveRules(e.table, e.detail.old as SaveRule[], e.detail.new as SaveRule[])
     case 'questions_changed': return setQuestions(e.record!, e.detail.old as Question[], e.detail.revision as number)
     case 'steps_changed': return setSteps(e.record!, e.detail.old as Step[], e.detail.revision as number)
     case 'approval_changed': {

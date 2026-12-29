@@ -204,6 +204,7 @@
   "log.recordCreated": "Datensatz angelegt",
   "log.recordDeleted": "Datensatz gelöscht",
   "log.rulesChanged": "Zugriffsregeln geändert",
+  "log.saveRulesChanged": "Speicherregeln geändert",
   "log.stepsChanged": "Aufgaben geändert",
   "log.table": "Tabelle",
   "log.tableChanged": "Tabelle geändert",

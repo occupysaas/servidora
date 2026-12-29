@@ -79,7 +79,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	if err := accounts.OIDCRoutes(mux, c.URL, c.OIDC); err != nil {
 		return nil, err
 	}
-	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition}
+	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition, CheckValue: records.CheckValue}
 	catalog.Routes(mux, accounts)
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}

@@ -47,6 +47,8 @@ type Table struct {
 	Fields []Field `json:"fields"`
 	// Rules say who may do what, besides administrators.
 	Rules []Rule `json:"-"`
+	// SaveRules say what happens when a record is saved.
+	SaveRules []SaveRule `json:"-"`
 
 	parent  *Table
 	storage string
@@ -239,6 +241,8 @@ type Service struct {
 	DB *pgxpool.Pool
 	// CheckCondition says what is wrong with the condition of a rule for t.
 	CheckCondition func(c *Catalog, t *Table, condition string) error
+	// CheckValue returns a value the way it is stored, or says what is wrong with it.
+	CheckValue func(f *Field, value string) (stored, wrong string)
 
 	mu    sync.Mutex // held while the catalog is read, so that only one request does
 	known *Catalog
@@ -329,6 +333,9 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 		return nil, err
 	}
 	if err := readOwnChoices(ctx, tx, byID); err != nil {
+		return nil, err
+	}
+	if err := readSaveRules(ctx, tx, byID); err != nil {
 		return nil, err
 	}
 	return c, readRules(ctx, tx, byID)

@@ -204,6 +204,7 @@
   "log.recordCreated": "רשומה נוצרה",
   "log.recordDeleted": "רשומה נמחקה",
   "log.rulesChanged": "כללי הגישה שונו",
+  "log.saveRulesChanged": "כללי השמירה שונו",
   "log.stepsChanged": "משימות שונו",
   "log.table": "טבלה",
   "log.tableChanged": "טבלה שונתה",

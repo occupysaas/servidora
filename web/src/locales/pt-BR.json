@@ -204,6 +204,7 @@
   "log.recordCreated": "Registro criado",
   "log.recordDeleted": "Registro excluído",
   "log.rulesChanged": "Regras de acesso alteradas",
+  "log.saveRulesChanged": "Regras de salvamento alteradas",
   "log.stepsChanged": "Tarefas alteradas",
   "log.table": "Tabela",
   "log.tableChanged": "Tabela alterada",

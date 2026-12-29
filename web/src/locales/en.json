@@ -204,6 +204,7 @@
   "log.recordCreated": "Record created",
   "log.recordDeleted": "Record deleted",
   "log.rulesChanged": "Access rules changed",
+  "log.saveRulesChanged": "Save rules changed",
   "log.stepsChanged": "Tasks changed",
   "log.table": "Table",
   "log.tableChanged": "Table changed",

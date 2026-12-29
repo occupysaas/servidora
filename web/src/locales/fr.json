@@ -204,6 +204,7 @@
   "log.recordCreated": "Enregistrement créé",
   "log.recordDeleted": "Enregistrement supprimé",
   "log.rulesChanged": "Règles d’accès modifiées",
+  "log.saveRulesChanged": "Règles d’enregistrement modifiées",
   "log.stepsChanged": "Tâches modifiées",
   "log.table": "Table",
   "log.tableChanged": "Table modifiée",

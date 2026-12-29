@@ -33,6 +33,9 @@ export const setForm = (table: string, form: Arrangement) => call<Table>('PUT', 
 export const getRules = (table: string) => call<{ rules: Rule[] }>('GET', at(table, '/rules'))
 /** With `was`, it is refused with 409 if someone else changed them meanwhile. */
 export const setRules = (table: string, rules: Rule[], was?: Rule[]) => call<{ rules: Rule[] }>('PUT', at(table, '/rules'), { rules, was })
+/** What happens when a record is saved. */
+export interface SaveRule { name: string; when: 'create' | 'update' | 'both'; condition?: string; action: 'require' | 'default' | 'set'; field: string; value?: string; active: boolean }
+export const setSaveRules = (table: string, rules: SaveRule[], was?: SaveRule[]) => call<{ rules: SaveRule[] }>('PUT', at(table, '/save-rules'), { rules, was })
 
 export const findTables: Search = async (text, signal) => {
   const { data } = await listTables(text, 0, 20, signal)

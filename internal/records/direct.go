@@ -11,7 +11,7 @@ import (
 
 // What other parts of Servidora do with records, as part of their own change.
 // Rules apply to p as always. Use p.Unlimited for what follows from something
-// that the person may do.
+// that the person may do. Save rules don't count for these steps.
 
 // Create adds a record. What values doesn't have gets its default.
 func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, values map[string]any, p access.Person) (string, error) {
@@ -20,7 +20,9 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 	if err != nil {
 		return "", err
 	}
-	return insert(ctx, tx, c, t, ch, p)
+	ch.own = true
+	id, _, err := insert(ctx, tx, c, t, ch, p)
+	return id, err
 }
 
 // Change changes a record.
@@ -30,8 +32,31 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 	if err != nil {
 		return err
 	}
+	ch.own = true
 	_, err = update(ctx, tx, c, t, id, ch, p)
 	return err
+}
+
+// Save does what a request to the Table API does: it adds a record if id is
+// empty and changes that one otherwise, with the save rules and with what
+// follows from the change. With shown, values are what people see. It returns the
+// ID.
+func (s *Service) Save(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, shown bool, p access.Person) (string, error) {
+	isNew := id == ""
+	ch, err := read(ctx, tx, c, t, values, shown, isNew, p)
+	if err != nil {
+		return "", err
+	}
+	var changed []string
+	if isNew {
+		id, changed, err = insert(ctx, tx, c, t, ch, p)
+	} else {
+		changed, err = update(ctx, tx, c, t, id, ch, p)
+	}
+	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
+		err = follow(ctx, tx, c, id, changed, isNew, p)
+	}
+	return id, err
 }
 
 // Readable says whether the person may read a record.

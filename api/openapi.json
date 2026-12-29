@@ -2157,6 +2157,181 @@
         }
       }
     },
+    "/api/servidora/1/tables/{table}/save-rules": {
+      "get": {
+        "operationId": "getSaveRules",
+        "summary": "What happens when a record of a table is saved",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The table's own save rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveRules"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setSaveRules",
+        "summary": "Replace all save rules of a table. They also count for tables that extend it",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "rules"
+                ],
+                "properties": {
+                  "rules": {
+                    "$ref": "#/components/schemas/SaveRules/properties/rules"
+                  },
+                  "was": {
+                    "$ref": "#/components/schemas/SaveRules/properties/rules"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new save rules.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the rules, or the table is busy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/servidora/1/records": {
       "get": {
         "operationId": "getReadableTables",
@@ -6200,6 +6375,66 @@
               }
             ],
             "description": "Who authorizes changes. null for administrators."
+          }
+        }
+      },
+      "SaveRules": {
+        "type": "object",
+        "required": [
+          "rules"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "action",
+                "field",
+                "active"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "when": {
+                  "type": "string",
+                  "enum": [
+                    "create",
+                    "update",
+                    "both"
+                  ],
+                  "default": "both"
+                },
+                "condition": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "An encoded query that the saved record must fit. Without one, the rule always counts."
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "require",
+                    "default",
+                    "set"
+                  ],
+                  "description": "require refuses the record without a value. default fills in an empty field. set always sets the value, or empties the field without one."
+                },
+                "field": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string",
+                  "description": "now and me are the time and the person, for fields that can have them."
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              }
+            }
           }
         }
       }
