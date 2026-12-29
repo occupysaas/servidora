@@ -134,7 +134,7 @@ func TestProblemsLinkingResolutionAndWorkaround(t *testing.T) {
 	summary := ada.want(200, "GET", problemsPath+"/"+prbID, "")
 	equal(t, "summary state", summary.at("stateValue"), "101")
 	equal(t, "summary knownError", summary.at("knownError"), true)
-	equal(t, "summary hasWorkaround", summary.at("hasWorkaround"), true)
+	equal(t, "summary workaround", summary.at("workaround"), "Reconnect VPN client or run vpn-reset")
 	equal(t, "summary openIncidents", summary.at("openIncidents"), float64(2))
 	equal(t, "summary awaitingCount", summary.at("awaitingCount"), float64(1))
 	equal(t, "summary incidents len", len(summary.at("incidents").([]any)), 3)
@@ -295,9 +295,9 @@ func TestProblemsAccessRules(t *testing.T) {
 	equal(t, "viewer next empty", len(viewerSummary.at("next").([]any)), 0)
 	viewer.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
-	// Field-level read restriction on workaround hides hasWorkaround and blocks sharing it.
+	// Field-level read restriction on workaround hides it and blocks sharing it.
 	ada.rules("problem", `{"action":"read","role":"agent"},{"action":"create","role":"agent"},{"action":"write","role":"agent"},{"action":"read","role":"problem_viewer"},{"action":"read","field":"workaround","role":"problem_viewer"}`)
-	equal(t, "bob hasWorkaround hidden by field rule", bob.want(200, "GET", problemsPath+"/"+prbID, "").at("hasWorkaround"), false)
+	equal(t, "workaround hidden from bob by field rule", bob.want(200, "GET", problemsPath+"/"+prbID, "").at("workaround"), "")
 	bob.want(403, "POST", problemsPath+"/"+prbID+"/workaround", `{"internal":false}`)
 
 	// Admin can delete.
