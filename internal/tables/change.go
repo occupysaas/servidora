@@ -122,25 +122,44 @@ func (s *Service) Create(ctx context.Context, by string, t Table) (*Table, error
 	})
 }
 
-// Relabel gives a table another label.
-func (s *Service) Relabel(ctx context.Context, by, table, label string) (*Table, error) {
-	label = strings.TrimSpace(label)
-	wrong := map[string]string{}
-	if checkLabel(wrong, label); len(wrong) > 0 {
-		return nil, httpapi.Invalid(wrong)
-	}
+// TableChange is what can change about a table. Nil leaves a part as it is.
+type TableChange struct {
+	Label  *string `json:"label"`
+	Hidden *bool   `json:"hidden"`
+}
+
+// ChangeTable changes a table itself. Its name stays, because programs rely on it.
+func (s *Service) ChangeTable(ctx context.Context, by, table string, change TableChange) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
 		}
-		if t.Label == label {
+		label, hidden := t.Label, t.Hidden
+		if change.Label != nil {
+			label = strings.TrimSpace(*change.Label)
+			wrong := map[string]string{}
+			if checkLabel(wrong, label); len(wrong) > 0 {
+				return httpapi.Invalid(wrong)
+			}
+		}
+		if change.Hidden != nil {
+			hidden = *change.Hidden
+		}
+		old, now := map[string]any{}, map[string]any{}
+		if label != t.Label {
+			old["label"], now["label"] = t.Label, label
+		}
+		if hidden != t.Hidden {
+			old["hidden"], now["hidden"] = t.Hidden, hidden
+		}
+		if len(now) == 0 {
 			return nil
 		}
-		if _, err := tx.Exec(ctx, "UPDATE tables SET label = $2 WHERE id = $1", t.ID, label); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE tables SET label = $2, hidden = $3 WHERE id = $1", t.ID, label, hidden); err != nil {
 			return err
 		}
-		return history.Log(ctx, tx, by, history.TableChanged, table, "", map[string]any{"old": map[string]any{"label": t.Label}, "new": map[string]any{"label": label}})
+		return history.Log(ctx, tx, by, history.TableChanged, table, "", map[string]any{"old": old, "new": now})
 	})
 }
 
@@ -162,6 +181,7 @@ func (s *Service) AddField(ctx context.Context, by, table string, f Field) (*Tab
 type FieldChange struct {
 	Label     *string   `json:"label"`
 	Mandatory *bool     `json:"mandatory"`
+	Hidden    *bool     `json:"hidden"`
 	MaxLength *int      `json:"maxLength"`
 	Choices   *[]Option `json:"choices"`
 }
@@ -189,6 +209,12 @@ func (s *Service) ChangeField(ctx context.Context, by, table, field string, chan
 		if change.Mandatory != nil {
 			f.Mandatory = *change.Mandatory
 			checkMandatory(wrong, f)
+		}
+		if change.Hidden != nil {
+			f.Hidden = *change.Hidden
+		}
+		if f.Hidden && f.Mandatory {
+			wrong["hidden"] = "A field that needs a value can't be hidden."
 		}
 		if change.MaxLength != nil {
 			f.MaxLength = *change.MaxLength
@@ -221,7 +247,7 @@ func (s *Service) ChangeField(ctx context.Context, by, table, field string, chan
 		if len(wrong) > 0 {
 			return httpapi.Invalid(wrong)
 		}
-		if _, err := tx.Exec(ctx, "UPDATE fields SET label = $2, mandatory = $3, max_length = nullif($4, 0) WHERE id = $1", f.ID, f.Label, f.Mandatory, f.MaxLength); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE fields SET label = $2, mandatory = $3, max_length = nullif($4, 0), hidden = $5 WHERE id = $1", f.ID, f.Label, f.Mandatory, f.MaxLength, f.Hidden); err != nil {
 			return err
 		}
 		if f.MaxLength > old.MaxLength {
@@ -329,7 +355,7 @@ func changeOnce(ctx context.Context, conn *pgxpool.Conn, do func(*edit, *Catalog
 
 func addField(ctx context.Context, tx *edit, c *Catalog, t *Table, f Field) error {
 	f.Label = strings.TrimSpace(f.Label)
-	f.Default, f.owner = "", t
+	f.Default, f.Hidden, f.owner = "", false, t
 	column, err := checkField(c, t, &f)
 	if err != nil {
 		return err

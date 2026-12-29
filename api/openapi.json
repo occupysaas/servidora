@@ -3786,6 +3786,7 @@
             "enum": [
               "table_created",
               "table_changed",
+              "form_changed",
               "field_added",
               "field_changed",
               "rules_changed",
@@ -3803,6 +3804,49 @@
           "detail": {
             "type": "object",
             "description": "What was changed, depending on the action."
+          }
+        }
+      },
+      "FormSection": {
+        "type": "object",
+        "required": [
+          "label",
+          "fields"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Can be empty."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TableForm": {
+        "type": "object",
+        "required": [
+          "sections"
+        ],
+        "properties": {
+          "sections": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/FormSection"
+            },
+            "description": "Without any, the table goes back to the form of the table that it extends, or to all fields one after another."
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields that the form leaves out. Ones that need a value are shown anyway. Fields that are in no list come at the end."
           }
         }
       }

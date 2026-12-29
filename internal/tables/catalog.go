@@ -38,6 +38,10 @@ type Table struct {
 	// Prefix is what the numbers of new records start with. Without one, a table
 	// uses that of the table it extends.
 	Prefix string `json:"numberPrefix,omitempty"`
+	// Hidden tables and fields stay as they are, but the pages leave them out.
+	Hidden bool `json:"hidden,omitempty"`
+	// Form is how the table's own form is arranged, if someone did.
+	Form *Form `json:"form,omitempty"`
 	// Fields are the table's own. All has the others too.
 	Fields []Field `json:"fields"`
 	// Rules say who may do what, besides administrators.
@@ -55,6 +59,7 @@ type Field struct {
 	Label     string `json:"label"`
 	Type      Type   `json:"type"`
 	Mandatory bool   `json:"mandatory"`
+	Hidden    bool   `json:"hidden,omitempty"`
 	// MaxLength is for text, in characters.
 	MaxLength int `json:"maxLength,omitempty"`
 	// Decimals is for numbers: how many digits come after the point.
@@ -217,7 +222,7 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err := tx.QueryRow(ctx, "SELECT revision FROM tables_revision").Scan(&c.revision); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0), link FROM tables ORDER BY name COLLATE "C"`)
+	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0), link, hidden, form FROM tables ORDER BY name COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +230,7 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	c.Tables, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Table, error) {
 		t := &Table{Fields: []Field{}}
 		var parent int
-		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent, &t.link)
+		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent, &t.link, &t.Hidden, &t.Form)
 		parents[t] = parent
 		return t, err
 	})
@@ -256,14 +261,14 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 		return nil, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, ''), coalesce(preset, ''), coalesce(f.storage, '')
+	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, ''), coalesce(preset, ''), coalesce(f.storage, ''), f.hidden
 		FROM fields f LEFT JOIN tables t ON t.id = f.target ORDER BY f.id`)
 	if err != nil {
 		return nil, err
 	}
 	var f Field
 	var table int
-	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table, &f.Default, &f.storage}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table, &f.Default, &f.storage, &f.Hidden}, func() error {
 		f.Choices, f.owner = choices[f.ID], byID[table]
 		byID[table].Fields = append(byID[table].Fields, f)
 		return nil

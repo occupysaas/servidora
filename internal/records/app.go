@@ -92,7 +92,7 @@ func (s *Service) readable(w http.ResponseWriter, r *http.Request, p access.Pers
 	can := open(c, p)
 	found := []tableName{}
 	for _, t := range c.Tables {
-		if can[t] {
+		if can[t] && !t.Hidden {
 			found = append(found, tableName{t.Name, t.Label})
 		}
 	}
@@ -125,8 +125,11 @@ type form struct {
 	Create  bool        `json:"create"`
 	Numbers bool        `json:"numbers"` // new records get a number by themselves
 	Fields  []formField `json:"fields"`
-	Related []related   `json:"related"`
-	Lists   []savedList `json:"lists"`
+	// Sections are the parts of the form with the names of their fields. Fields
+	// that aren't in any are still there for lists and filters.
+	Sections []tables.Section `json:"sections"`
+	Related  []related        `json:"related"`
+	Lists    []savedList      `json:"lists"`
 }
 
 func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -137,10 +140,24 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 	create, some, _ := p.Records(t, tables.Create)
 	f := form{Name: t.Name, Label: t.Label, Title: readableTitle(t, p), Create: create || len(some) > 0, Fields: []formField{}, Related: []related{}}
 	f.Numbers = t.Field("number") != nil && slices.ContainsFunc(t.Chain(), func(level *tables.Table) bool { return level.Prefix != "" })
-	for _, field := range t.All() {
-		if !p.Field(field, tables.Read) {
-			continue
+	readable := func(name string) bool { return p.Field(t.Field(name), tables.Read) }
+	order := []*tables.Field{}
+	f.Sections = []tables.Section{}
+	for _, section := range t.Arranged() {
+		section.Fields = slices.DeleteFunc(section.Fields, func(name string) bool { return !readable(name) })
+		if len(section.Fields) > 0 {
+			f.Sections = append(f.Sections, section)
 		}
+		for _, name := range section.Fields {
+			order = append(order, t.Field(name))
+		}
+	}
+	for _, field := range t.All() {
+		if !field.Hidden && readable(field.Name) && !slices.Contains(order, field) {
+			order = append(order, field)
+		}
+	}
+	for _, field := range order {
 		shown := formField{Field: *field, Write: p.Field(field, tables.Write)}
 		if field.Type == tables.Reference {
 			if target := c.Table(field.Table); can[target] {
@@ -153,7 +170,7 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 	for _, other := range c.Tables {
 		for i := range other.Fields {
 			field := &other.Fields[i]
-			if can[other] && field.Type == tables.Reference && slices.Contains(chain, c.Table(field.Table)) && p.Field(field, tables.Read) {
+			if can[other] && !other.Hidden && !field.Hidden && field.Type == tables.Reference && slices.Contains(chain, c.Table(field.Table)) && p.Field(field, tables.Read) {
 				f.Related = append(f.Related, related{other.Name, other.Label, field.Name, field.Label})
 			}
 		}
