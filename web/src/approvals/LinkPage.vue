@@ -3,6 +3,7 @@ import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { useSave } from '../admin/useSave'
+import { catchFocus, pageHeading } from '../app/focus'
 import { useUnsaved } from '../app/unsaved'
 import AppButton from '../ui/AppButton.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -38,14 +39,18 @@ async function load() {
 }
 watch(token, load, { immediate: true })
 async function answer(approve: boolean) {
+  const now = token.value
   const done = await save({ reason: approve || reason.value.trim() ? '' : t('approval.reasonMissing') }, async () => {
-    const reply = await answerLink(token.value, approve, reason.value)
+    const reply = await answerLink(now, approve, reason.value)
+    if (token.value !== now) return reply
     if (reply.status === 410 || reply.status === 409) {
       reason.value = ''
       gone.value = true
     }
     return reply
   })
+  if (token.value !== now) return void load() // another link was opened meanwhile
+  void catchFocus(pageHeading)
   if (!done) return
   reason.value = ''
   saved.value = approve ? 'approved' : 'refused'

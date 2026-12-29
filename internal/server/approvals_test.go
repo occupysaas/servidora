@@ -109,8 +109,23 @@ func TestApprovals(t *testing.T) {
 
 	// An administrator changes the record.
 	id = ask(`{"who":"person","id":"` + boID + `"}`)
-	ada.want(200, "PATCH", nowPath+"sysapproval_approver/"+bo.first()[len(approvalsPath)+1:], `{"state":"rejected"}`)
+	record := nowPath + "sysapproval_approver/" + bo.first()[len(approvalsPath)+1:]
+	ada.want(400, "PATCH", record, `{"state":"rejected"}`)
+	ada.want(400, "PATCH", record, `{"state":"cancelled"}`)
+	ada.want(409, "PATCH", record, `{"approver":"`+cyID+`"}`)
+	ada.want(409, "PATCH", record, `{"comments":"x"}`)
+	ada.want(409, "DELETE", record, "")
+	ada.want(409, "POST", nowPath+"sysapproval_approver", `{"approver":"`+cyID+`"}`)
+	waits := nowPath + "sc_req_item/" + mei.want(200, "GET", requestsPath+"/"+id, "").at("items", 0, "id").(string)
+	ada.want(409, "POST", nowPath+"sc_task", `{"request_item":"`+waits[len(nowPath+"sc_req_item/"):]+`"}`)
+	equal(t, "nothing happened", mei.tale(id), open)
+	ada.want(200, "PATCH", record, `{"state":"rejected","comments":"Not now"}`)
 	equal(t, "refused as a record", mei.tale(id), refused)
+	equal(t, "who", ada.want(200, "GET", record, "").at("result", "decided_by", "value"), s.ada)
+	ada.want(409, "PATCH", record, `{"state":"approved"}`)
+	mine := ada.want(201, "POST", requestsPath, send).at("id").(string)
+	ada.want(403, "PATCH", nowPath+"sysapproval_approver/"+bo.first()[len(approvalsPath)+1:], `{"state":"approved"}`)
+	ada.want(200, "PATCH", nowPath+"sc_request/"+mine, `{"state":"4"}`)
 
 	// Closing the item ends it.
 	id = ask(`{"who":"person","id":"` + boID + `"}`)
@@ -118,6 +133,7 @@ func TestApprovals(t *testing.T) {
 	equal(t, "cancelled", len(bo.waiting()), 0)
 
 	ada.want(400, "PUT", catalogPath+"/"+laptop+"/approval", `{"approval":{"who":"person","id":"x"}}`)
+	ada.want(400, "PUT", catalogPath+"/"+laptop+"/approval", `{}`)
 	mei.want(403, "PUT", catalogPath+"/"+laptop+"/approval", `{"approval":null}`)
 	equal(t, "only for managers", mei.want(200, "GET", catalogPath+"/"+laptop, "").at("approval"), nil)
 	ask(`null`)
@@ -158,6 +174,9 @@ func TestWhoApproves(t *testing.T) {
 	ask(ada, s.mei)
 	count("the only administrator asks", 2, 1, 2)
 	ada.want(204, "POST", ada.first(), yes)
+	s.exec("UPDATE users SET administrator = true WHERE id = '" + s.mei + "'")
+	ada.want(409, "POST", requestsPath, `{"for":"`+s.mei+`","items":[{"item":"`+laptop+`","answers":{"why":"x"}}]}`)
+	s.exec("UPDATE users SET administrator = false WHERE id = '" + s.mei + "'")
 
 	// Bo is away. Cy answers, but nobody answers their own request.
 	const absence = "/api/servidora/1/absence"

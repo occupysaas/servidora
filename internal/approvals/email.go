@@ -13,7 +13,7 @@ import (
 
 const (
 	linkLife = 7 * 24 * time.Hour
-	maxTries = 12 // about two days
+	maxTries = 17 // about two days
 )
 
 // Deliver sends the emails that wait until ctx ends. Several servers can do it
@@ -48,7 +48,7 @@ func deliver(ctx context.Context, db *pgxpool.Pool, sender *mail.Sender, site st
 	var approval, user string
 	var tries int
 	// Nobody else takes it for a while. If this server stops, another tries again.
-	err := db.QueryRow(ctx, `UPDATE approval_emails SET tries = tries + 1, next_at = now() + least(interval '1 minute' * power(2, tries), interval '6 hours')
+	err := db.QueryRow(ctx, `UPDATE approval_emails SET tries = tries + 1, next_at = now() + least(interval '1 minute' * power(2, least(tries, 9)), interval '6 hours')
 		WHERE id = (SELECT id FROM approval_emails WHERE next_at <= now() ORDER BY next_at, id LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING id, approval_id::text, user_id::text, tries`).Scan(&id, &approval, &user, &tries)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -66,7 +66,10 @@ func deliver(ctx context.Context, db *pgxpool.Pool, sender *mail.Sender, site st
 		// The lock lets no answer slip in before the link is there.
 		if err := tx.QueryRow(ctx, `SELECT u.email, coalesce(t.short_description, ''), coalesce(o.name, '')
 			FROM records.sysapproval_approver a JOIN records.task t ON t.id = a.sysapproval JOIN users u ON u.id = $2::uuid AND u.active LEFT JOIN users o ON o.id = t.opened_by
-			WHERE a.id = $1::uuid AND a.state = 'requested' FOR SHARE OF a`, approval, user).Scan(&to, &title, &by); err != nil {
+			JOIN approval_rounds r ON r.id = a.round
+			WHERE a.id = $1::uuid AND a.state = 'requested' AND (a.approver = $2::uuid
+				-- Only who is still the deputy.
+				OR NOT $2::uuid = ANY(r.asked_by) AND EXISTS (SELECT FROM users u JOIN users d ON `+away+` WHERE u.id = a.approver AND d.id = $2::uuid)) FOR SHARE OF a`, approval, user).Scan(&to, &title, &by); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "INSERT INTO approval_links (token_hash, approval_id, user_id, expires_at) VALUES ($1, $2::uuid, $3::uuid, $4)", hash(token), approval, user, time.Now().Add(linkLife))

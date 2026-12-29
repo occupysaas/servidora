@@ -5606,7 +5606,7 @@
             "items": {
               "$ref": "#/components/schemas/RequestApproval"
             },
-            "description": "Everyone who was asked, in order."
+            "description": "Who was asked last and what they answered, without those who needn't any more."
           }
         }
       },

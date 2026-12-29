@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -36,7 +37,7 @@ const (
 	Group   = "group"
 )
 
-const maxAsked = 200 // people in one round
+const maxAsked = 100 // people in one round
 
 var validID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -99,6 +100,7 @@ func (r Rule) people(ctx context.Context, tx pgx.Tx, person string, not []string
 		human   = "SELECT nullif($1, '')::uuid"
 		members = "SELECT m.user_id FROM records.sys_user_grmember m JOIN records.sys_user_group g ON g.id = m.group_id AND g.active WHERE m.group_id = nullif($1, '')::uuid"
 		admins  = "SELECT id FROM users WHERE administrator AND $1 = ''"
+		only    = "SELECT id FROM users WHERE administrator AND $1 = '' AND (SELECT count(*) FROM users WHERE administrator AND active) = 1"
 	)
 	type source struct {
 		sql, id string
@@ -114,7 +116,7 @@ func (r Rule) people(ctx context.Context, tx pgx.Tx, person string, not []string
 		sources = append(sources, source{members, r.ID, not})
 	}
 	// Someone has to answer, even if the only administrator asked for it.
-	sources = append(sources, source{admins, "", not}, source{admins, "", []string{}})
+	sources = append(sources, source{admins, "", not}, source{only, "", []string{}})
 	for _, s := range sources {
 		rows, err := tx.Query(ctx, "SELECT replace(id::text, '-', '') FROM users WHERE active AND id IN ("+s.sql+") AND NOT id = ANY($2::text[]::uuid[]) ORDER BY id LIMIT $3", s.id, s.not, maxAsked+1)
 		if err != nil {
@@ -131,7 +133,7 @@ func (r Rule) people(ctx context.Context, tx pgx.Tx, person string, not []string
 			return ids, nil
 		}
 	}
-	return nil, httpapi.Fail(http.StatusConflict, "Nobody can approve this, because there is no active administrator.")
+	return nil, httpapi.Fail(http.StatusConflict, "Nobody else can approve this. Ask an administrator to choose who does.")
 }
 
 // away is the condition that the person u has a deputy d today.
@@ -154,23 +156,22 @@ func (s *Service) Ask(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task st
 	if err := tx.QueryRow(ctx, "INSERT INTO approval_rounds (task_id, everyone, asked_by) VALUES ($1::uuid, $2, $3::text[]::uuid[]) RETURNING id::text", task, r.Everyone, not).Scan(&round); err != nil {
 		return err
 	}
-	for _, approver := range people {
-		id, err := records.Create(ctx, tx, c, approvalTable, map[string]any{"sysapproval": task, "approver": approver}, p.Unlimited())
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, "UPDATE records.sysapproval_approver SET round = $2::uuid WHERE id = $1::uuid", id, round); err != nil {
-			return err
-		}
-		if !s.Email {
-			continue
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO approval_emails (approval_id, user_id)
-			SELECT $1::uuid, $2::uuid UNION SELECT $1::uuid, d.id FROM users u JOIN users d ON `+away+` WHERE u.id = $2::uuid AND NOT d.id = ANY($3::text[]::uuid[])`, id, approver, not); err != nil {
+	made := make([]string, len(people))
+	for i, approver := range people {
+		if made[i], err = records.Create(ctx, tx, c, approvalTable, map[string]any{"sysapproval": task, "approver": approver}, p.Unlimited()); err != nil {
 			return err
 		}
 	}
-	return nil
+	if _, err := tx.Exec(ctx, "UPDATE records.sysapproval_approver SET round = $2::uuid WHERE id = ANY($1::text[]::uuid[])", made, round); err != nil {
+		return err
+	}
+	if !s.Email {
+		return nil
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO approval_emails (approval_id, user_id)
+		SELECT id, approver FROM records.sysapproval_approver WHERE id = ANY($1::text[]::uuid[])
+		UNION SELECT a.id, d.id FROM records.sysapproval_approver a JOIN users u ON u.id = a.approver JOIN users d ON `+away+` WHERE a.id = ANY($1::text[]::uuid[]) AND NOT d.id = ANY($2::text[]::uuid[])`, made, not)
+	return err
 }
 
 // State is that of the last round about a task, or empty if there was none.
@@ -228,6 +229,7 @@ func end(ctx context.Context, tx pgx.Tx, c *tables.Catalog, round, state string,
 
 var (
 	errNoApproval = httpapi.Fail(http.StatusNotFound, "This approval doesn't exist, or it isn't for you.")
+	errOwn        = httpapi.Fail(http.StatusForbidden, "You can't approve your own request.")
 	errAnswered   = httpapi.Fail(http.StatusConflict, "This was answered or cancelled meanwhile.")
 )
 
@@ -244,6 +246,13 @@ func may(ctx context.Context, tx pgx.Tx, id string, p access.Person) (see, answe
 	return approver || other, approver || other && !own, err
 }
 
+// lockTask makes answers about the same task wait for each other. It comes before
+// every other lock.
+func lockTask(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, "SELECT FROM records.task WHERE id = (SELECT sysapproval FROM records.sysapproval_approver WHERE id = $1::uuid) FOR NO KEY UPDATE", id)
+	return err
+}
+
 // decide takes an answer.
 func (s *Service) decide(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, approve bool, reason string, byEmail bool, p access.Person) error {
 	see, answer, err := may(ctx, tx, id, p)
@@ -254,11 +263,10 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id s
 		return errNoApproval
 	}
 	if !answer {
-		return httpapi.Fail(http.StatusForbidden, "You can't approve your own request.")
+		return errOwn
 	}
-	// The task first, like every other change of it.
 	var round, state string
-	if _, err := tx.Exec(ctx, "SELECT FROM records.task WHERE id = (SELECT sysapproval FROM records.sysapproval_approver WHERE id = $1::uuid) FOR NO KEY UPDATE", id); err != nil {
+	if err := lockTask(ctx, tx, id); err != nil {
 		return err
 	}
 	if err := tx.QueryRow(ctx, "SELECT round::text, coalesce(state, '') FROM records.sysapproval_approver WHERE id = $1::uuid FOR NO KEY UPDATE", id).Scan(&round, &state); err != nil {
@@ -268,8 +276,13 @@ func (s *Service) decide(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id s
 		return errAnswered
 	}
 	state = map[bool]string{true: Approved, false: Rejected}[approve]
-	if err := records.Change(ctx, tx, c, approvalTable, id, map[string]any{"state": state, "comments": reason, "decided_by": p.ID,
-		"decided_at": time.Now().UTC().Format(time.RFC3339), "by_email": fmt.Sprint(byEmail)}, p.Unlimited()); err != nil {
+	return s.answered(ctx, tx, c, id, round, map[string]any{"state": state, "comments": reason}, byEmail, p)
+}
+
+// answered keeps who answered, and goes on with the round.
+func (s *Service) answered(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id, round string, values map[string]any, byEmail bool, p access.Person) error {
+	values["decided_by"], values["decided_at"], values["by_email"] = p.ID, time.Now().UTC().Format(time.RFC3339), fmt.Sprint(byEmail)
+	if err := records.Change(ctx, tx, c, approvalTable, id, values, p.Unlimited()); err != nil {
 		return err
 	}
 	// A link works for one answer.
@@ -301,8 +314,8 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, c *tables.Catalog, roun
 		state = Approved
 	case open > 0:
 		return nil
-	default: // an administrator cancelled all of them
-		state = Rejected
+	default:
+		return fmt.Errorf("the approval round %s has nobody in it", round)
 	}
 	if err := end(ctx, tx, c, round, state, p); err != nil {
 		return err
@@ -310,14 +323,37 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, c *tables.Catalog, roun
 	return s.Settled(ctx, tx, c, task, state == Approved, p)
 }
 
-// Changed goes on after an administrator changed an approval as a record.
-func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, _ bool, p access.Person) error {
-	if !slices.Contains(fields, "state") {
+// Changed goes on after an administrator changed an approval as a record. Only
+// answers are possible, and the same rules count for them.
+func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
+	if isNew {
+		return httpapi.Fail(http.StatusConflict, "Approvals can't be made by hand.")
+	}
+	if len(fields) == 0 {
 		return nil
 	}
-	var round *string
-	if err := tx.QueryRow(ctx, "SELECT round::text FROM records.sysapproval_approver WHERE id = $1::uuid", id).Scan(&round); err != nil || round == nil {
-		return err
+	if slices.ContainsFunc(fields, func(name string) bool { return name != "state" && name != "comments" }) || !slices.Contains(fields, "state") {
+		return httpapi.Fail(http.StatusConflict, "Of an approval, only the state can change, together with the reason.")
 	}
-	return s.settle(ctx, tx, c, *round, p)
+	var round *string
+	var state, reason string
+	var open bool
+	err := tx.QueryRow(ctx, `SELECT r.id::text, coalesce(a.state, ''), coalesce(a.comments, ''), coalesce(r.state = 'requested' AND a.decided_at IS NULL, false)
+		FROM records.sysapproval_approver a LEFT JOIN approval_rounds r ON r.id = a.round WHERE a.id = $1::uuid`, id).Scan(&round, &state, &reason, &open)
+	switch {
+	case err != nil:
+		return err
+	case round == nil || !open:
+		return errAnswered
+	case state != Approved && state != Rejected:
+		return httpapi.Invalid(map[string]string{"state": "Only approve or refuse. To cancel an approval, cancel what it is for."})
+	case state == Rejected && strings.TrimSpace(reason) == "":
+		return httpapi.Invalid(map[string]string{"comments": "Say why you refuse."})
+	}
+	if _, answer, err := may(ctx, tx, id, p); err != nil {
+		return err
+	} else if !answer {
+		return errOwn
+	}
+	return s.answered(ctx, tx, c, id, *round, map[string]any{}, false, p)
 }

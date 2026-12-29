@@ -270,6 +270,9 @@ func (s *Service) answerLink(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	err = s.save(r.Context(), id, in.reply, true, p, func(tx pgx.Tx) error {
+		if err := lockTask(r.Context(), tx, id); err != nil {
+			return err
+		}
 		// Of two answers at once, only one finds it.
 		tag, err := tx.Exec(r.Context(), "DELETE FROM approval_links WHERE token_hash = $1 AND expires_at > now()", hash(in.Token))
 		if err == nil && tag.RowsAffected() == 0 {

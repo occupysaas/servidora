@@ -24,7 +24,7 @@ Whoever manages the catalog chooses one of these for an item, or nobody:
   one, or if it has nobody who can answer, administrators are.
 - **Nobody approves their own request.** Whoever sent it and whom it is for aren't asked. If that leaves
   nobody, others are asked as above. The only exception is a single administrator, because nobody else
-  is left.
+  is left. If there are several and all of them are left out, the request is refused with a message.
 - **Someone who is away** chooses a deputy and a last day on their account page. Until then the deputy
   can answer too, also what was asked before, and gets the emails of what is asked from then on. A
   deputy can't answer about their own request.
@@ -37,14 +37,17 @@ Whoever manages the catalog chooses one of these for an item, or nobody:
 - When enough people answered, the others needn't, and theirs become "Cancelled".
 - Opening a refused item again asks again. An approved one isn't asked about twice.
 - Cancelling an item or its request ends its approvals.
+- Nobody can work on an item before it is approved: tasks for it can't be opened by hand either.
+- A group can have at most 100 members who approve.
 - An item keeps the choice that it had when it was requested.
 
 ## Records
 
 Each person who is asked has a record in `sysapproval_approver`, with the documented fields
 `sysapproval`, `approver`, `state` and `comments`. `decided_by`, `decided_at` and `by_email` are our own.
-Agents read all of them, others their own. Only administrators change them as records, and that counts
-like an answer. `internal/approvals` works for every table that extends `task`.
+Agents read all of them, others their own. Administrators can also answer by changing the state of a
+record, with the same rules. Nothing else in these records can change, and they can't be made or deleted
+by hand. `internal/approvals` works for every table that extends `task`.
 
 ## Email
 

@@ -43,7 +43,7 @@
   "approval.title": "Approbations",
   "approval.waiting": "En attente",
   "approval.who": "Qui approuve",
-  "approval.whoText": "Les tâches s’ouvrent après l’approbation. En cas de refus, la demande prend fin.",
+  "approval.whoText": "Les tâches s’ouvrent après l’approbation. En cas de refus, l’article est annulé.",
   "away.choose": "Choisir quelqu’un",
   "away.deputy": "Qui répond pour vous",
   "away.text": "Quelqu’un d’autre peut répondre aux approbations à votre place jusqu’au jour de votre choix.",

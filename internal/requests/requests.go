@@ -269,7 +269,8 @@ type itemView struct {
 	Answers  []answer   `json:"answers"`
 	Tasks    []taskView `json:"tasks"`
 	Upcoming []string   `json:"upcoming"`
-	// Approvals are the answers of those who were asked, the newest round last.
+	// Approvals are who was asked last and what they answered, without
+	// those who needn't any more.
 	Approvals []approvalView `json:"approvals"`
 
 	steps []catalog.Step
@@ -365,7 +366,9 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		}
 		rows, err = tx.Query(ctx, `SELECT replace(a.sysapproval::text, '-', ''), coalesce(d.name, u.name, ''), coalesce(a.state, ''), coalesce(a.comments, '')
 			FROM records.sysapproval_approver a LEFT JOIN users u ON u.id = a.approver LEFT JOIN users d ON d.id = a.decided_by
-			WHERE a.sysapproval = ANY($1::text[]::uuid[]) ORDER BY a.id LIMIT 5000`, ids)
+			
+			WHERE a.round IN (SELECT DISTINCT ON (task_id) id FROM approval_rounds WHERE task_id = ANY($1::text[]::uuid[]) ORDER BY task_id, id DESC)
+			AND a.state <> 'cancelled' ORDER BY a.id`, ids)
 		if err != nil {
 			return err
 		}

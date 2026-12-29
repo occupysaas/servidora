@@ -498,6 +498,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person
 	if !ok {
 		return errNoRecord
 	}
+	if t.Chain()[0].Name == "sysapproval_approver" {
+		return httpapi.Fail(http.StatusConflict, "Approvals can't be deleted. They go with what they are for.")
+	}
 	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err
 	}
