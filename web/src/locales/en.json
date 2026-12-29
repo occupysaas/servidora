@@ -43,7 +43,7 @@
   "approval.title": "Approvals",
   "approval.waiting": "Waiting",
   "approval.who": "Who approves",
-  "approval.whoText": "The tasks open once it is approved. If it is refused, the request ends.",
+  "approval.whoText": "The tasks open once it is approved. If it is refused, the item is cancelled.",
   "away.choose": "Choose someone",
   "away.deputy": "Who answers for you",
   "away.text": "Someone else can answer approvals for you until a day that you choose.",

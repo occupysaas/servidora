@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
+import { catchFocus, pageHeading } from '../app/focus'
 import { useFields } from '../records/fields'
 import AppButton from '../ui/AppButton.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -46,6 +47,7 @@ onBeforeUnmount(() => running?.abort())
 async function answered() {
   await change({ open: undefined })
   await load()
+  void catchFocus(pageHeading)
 }
 </script>
 

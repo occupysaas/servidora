@@ -32,6 +32,16 @@ func (g progress) approved(ctx context.Context, item string) (bool, error) {
 	return false, g.approvals.Ask(ctx, g.tx, g.c, item, *rule, by, person, g.all)
 }
 
+// free says whether an item is approved or never needed it. It asks nobody.
+func (g progress) free(ctx context.Context, item string) (bool, error) {
+	var needed bool
+	if err := g.tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM request_details WHERE item_id = $1::uuid AND approval IS NOT NULL)", item).Scan(&needed); err != nil || !needed {
+		return err == nil, err
+	}
+	state, err := approvals.State(ctx, g.tx, item)
+	return state == approvals.Approved, err
+}
+
 // Settled goes on with an item after its approval was given or refused.
 func (s *Service) Settled(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
 	g := progress{tx, c, p.Unlimited(), s.Approvals}

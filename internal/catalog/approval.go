@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -24,10 +25,14 @@ func readApproval(ctx context.Context, tx pgx.Tx, id string) (*approvals.Rule, e
 func (s *Service) setApproval(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	in, err := httpapi.Read[struct {
 		// Approval is nil if nobody has to approve.
-		Approval *approvals.Rule `json:"approval"`
+		Approval json.RawMessage `json:"approval"`
 	}](w, r)
 	if err != nil {
 		return err
+	}
+	var rule *approvals.Rule
+	if len(in.Approval) == 0 || json.Unmarshal(in.Approval, &rule) != nil {
+		return httpapi.Invalid(map[string]string{"approval": "Send a rule, or null if nobody has to approve."})
 	}
 	c, err := s.Tables.Load(r.Context())
 	if err != nil {
@@ -41,28 +46,28 @@ func (s *Service) setApproval(w http.ResponseWriter, r *http.Request, p access.P
 		if err != nil {
 			return err
 		}
-		if in.Approval == nil {
+		if rule == nil {
 			if old == nil {
 				return nil
 			}
 			_, err = tx.Exec(r.Context(), "DELETE FROM catalog_approvals WHERE item_id = $1::uuid", id)
 		} else {
-			if err := in.Approval.Check(r.Context(), tx); err != nil {
+			if err := rule.Check(r.Context(), tx); err != nil {
 				return err
 			}
-			if old != nil && *old == *in.Approval {
+			if old != nil && *old == *rule {
 				return nil
 			}
-			_, err = tx.Exec(r.Context(), "INSERT INTO catalog_approvals (item_id, rule) VALUES ($1::uuid, $2) ON CONFLICT (item_id) DO UPDATE SET rule = excluded.rule", id, in.Approval)
+			_, err = tx.Exec(r.Context(), "INSERT INTO catalog_approvals (item_id, rule) VALUES ($1::uuid, $2) ON CONFLICT (item_id) DO UPDATE SET rule = excluded.rule", id, rule)
 		}
 		if err != nil {
 			return err
 		}
-		return history.Log(r.Context(), tx, p.Email, history.ApprovalChanged, itemTable, id, map[string]any{"name": name, "old": old, "new": in.Approval})
+		return history.Log(r.Context(), tx, p.Email, history.ApprovalChanged, itemTable, id, map[string]any{"name": name, "old": old, "new": rule})
 	})
 	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusOK, map[string]any{"approval": in.Approval})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"approval": rule})
 	return nil
 }

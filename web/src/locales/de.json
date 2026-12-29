@@ -43,7 +43,7 @@
   "approval.title": "Genehmigungen",
   "approval.waiting": "Offen",
   "approval.who": "Wer genehmigt",
-  "approval.whoText": "Die Aufgaben beginnen nach der Genehmigung. Bei einer Ablehnung endet die Anfrage.",
+  "approval.whoText": "Die Aufgaben beginnen nach der Genehmigung. Bei einer Ablehnung wird der Artikel storniert.",
   "away.choose": "Person auswählen",
   "away.deputy": "Wer für Sie antwortet",
   "away.text": "Jemand anderes kann bis zu einem Tag Ihrer Wahl Genehmigungen für Sie beantworten.",

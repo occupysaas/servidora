@@ -156,17 +156,16 @@ func (g progress) task(ctx context.Context, id, state string) error {
 		}
 		return g.next(ctx, item)
 	}
+	if may, err := g.free(ctx, item); err != nil {
+		return err
+	} else if !may {
+		return httpapi.Fail(http.StatusConflict, "The item has to be approved before anyone works on it. If it was refused, open the item again to ask again.")
+	}
 	if active && (now != stateOpen || state == stateOpen) {
 		return nil
 	}
 	if err := g.set(ctx, itemTable, item, stateWork, !active); err != nil {
 		return err
-	}
-	if !active {
-		// If it was refused, people are asked again.
-		if _, err := g.approved(ctx, item); err != nil {
-			return err
-		}
 	}
 	return g.request(ctx, item)
 }
