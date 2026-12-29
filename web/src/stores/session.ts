@@ -31,7 +31,10 @@ export const useSessionStore = defineStore('session', () => {
    * the browser should go there to sign out at the provider too. */
   async function signOut(): Promise<{ done: boolean; url?: string }> {
     const { ok, data } = await call<{ url: string }>('DELETE', '/session')
-    if (ok) set(null)
+    if (ok) {
+      try { sessionStorage.clear() } catch { /* then nothing was kept */ }
+      set(null)
+    }
     return { done: ok, url: data?.url }
   }
 
