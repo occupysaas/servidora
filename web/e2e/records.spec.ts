@@ -137,6 +137,8 @@ test('the back button asks before it throws away what was typed', async ({ page 
   await page.goBack()
   await button(page, 'Keep editing').click()
   await expect(dialog(page).getByLabel('Name')).toHaveValue('Someone else')
+  // The browser had gone back already. The router puts the address right first.
+  await expect(page).toHaveURL(/open=sys_user/)
   await page.goBack()
   await button(page, 'Discard').click()
   await expect(dialog(page).getByRole('heading')).toContainText('TASK')
