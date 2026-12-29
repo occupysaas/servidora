@@ -1,0 +1,404 @@
+[
+ {
+  "id": "F1",
+  "title": "F1: Source policy and project rules",
+  "slug": "f1-source-policy",
+  "needs": [],
+  "labels": [
+   "path",
+   "maintainer-only"
+  ]
+ },
+ {
+  "id": "F2",
+  "title": "F2: Talk to the people asking for it",
+  "slug": "f2-interviews",
+  "needs": [],
+  "labels": [
+   "path",
+   "maintainer-only"
+  ]
+ },
+ {
+  "id": "F3",
+  "title": "F3: Table engine study",
+  "slug": "f3-engine-study",
+  "needs": [
+   "F1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "F4",
+  "title": "F4: Server and app skeleton",
+  "slug": "f4-skeleton",
+  "needs": [
+   "F3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T1",
+  "title": "T1: Tables and fields",
+  "slug": "t1-tables-fields",
+  "needs": [
+   "F4"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T2",
+  "title": "T2: Tables that extend others",
+  "slug": "t2-extend-tables",
+  "needs": [
+   "T1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T3",
+  "title": "T3: Records API, compatible with the Table API",
+  "slug": "t3-records-api",
+  "needs": [
+   "T1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T4",
+  "title": "T4: Roles and access rules",
+  "slug": "t4-roles-rules",
+  "needs": [
+   "T3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T5",
+  "title": "T5: Record history",
+  "slug": "t5-history",
+  "needs": [
+   "T3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T6",
+  "title": "T6: Forms and lists",
+  "slug": "t6-forms-lists",
+  "needs": [
+   "T3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T7",
+  "title": "T7: Rules when a record is saved",
+  "slug": "t7-save-rules",
+  "needs": [
+   "T3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "T8",
+  "title": "T8: Pages to manage tables, forms and roles",
+  "slug": "t8-table-admin",
+  "needs": [
+   "T4",
+   "T6"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S1",
+  "title": "S1: Incidents",
+  "slug": "s1-incidents",
+  "needs": [
+   "T2",
+   "T4",
+   "T6"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S2",
+  "title": "S2: Groups and assignment",
+  "slug": "s2-groups-assignment",
+  "needs": [
+   "S1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S3",
+  "title": "S3: Service level targets",
+  "slug": "s3-slas",
+  "needs": [
+   "S1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S4",
+  "title": "S4: Email in and out",
+  "slug": "s4-email",
+  "needs": [
+   "S1",
+   "S5"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S5",
+  "title": "S5: Comments, work notes and files",
+  "slug": "s5-comments-files",
+  "needs": [
+   "S1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S6",
+  "title": "S6: Sophidora articles",
+  "slug": "s6-knowledge",
+  "needs": [
+   "S1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "S7",
+  "title": "S7: Work queue",
+  "slug": "s7-work-queue",
+  "needs": [
+   "S2"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "Q1",
+  "title": "Q1: Service catalog and request forms",
+  "slug": "q1-catalog",
+  "needs": [
+   "T8"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "Q2",
+  "title": "Q2: Requests and their tasks",
+  "slug": "q2-requests",
+  "needs": [
+   "Q1",
+   "T2"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "Q3",
+  "title": "Q3: Approvals",
+  "slug": "q3-approvals",
+  "needs": [
+   "Q2"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "Q4",
+  "title": "Q4: Self-service portal",
+  "slug": "q4-portal",
+  "needs": [
+   "Q1",
+   "S5"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "P1",
+  "title": "P1: Reports and a dashboard",
+  "slug": "p1-reports",
+  "needs": [
+   "S3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "H1",
+  "title": "H1: Changes",
+  "slug": "h1-changes",
+  "needs": [
+   "Q3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "H2",
+  "title": "H2: Problems",
+  "slug": "h2-problems",
+  "needs": [
+   "S1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "H3",
+  "title": "H3: Configuration items",
+  "slug": "h3-cmdb",
+  "needs": [
+   "T2"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "W1",
+  "title": "W1: Flow builder",
+  "slug": "w1-flows",
+  "needs": [
+   "Q3",
+   "T7"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "G1",
+  "title": "G1: Bugs in Gidora",
+  "slug": "g1-gidora-bugs",
+  "needs": [
+   "S1"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "X1",
+  "title": "X1: More compatible APIs",
+  "slug": "x1-compatible-more",
+  "needs": [
+   "T3",
+   "S5",
+   "Q2"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "X2",
+  "title": "X2: Import from exported files",
+  "slug": "x2-import-files",
+  "needs": [
+   "T3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "X3",
+  "title": "X3: Checks with unmodified programs",
+  "slug": "x3-client-checks",
+  "needs": [
+   "T3"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "L1",
+  "title": "L1: Releases, upgrade and backup",
+  "slug": "l1-release-pipeline",
+  "needs": [
+   "F4"
+  ],
+  "labels": [
+   "path"
+  ]
+ },
+ {
+  "id": "L2",
+  "title": "L2: Security review",
+  "slug": "l2-security-review",
+  "needs": [
+   "S4",
+   "Q3",
+   "Q4",
+   "T8"
+  ],
+  "labels": [
+   "path",
+   "maintainer-only"
+  ]
+ },
+ {
+  "id": "L3",
+  "title": "L3: Release 0.1.0",
+  "slug": "l3-first-release",
+  "needs": [
+   "F2",
+   "S3",
+   "S7",
+   "T5",
+   "L1",
+   "L2"
+  ],
+  "labels": [
+   "path",
+   "maintainer-only"
+  ]
+ }
+]

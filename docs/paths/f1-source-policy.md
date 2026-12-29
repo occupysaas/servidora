@@ -1,0 +1,40 @@
+# F1: Source policy and project rules
+
+Issue: {{issue:F1}}
+
+- **Area:** Foundation
+- **Size:** Small
+- **Needs:** nothing
+- **For 0.1.0:** yes
+- **Notes:** maintainer-only
+- **Unblocks:** [F3](f3-engine-study.md)
+
+## Scope
+
+If this seems to need more, raise it on the issue rather than widening the item.
+
+- CLEAN_ROOM.md with permitted sources, observation rules and the maintainer's risk decision for ServiceNow, worded as in Gidora.
+- AGENTS.md, CONTRIBUTING.md, NOTICE and SECURITY.md, adapted from SalesCompel.
+- The labels `path`, `claimed` and `maintainer-only`.
+
+## Out of scope
+
+- Any code.
+
+## Code areas
+
+- repository root
+- `.github/`
+
+## Decisions needed
+
+- Which ServiceNow sources are permitted.
+- Who may observe a ServiceNow instance. In Gidora only the maintainer may.
+
+## How to start
+
+1. Claim the issue (see [Claiming](README.md#claiming)).
+2. Spec: run `superpowers:brainstorming` and settle the decisions above in `docs/superpowers/specs/YYYY-MM-DD-f1-source-policy-design.md`.
+3. Plan: run `superpowers:writing-plans` on the approved spec and save `docs/superpowers/plans/YYYY-MM-DD-f1-source-policy.md`.
+4. Build it as [Working with agents](../agents.md) describes.
+5. Branch: `f1-source-policy`. The pull request says `Closes {{ref:F1}}`.

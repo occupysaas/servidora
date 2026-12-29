@@ -1,0 +1,36 @@
+# T6: Forms and lists
+
+Issue: {{issue:T6}}
+
+- **Area:** Table engine
+- **Size:** Large
+- **Needs:** [T3](t3-records-api.md)
+- **For 0.1.0:** yes
+- **Unblocks:** [T8](t8-table-admin.md), [S1](s1-incidents.md)
+
+## Scope
+
+If this seems to need more, raise it on the issue rather than widening the item.
+
+- A form and a list for any table, from its definition.
+- Saved lists with filters and columns.
+
+## Out of scope
+
+- Designing forms (T8).
+
+## Code areas
+
+- `web/src/records`
+
+## Decisions needed
+
+- How related records are shown.
+
+## How to start
+
+1. Claim the issue (see [Claiming](README.md#claiming)).
+2. Spec: run `superpowers:brainstorming` and settle the decisions above in `docs/superpowers/specs/YYYY-MM-DD-t6-forms-lists-design.md`.
+3. Plan: run `superpowers:writing-plans` on the approved spec and save `docs/superpowers/plans/YYYY-MM-DD-t6-forms-lists.md`.
+4. Build it as [Working with agents](../agents.md) describes.
+5. Branch: `t6-forms-lists`. The pull request says `Closes {{ref:T6}}`.
