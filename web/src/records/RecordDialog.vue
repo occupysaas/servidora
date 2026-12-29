@@ -21,6 +21,7 @@ const props = defineProps<{ record?: { table: string; id: string } }>()
 const RequestDetails = defineAsyncComponent(() => import('../requests/RequestDetails.vue'))
 const ChangeDetails = defineAsyncComponent(() => import('../changes/ChangeDetails.vue'))
 const ItemMap = defineAsyncComponent(() => import('../cmdb/ItemMap.vue'))
+const IncidentArticles = defineAsyncComponent(() => import('../sophidora/IncidentArticles.vue'))
 const emit = defineEmits<{ close: []; open: [table: string, id: string]; changed: [] }>()
 const { t } = useI18n()
 const { show, standard } = useFields()
@@ -57,9 +58,11 @@ watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
 const title = computed(() => (loaded.value ? `${loaded.value.form.label}: ${loaded.value.can.title}` : t('record.title')))
 /** Only items have relationships. */
 const mapped = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'cmdb_rel_ci' && r.field === 'parent'))
+const isIncident = computed(() => loaded.value?.can.table === 'incident')
 const tabs = computed(() => (loaded.value ? [
   { key: 'details', label: t('record.details') },
   ...(mapped.value ? [{ key: 'map', label: t('map.title') }] : []),
+  ...(isIncident.value ? [{ key: 'articles', label: t('articles.title') }] : []),
   ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
   { key: 'history', label: t('history.title') },
 ] : []))
@@ -137,6 +140,7 @@ async function remove() {
         <RequestDetails v-if="['sc_request', 'sc_req_item', 'sc_task'].includes(loaded.can.table)" :id="record!.id" inside @open="(table, id) => emit('open', table, id)" />
       </TabPanel>
       <TabPanel v-if="mapped" tab="map"><ItemMap v-if="tab === 'map'" :id="record!.id" @open="(table, id) => emit('open', table, id)" /></TabPanel>
+      <TabPanel v-if="isIncident" tab="articles"><IncidentArticles v-if="tab === 'articles'" :id="record!.id" /></TabPanel>
       <TabPanel v-if="loaded.form.related.length" tab="related">
         <FormField class="max-w-md" :label="t('record.relatedFrom')"><SelectInput v-model="source" :options="sources" /></FormField>
         <EmptyState v-if="relatedFailed" :title="t('error.title')" :text="t('error.text')"><AppButton @click="loadRelated">{{ t('error.retry') }}</AppButton></EmptyState>

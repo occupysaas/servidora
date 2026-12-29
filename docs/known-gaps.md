@@ -73,3 +73,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S7 | If two people take a task within the same moment, the later one gets it. | The page shows who has it, and the history who had it. |
 | S7 | The work queue doesn't update by itself while someone looks at it. | Use Refresh, or come back to the tab. |
 | S7 | The buttons to take a task and pass it on are there even if the person may not do that, for example for the group of a change that is planned already. | The server refuses it and says why. |
+| S6 | Linked article titles and space names are cached when linked and are not automatically refreshed when a Sophidora page is renamed or deleted. | Open the link in Sophidora, or unlink and re-link the page. |
+| S6 | Before Sophidora adds full-text search (`/api/sophidora/1/search`), suggestions fall back to matching titles among the 50 most recently modified current pages. | Type a title keyword in the suggestion search box, or link by URL. |
+| S6 | An agent can find every page that Servidora's account may read in Sophidora, also ones that they couldn't open there themselves. | Give that account only the spaces that all agents may read. |
+| S6 | An article that is started from an incident has English headings. | Change them in Sophidora. |
