@@ -1,54 +1,68 @@
-# H3: Configuration items (CMDB)
+# H3: Configuration items
 
-Status: ready for review (2026-12-28).
+Status: built, revised in review (2026-12-29).
 
 ## Goal
 
-Model configuration items (CIs), CMDB classes, and dependency relationships on
-Servidora's table inheritance engine, provide a cycle-safe dependency map API,
-and support idempotent CSV/JSON CMDB import that reconciles against existing CIs.
+Items, their classes and their relationships, with a map of what depends on what,
+and a file import that finds the items that are there already.
 
 ## Decisions
 
-### First CMDB classes
+### Everything is a record
 
-Built directly on Servidora's table inheritance engine (zero separate store):
+Items, relationships and kinds of relationships are tables like all others. So the
+Table API, access rules, history, save rules, lists, forms and the import count for
+them, and none of that is written twice.
 
-| Table | Label | Extends | Own Fields |
-|---|---|---|---|
-| `cmdb_ci` | Configuration item | *(base, prefix `CI`)* | `number`, `name` (mandatory), `asset_tag`, `serial_number`, `environment`, `operational_status`, `ip_address`, `owner`, `support_group`, `description` |
-| `cmdb_ci_server` | Server | `cmdb_ci` | `os`, `cpu_count`, `ram_gb` |
-| `cmdb_ci_service` | Business service | `cmdb_ci` | `service_tier`, `url` |
-| `cmdb_ci_appl` | Application | `cmdb_ci` | `version`, `repository` |
-| `cmdb_ci_computer` | Computer | `cmdb_ci` | `model`, `assigned_to` |
+| Table | Extends | Own fields |
+|---|---|---|
+| `cmdb_ci` (Configuration item) | – (numbers start with `CI`) | `number`, `name`, `asset_tag`, `serial_number`, `environment`, `operational_status`, `ip_address`, `owned_by`, `support_group`, `short_description` |
+| `cmdb_ci_server` (Server) | `cmdb_ci` | `os`, `cpu_count`, `ram` |
+| `cmdb_ci_service` (Business service) | `cmdb_ci` | `service_tier`, `url` |
+| `cmdb_ci_appl` (Application) | `cmdb_ci` | `version`, `repository` |
+| `cmdb_ci_computer` (Computer) | `cmdb_ci` | `model_number`, `assigned_to` |
+| `cmdb_rel_type` (Kind of relationship) | – | `name` |
+| `cmdb_rel_ci` (Relationship) | – | `parent`, `type`, `child` |
 
-### Relationships and dependency map
+A kind has two names in one, such as `Depends on::Used by`: the parent depends on
+the child, and the child is used by the parent. The documentation of the CMDB
+Instance API shows names in this form, and `cmdb_ci_linux_server` and other
+classes that administrators can add as tables of their own.
 
-- `cmdb_rel_ci` stores directed relationships (`parent_id`, `child_id`,
-  `rel_type`) between any two `cmdb_ci` records (with `CHECK (parent_id <> child_id)`
-  and `UNIQUE (parent_id, child_id, rel_type)`).
-- `GET /api/servidora/1/cmdb/graph/{id}?depth=3` traverses upstream and
-  downstream edges with a cycle-safe bounded breadth-first walk (depth 1–5) and
-  respects `cmdb_ci` read access.
-- `POST /api/servidora/1/cmdb/relationships` and
-  `DELETE /api/servidora/1/cmdb/relationships/{id}` require administrator or
-  `agent` role.
+An item can't have a relationship to itself, and not the same one twice. A
+relationship goes away with either of its items.
 
-### Idempotent file import (matching existing items)
+### Access
 
-- `POST /api/servidora/1/cmdb/import` (administrator or `agent` role) accepts a
-  JSON payload with `format` (`csv` or `json`), optional `class` (default
-  `cmdb_ci`), and `content` (raw CSV or JSON array).
-- Each row is matched deterministically against existing `cmdb_ci` records in
-  priority order:
-  1. `serial_number` (exact match, non-empty)
-  2. `asset_tag` (exact match, non-empty)
-  3. `name` (case-insensitive match)
-- Matched items are updated in place (no duplicates on re-import); unmatched
-  items are inserted into the target CMDB class with auto-numbered `CI` IDs.
+Agents read, add and change items and relationships, and delete relationships.
+Only administrators delete items and change the kinds. Others see nothing, because
+items show how a network is built. Access rules can change all of this.
+
+### The map
+
+`GET /api/servidora/1/cmdb/graph/{id}?depth=3` answers with the items around one:
+down to what it depends on, and up to what depends on it, 1 to 5 steps far. Circles
+are fine. It has at most 200 items, and says if there are more.
+
+The map only has the items and relationships that the person may read, and doesn't
+look behind an item that they may not. Without access to the item itself, the
+answer is the same as if there were none.
+
+It is a tab in the dialog of an item: a column for each step, what depends on the
+item on the left and what it depends on on the right. A list below says the same
+in words, also for people who don't see the drawing. New relationships are added
+right there.
+
+### Import
+
+The [import of files](2026-12-28-x2-import-files-design.md) works for items too.
+It suggests the serial number, the asset tag and the name to find items that are
+there already.
 
 ## Checks
 
-- `internal/server/cmdb_test.go` verifies CMDB class inheritance, `CI` numbering,
-  relationship CRUD, cycle-safe dependency graph traversal, idempotent CSV/JSON
-  import & reconciliation, and non-agent/anonymous access checks (401/403).
+- `internal/server/cmdb_test.go`: classes, numbers, relationships, the map with
+  circles and steps, what others see, the import twice, deleting an item.
+- `web/src/cmdb/map.test.ts`: where the items stand.
+- `web/e2e/items.spec.ts`: the map, adding to it, and going on from it.

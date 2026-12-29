@@ -46,7 +46,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | Q3 | If someone becomes inactive after they were asked, nobody else is asked. | An administrator answers for them. |
 | Q3 | Someone who becomes a deputy gets no email about what was asked before. | It is on their "Approvals" page. |
 | Q3 | An email can arrive twice if the mail server's answer got lost. | One answer counts. |
-| H1 | Changes at the same time are found by their times, groups and people, not by what they change. That needs H3. There are no times in which changes are forbidden. | The calendar shows what else is planned. |
+| H1 | Changes at the same time are found by their times, groups and people, not by the configuration items that they change. There are no times in which changes are forbidden. | The calendar shows what else is planned. |
 | H1 | Everyone in the assignment group is asked to assess a change, and the first answer counts. | |
 | H1 | The same people authorize all changes, whatever their risk. | Choose a group in which all must approve. |
 | H1 | A change that repeats has to be made each time. | Standard changes take their plan from a template. |
@@ -64,3 +64,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | X2 | If two systems call different records the same, for example 1, 2 and 3, a file from the second one finds the records of the first. | Mark a column that goes into a field, or make the values different first. |
 | X2 | Requests and changes that are closed already may be refused, because their own checks count for imports too. | The report says which rows. |
 | X2 | If the connection breaks during an import, up to 8 seconds of rows may be saved without the page knowing. Going on imports them again. | Mark a column that says which record a row is. Then they only change. |
+| H3 | Incidents and changes don't say which configuration item they are about. | Administrators can add a field that points to `cmdb_ci`. |
+| H3 | The class of an item can't change afterwards. | Make a new item, and delete the old one. |
+| H3 | The map shows at most 200 items, and 5 steps. | Open one of the items to see what is around it. |
