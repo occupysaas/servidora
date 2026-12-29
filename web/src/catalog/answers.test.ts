@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { start, wrong } from './answers'
+import { carry, start, wrong } from './answers'
 import type { Question } from './api'
 
 const ask = (type: Question['type'], more: Partial<Question> = {}): Question => ({ name: 'a', label: 'A', type, ...more })
@@ -13,4 +13,11 @@ it('says what is wrong with an answer', () => {
   expect(wrong(ask('number'), '12,5')).toEqual(['record.number'])
   expect(wrong(ask('date_time'), 'incomplete')).toEqual(['record.time'])
   expect(start([ask('yes_no'), { ...ask('text'), name: 'b' }])).toEqual({ a: 'false', b: '' })
+})
+
+it('keeps answers that still fit', () => {
+  const size = (...values: string[]) => ask('choice', { name: 'size', choices: values.map((value) => ({ value, label: value, active: true })) })
+  const before = [ask('text'), size('s', 'l'), { ...ask('reference', { table: 'sys_user' }), name: 'who' }]
+  const answers = { a: 'Because', size: 'l', who: '1' }
+  expect(carry(before, [ask('text', { label: 'Why?' }), size('s'), { ...ask('reference', { table: 'task' }), name: 'who' }, { ...ask('yes_no'), name: 'new' }], answers)).toEqual({ a: 'Because', size: '', who: '', new: 'false' })
 })

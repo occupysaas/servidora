@@ -167,6 +167,7 @@
   "picker.suggested": "Sugestões: {count}. Use as setas para escolher.",
   "question.add": "Adicionar pergunta",
   "question.arrange": "Alterar as perguntas",
+  "question.choicesHint": "As pessoas veem o rótulo. Os programas recebem o valor.",
   "question.edit": "Alterar pergunta",
   "question.editOne": "Alterar: {name}",
   "question.hint": "Texto de ajuda",

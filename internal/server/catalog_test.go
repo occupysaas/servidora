@@ -83,9 +83,9 @@ func TestCatalog(t *testing.T) {
 	ada.want(404, "PUT", catalogPath+"/00000000000000000000000000000000/questions", questions)
 
 	// Someone else changed them meanwhile.
-	ada.want(409, "PUT", catalogPath+"/"+laptop+"/questions", `{"was":[],"questions":[]}`)
-	ada.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"was":[],"questions":[{"name":"a","label":"A","type":"date"}]}`)
-	ada.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"was":[{"name":"a","label":"A","type":"date","mandatory":false}],"questions":[]}`)
+	ada.want(409, "PUT", catalogPath+"/"+laptop+"/questions", `{"revision":0,"questions":[]}`)
+	ada.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"revision":0,"questions":[{"name":"a","label":"A","type":"date"}]}`)
+	ada.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"revision":1,"questions":[]}`)
 
 	// Without its role, an item would be for everyone.
 	ada.want(409, "DELETE", nowPath+"sys_user_role/"+role, "")
@@ -94,6 +94,8 @@ func TestCatalog(t *testing.T) {
 	admin := ada.want(200, "GET", nowPath+"sys_user_role?sysparm_query=name=catalog_admin", "").at("result", 0, "sys_id").(string)
 	ada.want(201, "POST", nowPath+"sys_user_has_role", `{"user":"`+s.mei+`","role":"`+admin+`"}`)
 	mei.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"questions":[]}`)
+	mei.want(200, "PATCH", nowPath+"sc_cat_item/"+draft, `{"role":"`+role+`"}`)
+	mei.want(403, "PATCH", nowPath+"sys_user_role/"+role, `{"name":"x"}`)
 	equal(t, "manage", mei.want(200, "GET", catalogPath+"/"+draft, "").at("manage"), true)
 	mei.want(403, "GET", logPath, "")
 	mei.want(204, "DELETE", nowPath+"sc_cat_item/"+laptop, "")

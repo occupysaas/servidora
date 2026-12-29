@@ -31,8 +31,6 @@ CREATE TABLE records.sc_cat_item (
     role              uuid REFERENCES records.sys_user_role ON DELETE SET NULL,
     active            boolean NOT NULL DEFAULT false
 );
-CREATE INDEX sc_cat_item_category ON records.sc_cat_item (category);
-CREATE INDEX sc_cat_item_role ON records.sc_cat_item (role);
 
 INSERT INTO fields (table_id, name, label, type, mandatory, max_length, target, preset, storage)
 SELECT t.id, f.name, f.label, f.type, f.mandatory, f.length, target.id, f.preset, f.name
@@ -54,7 +52,8 @@ ORDER BY f.position;
 -- What an item asks, in order. See the type Question in internal/catalog.
 CREATE TABLE catalog_questions (
     item_id   uuid PRIMARY KEY REFERENCES records.sc_cat_item ON DELETE CASCADE,
-    questions jsonb NOT NULL
+    questions jsonb NOT NULL,
+    revision  integer NOT NULL DEFAULT 1 -- counts the changes
 );
 
 INSERT INTO records.sys_user_role (class, created_by, updated_by, name, description)
@@ -74,7 +73,9 @@ FROM (VALUES
     (7, 'sc_cat_item', 'read',   'catalog_admin', ''),
     (8, 'sc_cat_item', 'create', 'catalog_admin', ''),
     (9, 'sc_cat_item', 'write',  'catalog_admin', ''),
-    (10, 'sc_cat_item', 'delete', 'catalog_admin', '')
+    (10, 'sc_cat_item', 'delete', 'catalog_admin', ''),
+    -- To choose the role that an item is for.
+    (11, 'sys_user_role', 'read', 'catalog_admin', '')
 ) r (position, table_name, action, role, condition)
 JOIN tables t ON t.name = r.table_name
 LEFT JOIN records.sys_user_role role ON role.name = r.role

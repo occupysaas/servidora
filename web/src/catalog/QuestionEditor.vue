@@ -26,7 +26,7 @@ const types = computed<FieldType[]>(() => ['text', 'number', 'date', 'date_time'
 const begin = () => ({
   label: props.question?.label ?? '', hint: props.question?.hint ?? '', type: props.question?.type ?? 'text' as FieldType, mandatory: !!props.question?.mandatory,
   maxLength: String(props.question?.maxLength ?? 255), decimals: String(props.question?.decimals ?? 0), table: props.question?.table ?? '',
-  choices: linesOf(props.question?.choices, true),
+  choices: linesOf(props.question?.choices, false),
 })
 const form = ref(begin())
 const before = ref('')
@@ -78,7 +78,7 @@ function submit() {
           <TextInput v-else v-model="form.table" readonly />
         </FormField>
       </FormRow>
-      <ChoiceLines v-if="form.type === 'choice'" v-model="form.choices" :error="problems.choices" />
+      <ChoiceLines v-if="form.type === 'choice'" :hint="t('question.choicesHint')" v-model="form.choices" :error="problems.choices" />
       <CheckBox v-if="form.type !== 'yes_no'" v-model="form.mandatory" :label="t('question.mandatory')" />
     </form>
     <template #footer="{ close }">

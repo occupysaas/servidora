@@ -167,6 +167,7 @@
   "picker.suggested": "Vorschläge: {count}. Wählen Sie mit den Pfeiltasten.",
   "question.add": "Frage hinzufügen",
   "question.arrange": "Fragen ändern",
+  "question.choicesHint": "Zu sehen ist die Bezeichnung. Programme bekommen den Wert.",
   "question.edit": "Frage ändern",
   "question.editOne": "Ändern: {name}",
   "question.hint": "Hilfetext",

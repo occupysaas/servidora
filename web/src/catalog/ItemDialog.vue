@@ -5,7 +5,7 @@ import AppButton from '../ui/AppButton.vue'
 import AppDialog from '../ui/AppDialog.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import LoadingSpinner from '../ui/LoadingSpinner.vue'
-import { start, type Answers } from './answers'
+import { carry, start, type Answers } from './answers'
 import { getItem, type Item } from './api'
 import QuestionForm from './QuestionForm.vue'
 import QuestionsDialog from './QuestionsDialog.vue'
@@ -19,32 +19,35 @@ const item = ref<Item>()
 const problem = ref('')
 const answers = ref<Answers>({})
 const arranging = ref(false)
+const dirty = computed(() => !!item.value && JSON.stringify(answers.value) !== JSON.stringify(start(item.value.questions)))
+let asked = 0
 async function load() {
-  const id = props.id
+  const now = ++asked
   item.value = undefined
   problem.value = ''
   arranging.value = false
-  if (!id) return
-  const { data, error } = await getItem(id)
-  if (props.id !== id) return
+  if (!props.id) return
+  const { data, error } = await getItem(props.id)
+  if (now !== asked) return
+  answers.value = start(data?.questions ?? [])
   item.value = data
   problem.value = data ? '' : error?.message ?? t('error.text')
-  answers.value = start(data?.questions ?? [])
 }
 watch(() => props.id, load, { immediate: true })
 /** Someone else changed the questions. The next look at them shows theirs. */
 async function refresh() {
+  const now = asked
   const { data } = await getItem(props.id!)
-  if (data && data.id === props.id) changed(data.questions)
+  if (data && now === asked) changed(data)
 }
-function changed(questions: Item['questions']) {
-  item.value!.questions = questions
-  answers.value = start(questions)
+function changed(now: Pick<Item, 'questions' | 'revision'>) {
+  answers.value = carry(item.value!.questions, now.questions, answers.value)
+  item.value = { ...item.value!, questions: now.questions, revision: now.revision }
 }
 </script>
 
 <template>
-  <AppDialog v-model:open="open" wide :title="item?.name ?? t('catalog.item')">
+  <AppDialog v-model:open="open" wide :dirty="dirty" :title="item?.name ?? t('catalog.item')">
     <template #title><bdi class="tracking-normal normal-case">{{ item?.name ?? t('catalog.item') }}</bdi></template>
     <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
     <LoadingSpinner v-else-if="!item" />

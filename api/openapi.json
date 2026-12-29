@@ -3146,13 +3146,9 @@
                       "$ref": "#/components/schemas/Question"
                     }
                   },
-                  "was": {
-                    "type": "array",
-                    "maxItems": 100,
-                    "items": {
-                      "$ref": "#/components/schemas/Question"
-                    },
-                    "description": "The questions that the person saw. If the item has others by now, the answer is 409."
+                  "revision": {
+                    "type": "integer",
+                    "description": "The revision that the person saw. If the item has another by now, the answer is 409."
                   }
                 }
               }
@@ -3165,7 +3161,24 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Questions"
+                  "type": "object",
+                  "required": [
+                    "questions",
+                    "revision"
+                  ],
+                  "properties": {
+                    "questions": {
+                      "type": "array",
+                      "maxItems": 100,
+                      "items": {
+                        "$ref": "#/components/schemas/Question"
+                      }
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "description": "Counts the changes of the questions."
+                    }
+                  }
                 }
               }
             }
@@ -4323,21 +4336,6 @@
           }
         }
       },
-      "Questions": {
-        "type": "object",
-        "required": [
-          "questions"
-        ],
-        "properties": {
-          "questions": {
-            "type": "array",
-            "maxItems": 100,
-            "items": {
-              "$ref": "#/components/schemas/Question"
-            }
-          }
-        }
-      },
       "CatalogItem": {
         "type": "object",
         "required": [
@@ -4347,7 +4345,8 @@
           "category",
           "description",
           "questions",
-          "manage"
+          "manage",
+          "revision"
         ],
         "properties": {
           "id": {
@@ -4376,6 +4375,10 @@
           "manage": {
             "type": "boolean",
             "description": "Whether the person can change it."
+          },
+          "revision": {
+            "type": "integer",
+            "description": "Counts the changes of the questions."
           }
         }
       },
