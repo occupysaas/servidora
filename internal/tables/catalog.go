@@ -1,0 +1,199 @@
+// Package tables keeps the tables and fields that people define. They are rows
+// in a catalog, and each has a real table and column in the database.
+package tables
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Type is what a field holds.
+type Type string
+
+const (
+	Text      Type = "text"
+	Number    Type = "number"
+	Date      Type = "date"
+	DateTime  Type = "date_time"
+	YesNo     Type = "yes_no"
+	Choice    Type = "choice"
+	Reference Type = "reference"
+	// Journal is a list of entries that are only ever added to. It has no column.
+	Journal Type = "journal"
+)
+
+// Table is a table with its fields, in the order they were added.
+type Table struct {
+	ID     int     `json:"-"`
+	Name   string  `json:"name"`
+	Label  string  `json:"label"`
+	Fields []Field `json:"fields"`
+}
+
+// Field is one field of a table.
+type Field struct {
+	ID        int    `json:"-"`
+	Name      string `json:"name"`
+	Label     string `json:"label"`
+	Type      Type   `json:"type"`
+	Mandatory bool   `json:"mandatory"`
+	// MaxLength is for text, in characters.
+	MaxLength int `json:"maxLength,omitempty"`
+	// Decimals is for numbers: how many digits come after the point.
+	Decimals int `json:"decimals,omitempty"`
+	// Table is the name of the table that a reference points to.
+	Table   string   `json:"table,omitempty"`
+	Choices []Option `json:"choices,omitempty"`
+}
+
+// Option is one choice. An inactive one stays on records that have it, but
+// can't be chosen any more.
+type Option struct {
+	Value  string `json:"value"`
+	Label  string `json:"label"`
+	Active bool   `json:"active"`
+}
+
+// SQL is the table's name in the database. Like Column, it comes from a number
+// and never from what a person typed.
+func (t *Table) SQL() string { return fmt.Sprintf("records.t%d", t.ID) }
+
+// Column is the field's column in its table. A journal has none.
+func (f *Field) Column() string { return fmt.Sprintf("f%d", f.ID) }
+
+// Field finds a field by name. It is nil if there is none.
+func (t *Table) Field(name string) *Field {
+	for i := range t.Fields {
+		if t.Fields[i].Name == name {
+			return &t.Fields[i]
+		}
+	}
+	return nil
+}
+
+// Catalog is all tables at one moment. Nobody may change it.
+type Catalog struct {
+	Tables   []*Table // by name
+	revision int64
+	byName   map[string]*Table
+}
+
+// UnmarshalJSON tells a length of 0, which is wrong, from none.
+func (f *Field) UnmarshalJSON(data []byte) error {
+	type plain Field
+	in := struct {
+		*plain
+		MaxLength *int `json:"maxLength"`
+	}{plain: (*plain)(f)}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if in.MaxLength != nil {
+		if f.MaxLength = *in.MaxLength; f.MaxLength == 0 {
+			f.MaxLength = -1
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON makes a choice active unless it says otherwise.
+func (o *Option) UnmarshalJSON(data []byte) error {
+	type plain Option
+	in := plain{Active: true}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	*o = Option(in)
+	return nil
+}
+
+// Table finds a table by name. It is nil if there is none.
+func (c *Catalog) Table(name string) *Table { return c.byName[name] }
+
+// Service reads and changes tables.
+type Service struct {
+	DB *pgxpool.Pool
+
+	mu    sync.Mutex // held while the catalog is read, so that only one request does
+	known *Catalog
+}
+
+// Load returns the current catalog. It only asks the database for the revision
+// if nothing changed. Tables and columns are never taken away, so a catalog
+// stays usable even if someone adds to it right after.
+func (s *Service) Load(ctx context.Context) (*Catalog, error) {
+	var revision int64
+	if err := s.DB.QueryRow(ctx, "SELECT revision FROM tables_revision").Scan(&revision); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.known != nil && s.known.revision >= revision {
+		return s.known, nil
+	}
+	var c *Catalog
+	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) (err error) {
+		c, err = read(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.known = c
+	return c, nil
+}
+
+func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
+	c := &Catalog{byName: map[string]*Table{}}
+	if err := tx.QueryRow(ctx, "SELECT revision FROM tables_revision").Scan(&c.revision); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT id, name, label FROM tables ORDER BY name COLLATE "C"`)
+	if err != nil {
+		return nil, err
+	}
+	c.Tables, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Table, error) {
+		t := &Table{Fields: []Field{}}
+		return t, row.Scan(&t.ID, &t.Name, &t.Label)
+	})
+	if err != nil {
+		return nil, err
+	}
+	byID := map[int]*Table{}
+	for _, t := range c.Tables {
+		c.byName[t.Name], byID[t.ID] = t, t
+	}
+
+	choices := map[int][]Option{}
+	rows, err = tx.Query(ctx, "SELECT field_id, value, label, active FROM field_choices ORDER BY field_id, position")
+	if err != nil {
+		return nil, err
+	}
+	var field int
+	var o Option
+	if _, err = pgx.ForEachRow(rows, []any{&field, &o.Value, &o.Label, &o.Active}, func() error {
+		choices[field] = append(choices[field], o)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, '')
+		FROM fields f LEFT JOIN tables t ON t.id = f.target ORDER BY f.id`)
+	if err != nil {
+		return nil, err
+	}
+	var f Field
+	var table int
+	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table}, func() error {
+		f.Choices = choices[f.ID]
+		byID[table].Fields = append(byID[table].Fields, f)
+		return nil
+	})
+	return c, err
+}

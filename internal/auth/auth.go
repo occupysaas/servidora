@@ -67,6 +67,16 @@ func (s *Service) Require(h func(http.ResponseWriter, *http.Request, User) error
 	})
 }
 
+// RequireAdministrator is Require for administrators only.
+func (s *Service) RequireAdministrator(h func(http.ResponseWriter, *http.Request, User) error) http.HandlerFunc {
+	return s.Require(func(w http.ResponseWriter, r *http.Request, u User) error {
+		if !u.Administrator {
+			return httpapi.Fail(http.StatusForbidden, "Only administrators can do this.")
+		}
+		return h(w, r, u)
+	})
+}
+
 // RequireSession is Require for what belongs to a browser. It refuses API
 // tokens, so a leaked token can't make more tokens.
 func (s *Service) RequireSession(h func(http.ResponseWriter, *http.Request, User) error) http.HandlerFunc {

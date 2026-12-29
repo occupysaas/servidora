@@ -11,3 +11,6 @@ What we chose where the sources leave it open, or where the choice shapes the pr
 | 5 | 2026-12-28 | F3 | F4 copies its skeleton from Gidora. | It serves one company and its foundation is separate from its issues. |
 | 6 | 2026-12-28 | F4 | The app shell is Gidora's. | Its dialogs and colours already follow the UI guidelines. [Design](../superpowers/specs/2026-12-28-f4-skeleton-design.md) |
 | 7 | 2026-12-28 | F4 | Servidora's own API is under `/api/servidora/1`. | `/api/now` is kept for what follows ServiceNow's public documentation. |
+| 8 | 2026-12-28 | T1 | Names of tables and fields have up to 80 small letters, digits and `_`. Names that start with `sys_` are kept for Servidora. | T3 gives every record standard fields with such names. |
+| 9 | 2026-12-28 | T1 | A field's name and type never change, text can only get longer, and a choice can become inactive but not go away. | Records and programs rely on them, and no change has to read or rewrite the records. |
+| 10 | 2026-12-28 | T1 | Deleting a record empties the fields that point to it. | Otherwise one old reference would stop a deletion, or point to nothing. |
