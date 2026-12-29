@@ -1,6 +1,6 @@
 # T8: Pages to manage tables, forms and roles
 
-Issue: {{issue:T8}}
+Issue: [#12](https://github.com/occupysaas/servidora/issues/12)
 
 - **Area:** Table engine
 - **Size:** Large
@@ -32,4 +32,4 @@ If this seems to need more, raise it on the issue rather than widening the item.
 2. Spec: run `superpowers:brainstorming` and settle the decisions above in `docs/superpowers/specs/YYYY-MM-DD-t8-table-admin-design.md`.
 3. Plan: run `superpowers:writing-plans` on the approved spec and save `docs/superpowers/plans/YYYY-MM-DD-t8-table-admin.md`.
 4. Build it as [Working with agents](../agents.md) describes.
-5. Branch: `t8-table-admin`. The pull request says `Closes {{ref:T8}}`.
+5. Branch: `t8-table-admin`. The pull request says `Closes #12`.
