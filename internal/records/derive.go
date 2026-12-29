@@ -3,6 +3,7 @@ package records
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -14,8 +15,9 @@ import (
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
-// maxRounds is how often lookups and rules can set each other off.
-const maxRounds = 3
+// maxRounds is how often lookups and rules can set each other off. More only
+// happens if rules contradict each other.
+const maxRounds = 10
 
 // derived is a record while Servidora fills in fields by itself.
 type derived struct {
@@ -25,6 +27,7 @@ type derived struct {
 	own *tables.Table // the record's own table, also if it was saved through one above
 	id  string
 	p   access.Person
+	at  time.Time                 // the same for all rules
 	was map[*tables.Field]*string // what was there before
 	now map[*tables.Field]*string // what is there, as far as it is known
 }
@@ -49,26 +52,58 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	if err := tx.QueryRow(ctx, "SELECT class FROM "+top.SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
 		return nil, err
 	}
-	d := &derived{ctx: ctx, tx: tx, c: c, own: c.OfID(class), id: id, p: p, was: map[*tables.Field]*string{}, now: map[*tables.Field]*string{}}
+	d := &derived{ctx: ctx, tx: tx, c: c, own: c.OfID(class), id: id, p: p, at: time.Now(), was: map[*tables.Field]*string{}, now: map[*tables.Field]*string{}}
 	if d.own == nil {
 		return nil, fmt.Errorf("no table has the number %d", class)
 	}
 	rules, lookups := d.own.AllSaveRules(isNew), d.own.AllLookups()
-	for round := 0; round < maxRounds && (round == 0 || len(changed) > 0); round++ {
-		if err := d.look(lookups, changed, given); err != nil {
+	done := map[string]bool{}
+	if isNew {
+		// What the person chose counts more than the defaults.
+		if err := d.look(lookups, given, given, done); err != nil {
 			return nil, err
 		}
-		changed = nil
+	}
+	for round := 0; round == 0 || len(changed) > 0; round++ {
+		if round == maxRounds {
+			slog.Warn("save rules contradict each other", "table", d.own.Name)
+			break
+		}
+		if err := d.look(lookups, changed, given, done); err != nil {
+			return nil, err
+		}
+		before := maps.Clone(d.now)
 		for _, r := range rules {
 			if r.Action == tables.ActionRequire {
 				continue
 			}
-			if other, err := d.fill(r); err != nil {
+			f := d.own.Field(r.Field)
+			old, err := d.value(f)
+			if err != nil {
 				return nil, err
-			} else if other {
-				changed = append(changed, r.Field)
+			}
+			if _, ok := before[f]; !ok {
+				before[f] = old
+			}
+			if err := d.fill(r); err != nil {
+				return nil, err
 			}
 		}
+		changed = nil
+		for f, old := range before {
+			if now, err := d.value(f); err != nil {
+				return nil, err
+			} else if !same(old, now) {
+				changed = append(changed, f.Name)
+			}
+		}
+		// A rule comes after the person, also where fields have to fit together.
+		for _, l := range lookups {
+			if l.Firm {
+				given = slices.DeleteFunc(slices.Clone(given), func(name string) bool { _, ok := l.Match[name]; return ok })
+			}
+		}
+		done = map[string]bool{}
 	}
 	// Only now, because a rule can also fill in what another one needs.
 	missing := map[string]string{}
@@ -108,18 +143,16 @@ func derive(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 func same(a, b *string) bool { return a == b || a != nil && b != nil && *a == *b }
 
 // look goes through the lookups in their order. A field that one of them
-// changed can set off later ones. The first that fits decides about a field.
-func (d *derived) look(lookups []tables.Lookup, changed, given []string) error {
-	touched, decided := map[string]bool{}, map[string]bool{}
+// changed can set off later ones. The first that fits decides about a field, and
+// done has those for which one did.
+func (d *derived) look(lookups []tables.Lookup, changed, given []string, done map[string]bool) error {
+	touched := map[string]bool{}
 	for _, name := range changed {
 		touched[name] = true
 	}
-	for _, name := range given {
-		decided[name] = true
-	}
 	for _, l := range lookups {
 		f := d.own.Field(l.Target)
-		if decided[l.Target] || f.Type == tables.Choice && (!hasChoice(f, l.Value) || inactive(f, l.Value)) {
+		if f == nil || done[l.Target] || !l.Firm && slices.Contains(given, l.Target) || f.Type == tables.Choice && (!hasChoice(f, l.Value) || inactive(f, l.Value)) {
 			continue
 		}
 		if !slices.ContainsFunc(slices.Collect(maps.Keys(l.Match)), func(name string) bool { return touched[name] }) {
@@ -127,7 +160,12 @@ func (d *derived) look(lookups []tables.Lookup, changed, given []string) error {
 		}
 		fits := true
 		for name, want := range l.Match {
-			value, err := d.value(d.own.Field(name))
+			by := d.own.Field(name)
+			if by == nil {
+				fits = false
+				break
+			}
+			value, err := d.value(by)
 			if err != nil {
 				return err
 			}
@@ -136,7 +174,7 @@ func (d *derived) look(lookups []tables.Lookup, changed, given []string) error {
 		if !fits {
 			continue
 		}
-		decided[l.Target] = true
+		done[l.Target] = true
 		if different, err := d.set(f, l.Value); err != nil {
 			return err
 		} else if different {
@@ -146,28 +184,28 @@ func (d *derived) look(lookups []tables.Lookup, changed, given []string) error {
 	return nil
 }
 
-// fill carries out a rule that gives a field a value, and says whether that was
-// another one.
-func (d *derived) fill(r tables.SaveRule) (bool, error) {
+// fill carries out a rule that gives a field a value.
+func (d *derived) fill(r tables.SaveRule) error {
 	f, value := d.own.Field(r.Field), r.Value
 	if f.Type == tables.Choice && value != "" && (!hasChoice(f, value) || inactive(f, value)) {
-		return false, nil // the table has other choices than the one with the rule, or no longer offers it
+		return nil // the table has other choices than the one with the rule, or no longer offers it
 	}
 	if yes, err := d.fits(r.Condition); err != nil || !yes {
-		return false, err
+		return err
 	}
 	if r.Action == tables.ActionDefault {
 		if now, err := d.value(f); err != nil || now != nil && *now != "" {
-			return false, err
+			return err
 		}
 	}
 	switch {
 	case value == tables.DefaultNow && f.Type == tables.DateTime:
-		value = time.Now().UTC().Format(time.RFC3339)
+		value = d.at.UTC().Format(time.RFC3339)
 	case value == tables.DefaultMe && f.Type == tables.Reference:
 		value = d.p.ID
 	}
-	return d.set(f, value)
+	_, err := d.set(f, value)
+	return err
 }
 
 // set gives a field a value, or empties it, and says whether it was different.
@@ -175,6 +213,9 @@ func (d *derived) set(f *tables.Field, value string) (bool, error) {
 	old, err := d.value(f)
 	if err != nil {
 		return false, err
+	}
+	if old == nil && value == "" || old != nil && *old == value {
+		return false, nil
 	}
 	s := set{field: f}
 	if value != "" {
@@ -203,7 +244,7 @@ func (d *derived) value(f *tables.Field) (*string, error) {
 	fields := []*tables.Field{f}
 	for _, l := range d.own.AllLookups() {
 		for name := range l.Match {
-			if other := d.own.Field(name); !slices.Contains(fields, other) {
+			if other := d.own.Field(name); other != nil && !slices.Contains(fields, other) {
 				if _, ok := d.now[other]; !ok {
 					fields = append(fields, other)
 				}

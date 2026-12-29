@@ -101,6 +101,9 @@ func TestSaveRulesLifecycleAndAccess(t *testing.T) {
 	ada.want(200, "PUT", tablesPath+"/x_plan/save-rules", `{"rules":[{"name":"Day","when":"both","condition":"name=party","action":"default","field":"day","value":"2026-12-31T23:30:00-05:00","active":true}]}`)
 	equal(t, "day", ada.want(201, "POST", nowPath+"x_plan", `{"name":"party"}`).at("result", "day"), "2027-01-01")
 	ada.want(400, "POST", nowPath+"x_plan", `{"name":"work"}`)
+	work := ada.want(201, "POST", nowPath+"x_plan", `{"name":"work","day":"2026-01-02"}`).at("result", "sys_id").(string)
+	ada.want(400, "PATCH", nowPath+"x_plan/"+work, `{"day":""}`)
+	equal(t, "emptied", ada.want(200, "PATCH", nowPath+"x_plan/"+work, `{"name":"party","day":""}`).at("result", "day"), "2027-01-01")
 
 	// The rules count for records saved through a table above too.
 	other := ada.want(201, "POST", nowPath+"x_ticket", `{"short_description":"Other","severity":"low"}`).at("result", "sys_id").(string)

@@ -3,15 +3,16 @@
 
 -- Fields that follow from others, for any table. When a field in match_values
 -- changes and all of them have the values there, target_field gets target_value,
--- unless whoever saves the record chose a value for it. The first that fits
--- decides. See internal/records/derive.go.
+-- unless whoever saves the record chose a value for it and firm is false. The
+-- first that fits decides. See internal/records/derive.go.
 CREATE TABLE field_lookups (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     table_id     integer NOT NULL REFERENCES tables,
     match_values jsonb NOT NULL,
     target_field integer NOT NULL REFERENCES fields,
     target_value text NOT NULL,
-    position     integer NOT NULL DEFAULT 0
+    position     integer NOT NULL DEFAULT 0,
+    firm         boolean NOT NULL DEFAULT false
 );
 CREATE INDEX field_lookups_table_id ON field_lookups (table_id, position, id);
 
@@ -107,15 +108,15 @@ SELECT t.id, f.id, '1', '[{"value": "1", "label": "New"}, {"value": "2", "label"
 FROM tables t JOIN tables task ON task.name = 'task' JOIN fields f ON f.table_id = task.id AND f.name = 'state' WHERE t.name = 'incident';
 UPDATE fields SET hidden = true WHERE name = 'incident_state' AND table_id = (SELECT id FROM tables WHERE name = 'incident');
 
--- In this order: what programs send, then active, then what follows from the state.
-INSERT INTO field_lookups (table_id, match_values, target_field, target_value, position)
-SELECT inc.id, l.match::jsonb, f.id, l.value, l.position
+-- state counts most, then incident_state, then active. This order makes that so.
+INSERT INTO field_lookups (table_id, match_values, target_field, target_value, position, firm)
+SELECT inc.id, l.match::jsonb, f.id, l.value, l.position, l.firm
 FROM (
-    SELECT 100 + n AS position, jsonb_build_object('incident_state', n::text) AS match, 'state' AS target, n::text AS value FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
-    UNION ALL SELECT 110 + n, jsonb_build_object('active', 'false', 'state', n::text), 'state', '7' FROM unnest(ARRAY[1, 2, 3, 6]) n
-    UNION ALL SELECT 120 + n, jsonb_build_object('active', 'true', 'state', n::text), 'state', '2' FROM unnest(ARRAY[7, 8]) n
-    UNION ALL SELECT 130 + n, jsonb_build_object('state', n::text), 'incident_state', n::text FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
-    UNION ALL SELECT 140 + n, jsonb_build_object('state', n::text), 'active', (n < 7)::text FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
+    SELECT 100 + n AS position, jsonb_build_object('incident_state', n::text) AS match, 'state' AS target, n::text AS value, false AS firm FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
+    UNION ALL SELECT 110 + n, jsonb_build_object('state', n::text), 'active', (n < 7)::text, true FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
+    UNION ALL SELECT 120 + n, jsonb_build_object('active', 'false', 'state', n::text), 'state', '7', false FROM unnest(ARRAY[1, 2, 3, 6]) n
+    UNION ALL SELECT 130 + n, jsonb_build_object('active', 'true', 'state', n::text), 'state', '2', false FROM unnest(ARRAY[7, 8]) n
+    UNION ALL SELECT 140 + n, jsonb_build_object('state', n::text), 'incident_state', n::text, true FROM unnest(ARRAY[1, 2, 3, 6, 7, 8]) n
 ) l
 JOIN tables inc ON inc.name = 'incident'
 JOIN tables task ON task.name = 'task'

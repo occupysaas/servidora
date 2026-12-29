@@ -16,7 +16,7 @@ what an incident is**.
 `incident` has its own choices for the field `state` that it inherits from
 `task`, as changes do. Programs also know the state as `incident_state`, which
 the documentation of the Table API shows. The two follow each other, and people
-see only `state`. The values 1, 6 and 7 are documented; the others are assumed.
+see only `state`. If a program sends both and they differ, `state` counts. The values 1, 6 and 7 are documented; the others are assumed.
 
 `active` is false for closed and cancelled incidents. Closing an incident by
 `active` alone sets the state to Closed, and opening it again to In progress.
@@ -47,6 +47,9 @@ Defaults: `impact=3`, `urgency=3` → `priority=4` (Low) unless set higher.
 If a request explicitly sets `priority`, the explicit value is respected; if
 `impact` or `urgency` changes on update without an explicit `priority`, the
 lookup recalculates `priority` automatically inside the same transaction.
+
+A priority that someone chooses is kept, if it is another one than before. It is
+worked out again when the impact or the urgency changes.
 
 ### Generic `field_lookups` engine primitive
 

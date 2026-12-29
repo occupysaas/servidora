@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -133,6 +134,27 @@ func TestIncidentStates(t *testing.T) {
 		equal(t, c.send+": resolved_at", got.at("result", "resolved_at") != "", c.resolved != "")
 		equal(t, c.send+": closed_at", got.at("result", "closed_at") != "", c.closed != "")
 	}
+	for _, c := range []struct{ send, state, active string }{
+		{`"active":false`, "7", "false"},
+		{`"state":"7","active":true`, "7", "false"},
+		{`"state":"7","incident_state":"2","active":true`, "7", "false"},
+		{`"incident_state":"6"`, "6", "true"},
+		{`"state":"1","active":"true","incident_state":"1"`, "1", "true"},
+	} {
+		got := ada.want(201, "POST", nowPath+"incident", `{"short_description":"New",`+c.send+`}`)
+		equal(t, "new, "+c.send, fmt.Sprint(got.at("result", "state"), got.at("result", "incident_state"), got.at("result", "active")), c.state+c.state+c.active)
+		equal(t, "new, closed, "+c.send, got.at("result", "closed_at") != "", c.active == "false")
+	}
+	// Someone's own rule closes it properly too, even if the person chose a state.
+	rules := ada.want(200, "GET", tablesPath+"/incident/save-rules", "").at("rules").([]any)
+	more, err := json.Marshal(append(rules, map[string]any{"name": "Spam", "when": "both", "condition": "short_description=spam", "action": "set", "field": "state", "value": "7", "active": true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada.want(200, "PUT", tablesPath+"/incident/save-rules", `{"rules":`+string(more)+`}`)
+	spam := ada.want(200, "PATCH", nowPath+"incident/"+id, `{"short_description":"spam","state":"2"}`)
+	equal(t, "closed by a rule", fmt.Sprint(spam.at("result", "state"), spam.at("result", "incident_state"), spam.at("result", "active")), "77false")
+	id = ada.want(201, "POST", nowPath+"incident", `{"short_description":"Printer"}`).at("result", "sys_id").(string)
 	// Tasks of other kinds keep their own states.
 	task := ada.want(201, "POST", nowPath+"task", `{"short_description":"Plain","state":"3"}`)
 	equal(t, "task", task.at("result", "active"), "true")
