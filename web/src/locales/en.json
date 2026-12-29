@@ -66,6 +66,7 @@
   "list.shared": "For everyone",
   "list.sharedHint": "Everyone who can read this table sees the list. Each person only sees the records that they may read.",
   "log.about": "Name",
+  "log.extends": "Extends",
   "log.fieldAdded": "Field added",
   "log.fieldChanged": "Field changed",
   "log.fields": "Fields",

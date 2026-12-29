@@ -10,7 +10,7 @@ CREATE TABLE record_history (
     at        timestamptz NOT NULL,
     by        text NOT NULL
 );
-CREATE INDEX record_history_record ON record_history (record_id, version DESC, id);
+CREATE INDEX record_history_record ON record_history (record_id, field_id, version DESC);
 
 -- What administrators have to be able to look up later: changes to tables, to
 -- who can do what, and deleted records. Servidora never deletes from it.

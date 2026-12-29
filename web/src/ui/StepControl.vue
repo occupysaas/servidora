@@ -4,8 +4,9 @@ import { useI18n } from 'vue-i18n'
 import AppButton from './AppButton.vue'
 
 // Buttons for a list that only knows where the next older part starts. The
-// model is that place, and undefined for the newest part.
-const props = defineProps<{ /** Where the older part starts, if there is one. */ older?: number }>()
+// model is that place, and undefined for the newest part. Keep this on the page
+// while loading and after an error, because it knows the way back.
+const props = defineProps<{ /** Where the older part starts, if there is one. */ older?: number; /** While the next part loads, nothing can be chosen. */ busy?: boolean }>()
 const before = defineModel<number>()
 const { t } = useI18n()
 const earlier = ref<(number | undefined)[]>([])
@@ -13,6 +14,7 @@ const root = useTemplateRef<HTMLElement>('root')
 
 let used = false
 function go(older: boolean) {
+  if (props.busy) return
   used = true
   if (older) {
     earlier.value.push(before.value)
