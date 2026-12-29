@@ -3,13 +3,17 @@
 package server
 
 import (
+	"context"
 	"io/fs"
 	"net/http"
 	"net/netip"
 	"path"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/access"
+	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/history"
@@ -21,6 +25,8 @@ import (
 
 // Config is what the server needs.
 type Config struct {
+	// Email says whether emails can be sent.
+	Email bool
 	// App holds the built web app, with index.html at its root.
 	App fs.FS
 	DB  *pgxpool.Pool
@@ -74,11 +80,17 @@ func routes(c Config) (*http.ServeMux, error) {
 	}
 	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition}
 	catalog.Routes(mux, accounts)
-	data := &records.Service{Tables: catalog, Auth: accounts, TaskChanged: requests.Changed}
+	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
+	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	answers.Settled, answers.Describe = asked.Settled, asked.Describe
+	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
+		"task": asked.Changed, "sysapproval_approver": answers.Changed,
+	}}
 	data.Routes(mux)
 	data.AppRoutes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
-	(&requests.Service{Tables: catalog, Auth: accounts}).Routes(mux)
+	asked.Routes(mux)
+	answers.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.

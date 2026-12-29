@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -74,4 +75,10 @@ func Check(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f tables.Field, s 
 		}
 	}
 	return value, shown, wrong, nil
+}
+
+// Writing runs a change in a transaction, and runs it again if the database ended
+// it because two changes waited for each other.
+func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error {
+	return writing(ctx, db, do)
 }

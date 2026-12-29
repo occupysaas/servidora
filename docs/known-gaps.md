@@ -7,7 +7,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | F4 | People can't change or reset their own password. | Whoever runs the server uses `servidora set-password`. |
 | F4 | There are no pages for accounts or API tokens. | `servidora add-user`, and the API for tokens. |
 | F4 | One sign-in provider, without groups from it. Someone needs an account before their first single sign-on. | `servidora add-user -no-password` |
-| F4 | Nothing sends email yet except `servidora test-email`. | |
 | F4 | Pull requests aren't checked against GitHub's list of vulnerable packages. That needs a public repository. | `security.yml` checks each week and when packages change on `main`. |
 | F4 | If a proxy isn't named in `SERVIDORA_PROXIES`, or someone on your own private network pretends to be one, wrong passwords are only counted for each account, not for each network. Counting them for the proxy would lock everyone out at once. | Name your proxies. The log warns when one isn't named. |
 | T1 | Tables and fields can't be deleted, and their names for programs can't change. | Hide them, or change the label. |
@@ -42,3 +41,8 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | Q2 | Whoever asked can't change, cancel or comment on their request. | Ask an agent. S5 brings comments. |
 | Q2 | If the open task of an item is deleted, the next one doesn't open. Only administrators can delete tasks. | Close the item, or open it again. |
 | Q2 | If an administrator adds a field to one of the three tables that needs a value and has no default, nobody can send requests. | Give the field a default. |
+| Q3 | Emails are in English, because accounts have no language yet. The page behind the link has all languages. | |
+| Q3 | Emails about approvals are the only ones. Nobody gets an email when their request is approved or refused. | "My requests" shows it. |
+| Q3 | If someone becomes inactive after they were asked, nobody else is asked. | An administrator answers for them. |
+| Q3 | Someone who becomes a deputy gets no email about what was asked before. | It is on their "Approvals" page. |
+| Q3 | An email can arrive twice if the mail server's answer got lost. | One answer counts. |

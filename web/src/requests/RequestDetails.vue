@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { stateNames } from '../approvals/api'
 import { useFields } from '../records/fields'
 import AppButton from '../ui/AppButton.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -56,6 +57,12 @@ const said = (a: Answer) => show({ name: a.name, label: a.label, type: a.type, d
       <dl v-if="item.answers.length" class="mb-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
         <div v-for="a in item.answers" :key="a.name" class="min-w-0"><dt class="text-muted"><bdi>{{ a.label }}</bdi></dt><dd class="wrap-anywhere whitespace-pre-wrap" dir="auto">{{ said(a) }}</dd></div>
       </dl>
+      <ul v-if="item.approvals.length" class="mb-4" :aria-label="t('approval.title')">
+        <li v-for="(a, i) in item.approvals" :key="i" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 wrap-anywhere">
+          <span><bdi>{{ a.name }}</bdi><span v-if="a.reason" class="block text-sm text-muted" dir="auto">{{ a.reason }}</span></span>
+          <span :class="a.state === 'cancelled' ? 'text-muted' : 'font-bold'">{{ t(stateNames[a.state]) }}</span>
+        </li>
+      </ul>
       <ol v-if="item.tasks.length || item.upcoming.length" :aria-label="t('step.title')">
         <li v-for="task in item.tasks" :key="task.id" class="flex min-h-11 flex-wrap items-center justify-between gap-2 border-t border-hair py-1 wrap-anywhere">
           <button v-if="request.agent" type="button" class="min-h-6 cursor-pointer text-start text-accent underline hover:text-accent-hover" @click="emit('open', 'sc_task', task.id)"><bdi>{{ task.shortDescription }}</bdi></button>

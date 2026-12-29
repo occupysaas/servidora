@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/occupysaas/servidora/internal/access"
+	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/httpapi"
@@ -37,8 +38,9 @@ var (
 
 // Service answers questions about requests.
 type Service struct {
-	Tables *tables.Service
-	Auth   *auth.Service
+	Tables    *tables.Service
+	Auth      *auth.Service
+	Approvals *approvals.Service
 }
 
 // Routes adds the operations.
@@ -130,10 +132,15 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request, p access.Person) 
 			if err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "INSERT INTO request_details (item_id, answers, steps) VALUES ($1::uuid, $2, $3)", made, answers[i], offers[i].Steps); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO request_details (item_id, answers, steps, approval) VALUES ($1::uuid, $2, $3, $4)", made, answers[i], offers[i].Steps, offers[i].Approval); err != nil {
 				return err
 			}
-			if len(offers[i].Steps) > 0 {
+			if rule := offers[i].Approval; rule != nil {
+				// The tasks open once it is approved.
+				if err := s.Approvals.Ask(ctx, tx, c, made, *rule, p.ID, in.For, p); err != nil {
+					return err
+				}
+			} else if len(offers[i].Steps) > 0 {
 				if err := openStep(ctx, tx, c, made, offers[i].Steps, 1, all); err != nil {
 					return err
 				}
@@ -262,9 +269,18 @@ type itemView struct {
 	Answers  []answer   `json:"answers"`
 	Tasks    []taskView `json:"tasks"`
 	Upcoming []string   `json:"upcoming"`
+	// Approvals are who was asked last and what they answered, without
+	// those who needn't any more.
+	Approvals []approvalView `json:"approvals"`
 
 	steps []catalog.Step
 	last  int
+}
+
+type approvalView struct {
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type taskView struct {
@@ -318,7 +334,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 		}
 		name := states(c.Table(itemTable))
 		out.Items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*itemView, error) {
-			i := &itemView{Tasks: []taskView{}, Upcoming: []string{}}
+			i := &itemView{Tasks: []taskView{}, Upcoming: []string{}, Approvals: []approvalView{}}
 			err := row.Scan(&i.ID, &i.Number, &i.Name, &i.State, &i.Active, &i.Answers, &i.steps)
 			i.State = name(i.State)
 			return i, err
@@ -343,6 +359,22 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 			i := byID[of]
 			t.State = name(t.State)
 			i.Tasks, i.last = append(i.Tasks, t), max(i.last, step)
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT replace(a.sysapproval::text, '-', ''), coalesce(d.name, u.name, ''), coalesce(a.state, ''), coalesce(a.comments, '')
+			FROM records.sysapproval_approver a LEFT JOIN users u ON u.id = a.approver LEFT JOIN users d ON d.id = a.decided_by
+			
+			WHERE a.round IN (SELECT DISTINCT ON (task_id) id FROM approval_rounds WHERE task_id = ANY($1::text[]::uuid[]) ORDER BY task_id, id DESC)
+			AND a.state <> 'cancelled' ORDER BY a.id`, ids)
+		if err != nil {
+			return err
+		}
+		var a approvalView
+		_, err = pgx.ForEachRow(rows, []any{&of, &a.Name, &a.State, &a.Reason}, func() error {
+			byID[of].Approvals = append(byID[of].Approvals, a)
 			return nil
 		})
 		return err

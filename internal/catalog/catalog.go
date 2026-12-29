@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/occupysaas/servidora/internal/access"
+	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
@@ -43,6 +44,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.Path+"/catalog/{id}", s.person(s.get))
 	mux.HandleFunc("PUT "+auth.Path+"/catalog/{id}/questions", s.person(s.setQuestions))
 	mux.HandleFunc("PUT "+auth.Path+"/catalog/{id}/steps", s.person(s.setSteps))
+	mux.HandleFunc("PUT "+auth.Path+"/catalog/{id}/approval", s.person(s.setApproval))
 }
 
 func (s *Service) person(h func(http.ResponseWriter, *http.Request, access.Person) error) http.HandlerFunc {
@@ -154,6 +156,8 @@ type Item struct {
 	// Steps are only for whoever manages the catalog.
 	Steps         []Step `json:"steps,omitempty"`
 	StepsRevision int    `json:"stepsRevision,omitempty"`
+	// Approval is who has to approve, only for the same people.
+	Approval *approvals.Rule `json:"approval,omitempty"`
 }
 
 func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -180,6 +184,9 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 	if manage {
 		if err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error {
 			item.Steps, item.StepsRevision, err = readSteps(r.Context(), tx, id)
+			if err == nil {
+				item.Approval, err = readApproval(r.Context(), tx, id)
+			}
 			return err
 		}); err != nil {
 			return err

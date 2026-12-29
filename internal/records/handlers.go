@@ -32,9 +32,9 @@ const (
 type Service struct {
 	Tables *tables.Service
 	Auth   *auth.Service
-	// TaskChanged goes on after someone changed fields of a task or made a new
-	// one, in the same transaction.
-	TaskChanged func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
+	// Changed goes on after someone changed fields of a record or made a new one,
+	// in the same transaction. The key is the topmost table.
+	Changed map[string]func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
 }
 
 // Routes adds the operations. They also work with a version in the path.
@@ -456,8 +456,8 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 		} else {
 			changed, err = update(ctx, tx, c, t, id, ch, p)
 		}
-		if err == nil && s.TaskChanged != nil && t.Chain()[0].Name == "task" {
-			err = s.TaskChanged(ctx, tx, c, id, changed, isNew, p)
+		if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
+			err = follow(ctx, tx, c, id, changed, isNew, p)
 		}
 		if err != nil || quiet {
 			return err
@@ -497,6 +497,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person
 	id, ok := recordID(r.PathValue("id"))
 	if !ok {
 		return errNoRecord
+	}
+	if t.Chain()[0].Name == "sysapproval_approver" {
+		return httpapi.Fail(http.StatusConflict, "Approvals can't be deleted. They go with what they are for.")
 	}
 	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err
