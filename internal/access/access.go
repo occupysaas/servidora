@@ -5,6 +5,8 @@ package access
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -52,6 +54,9 @@ func Load(ctx context.Context, db *pgxpool.Pool, u auth.User) (Person, error) {
 func (p Person) Everything() bool { return p.system || p.Administrator }
 
 func (p Person) has(r tables.Rule) bool { return r.RoleID == "" || p.roles[r.RoleID] }
+
+// Roles are the IDs of the roles that the person has, also through a group.
+func (p Person) Roles() []string { return slices.Collect(maps.Keys(p.roles)) }
 
 // Records says which records of exactly the table t the person may read, create,
 // write or delete: all, or those that fit any of the conditions. The conditions

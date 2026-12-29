@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/auth"
+	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
@@ -75,6 +76,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	data := &records.Service{Tables: catalog, Auth: accounts}
 	data.Routes(mux)
 	data.AppRoutes(mux)
+	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
