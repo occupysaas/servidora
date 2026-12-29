@@ -19,6 +19,7 @@ import (
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/httpapi"
+	"github.com/occupysaas/servidora/internal/rules"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -32,6 +33,7 @@ const (
 type Service struct {
 	Tables *tables.Service
 	Auth   *auth.Service
+	Rules  *rules.Service
 }
 
 // Routes adds the operations. They also work with a version in the path.
@@ -443,9 +445,9 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, 
 			return err
 		}
 		if isNew {
-			id, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
+			id, err = s.insert(ctx, tx, c, t, ch, p) // a new one for each try
 		} else {
-			err = update(ctx, tx, c, t, id, ch, p)
+			err = s.update(ctx, tx, c, t, id, ch, p)
 		}
 		if err != nil || quiet {
 			return err

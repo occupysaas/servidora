@@ -14,6 +14,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
+	"github.com/occupysaas/servidora/internal/rules"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -72,7 +73,14 @@ func routes(c Config) (*http.ServeMux, error) {
 	}
 	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition}
 	catalog.Routes(mux, accounts)
-	data := &records.Service{Tables: catalog, Auth: accounts}
+	saveRules := &rules.Service{
+		DB:             c.DB,
+		Tables:         catalog,
+		CheckCondition: records.CheckCondition,
+		CheckValue:     records.CheckValue,
+	}
+	saveRules.Routes(mux, accounts)
+	data := &records.Service{Tables: catalog, Auth: accounts, Rules: saveRules}
 	data.Routes(mux)
 	data.AppRoutes(mux)
 	history.Routes(mux, accounts, c.DB)
