@@ -82,3 +82,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | G1 | When Gidora moves to another address, the issues that were linked before keep their last status. | Open them in Gidora. |
 | S3 | Service level targets don't send emails or run flows when warning or breach is reached. | Check the "At warning" and "Breached targets" lists on `task_sla`, or wire flows in W1. |
 | S3 | Contracts are out of scope; targets match tasks by encoded-query conditions on the task table family. | Filter on task fields such as priority, category, or assignment group. |
+| W1 | Flows have no scripting, and approval steps only work on tables that extend `task`. | Combine conditions, approvals, tasks, waits, and record updates, or extend `task` for tables that need approvals. |
+| W1 | Duration waits resume on the server's 5-second background tick rather than sub-second timers. | Use minute-granularity waits. |

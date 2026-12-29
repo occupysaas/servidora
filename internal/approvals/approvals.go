@@ -50,8 +50,11 @@ type Service struct {
 	// Settled goes on with a task after its approval was given or refused, in the
 	// same transaction.
 	Settled func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error
-	// Describe returns what someone has to know about a task to answer.
-	Describe func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (Subject, error)
+	// FlowSettled is the same for a round that a flow started. It gets the round.
+	FlowSettled func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, round string, approved bool, p access.Person) error
+	// Describe returns what someone has to know about a task to answer. round is
+	// the one that they are asked in.
+	Describe func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task, round string) (Subject, error)
 }
 
 // Rule says who approves.
@@ -142,6 +145,17 @@ const away = "d.id = u.deputy AND d.active AND u.away_until >= current_date"
 // Ask starts a round about a task. person is who it is for. They and by can't
 // answer themselves.
 func (s *Service) Ask(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, r Rule, by, person string, p access.Person) error {
+	_, err := s.ask(ctx, tx, c, task, r, by, person, false, p)
+	return err
+}
+
+// AskInFlow is Ask for a flow, and returns the round. It has nothing to do with
+// the approval that the task itself may need: neither counts for the other.
+func (s *Service) AskInFlow(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, r Rule, by, person string, p access.Person) (round string, err error) {
+	return s.ask(ctx, tx, c, task, r, by, person, true, p)
+}
+
+func (s *Service) ask(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, r Rule, by, person string, byFlow bool, p access.Person) (string, error) {
 	not := []string{}
 	for _, id := range []string{by, person} {
 		if id != "" {
@@ -150,42 +164,56 @@ func (s *Service) Ask(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task st
 	}
 	people, err := r.people(ctx, tx, person, not)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var round string
-	if err := tx.QueryRow(ctx, "INSERT INTO approval_rounds (task_id, everyone, asked_by) VALUES ($1::uuid, $2, $3::text[]::uuid[]) RETURNING id::text", task, r.Everyone, not).Scan(&round); err != nil {
-		return err
+	if err := tx.QueryRow(ctx, "INSERT INTO approval_rounds (task_id, everyone, asked_by, by_flow) VALUES ($1::uuid, $2, $3::text[]::uuid[], $4) RETURNING id::text", task, r.Everyone, not, byFlow).Scan(&round); err != nil {
+		return "", err
 	}
 	made := make([]string, len(people))
 	for i, approver := range people {
 		if made[i], err = records.Create(ctx, tx, c, approvalTable, map[string]any{"sysapproval": task, "approver": approver}, p.Unlimited()); err != nil {
-			return err
+			return "", err
 		}
 	}
 	if _, err := tx.Exec(ctx, "UPDATE records.sysapproval_approver SET round = $2::uuid WHERE id = ANY($1::text[]::uuid[])", made, round); err != nil {
-		return err
+		return "", err
 	}
 	if !s.Email {
-		return nil
+		return round, nil
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO approval_emails (approval_id, user_id)
 		SELECT id, approver FROM records.sysapproval_approver WHERE id = ANY($1::text[]::uuid[])
 		UNION SELECT a.id, d.id FROM records.sysapproval_approver a JOIN users u ON u.id = a.approver JOIN users d ON `+away+` WHERE a.id = ANY($1::text[]::uuid[]) AND NOT d.id = ANY($2::text[]::uuid[])`, made, not)
-	return err
+	return round, err
 }
 
-// State is that of the last round about a task, or empty if there was none.
+// State is that of the last round that the task itself needed, or empty if there
+// was none. Those of flows don't count.
 func State(ctx context.Context, tx pgx.Tx, task string) (state string, err error) {
-	err = tx.QueryRow(ctx, "SELECT state FROM approval_rounds WHERE task_id = $1::uuid ORDER BY id DESC LIMIT 1", task).Scan(&state)
+	err = tx.QueryRow(ctx, "SELECT state FROM approval_rounds WHERE task_id = $1::uuid AND NOT by_flow ORDER BY id DESC LIMIT 1", task).Scan(&state)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}
 	return state, err
 }
 
-// Cancel ends a round that nobody has to answer any more.
+// CancelRound ends the round of a flow that nobody has to answer any more.
+func (s *Service) CancelRound(ctx context.Context, tx pgx.Tx, c *tables.Catalog, round string, p access.Person) error {
+	var state string
+	if err := tx.QueryRow(ctx, "SELECT state FROM approval_rounds WHERE id = $1::uuid FOR UPDATE", round).Scan(&state); err != nil || state != Requested {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	return end(ctx, tx, c, round, Cancelled, p)
+}
+
+// Cancel ends the rounds that a task needed if nobody has to answer any more.
+// Those of flows go on.
 func (s *Service) Cancel(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, p access.Person) error {
-	rows, err := tx.Query(ctx, "SELECT id::text FROM approval_rounds WHERE task_id = $1::uuid AND state = $2 ORDER BY id FOR UPDATE", task, Requested)
+	rows, err := tx.Query(ctx, "SELECT id::text FROM approval_rounds WHERE task_id = $1::uuid AND state = $2 AND NOT by_flow ORDER BY id FOR UPDATE", task, Requested)
 	if err != nil {
 		return err
 	}
@@ -295,8 +323,8 @@ func (s *Service) answered(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id
 // settle ends a round if its answers are enough.
 func (s *Service) settle(ctx context.Context, tx pgx.Tx, c *tables.Catalog, round string, p access.Person) error {
 	var task, state string
-	var everyone bool
-	if err := tx.QueryRow(ctx, "SELECT replace(task_id::text, '-', ''), everyone, state FROM approval_rounds WHERE id = $1::uuid FOR UPDATE", round).Scan(&task, &everyone, &state); err != nil {
+	var everyone, byFlow bool
+	if err := tx.QueryRow(ctx, "SELECT replace(task_id::text, '-', ''), everyone, state, by_flow FROM approval_rounds WHERE id = $1::uuid FOR UPDATE", round).Scan(&task, &everyone, &state, &byFlow); err != nil {
 		return err
 	}
 	if state != Requested {
@@ -319,6 +347,9 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, c *tables.Catalog, roun
 	}
 	if err := end(ctx, tx, c, round, state, p); err != nil {
 		return err
+	}
+	if byFlow {
+		return s.FlowSettled(ctx, tx, c, round, state == Approved, p)
 	}
 	return s.Settled(ctx, tx, c, task, state == Approved, p)
 }

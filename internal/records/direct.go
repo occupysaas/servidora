@@ -2,6 +2,8 @@ package records
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -29,14 +31,6 @@ func Create(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table string, val
 	return id, after(ctx, tx, c, t, id, changed, true, p)
 }
 
-// after goes on with what follows from every change, also from Servidora's own.
-func after(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, fields []string, isNew bool, p access.Person) error {
-	if c.After == nil || !isNew && len(fields) == 0 {
-		return nil
-	}
-	return c.After(ctx, tx, c, t, id, fields, isNew, p)
-}
-
 // Change changes a record.
 func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, values map[string]any, p access.Person) error {
 	t := c.Table(table)
@@ -57,22 +51,31 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 // follows from the change. With shown, values are what people see. It returns the
 // ID.
 func (s *Service) Save(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, shown bool, p access.Person) (string, error) {
-	return s.put(ctx, tx, c, t, id, "", values, shown, p)
+	return s.put(ctx, tx, c, t, id, "", values, shown, false, p)
 }
 
 // Import is Save for a new record that keeps the ID it had elsewhere, if there is
 // one. Nobody else may have it here.
 func (s *Service) Import(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, keep string, values map[string]any, p access.Person) (string, error) {
-	return s.put(ctx, tx, c, t, "", keep, values, true, p)
+	return s.put(ctx, tx, c, t, "", keep, values, true, false, p)
 }
 
-func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown bool, p access.Person) (string, error) {
+// Step is Create or Change with what follows from it in requests and changes, as
+// if a person had done it. Flows use it.
+func (s *Service) Step(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, id, "", values, false, true, p)
+}
+
+func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown, own bool, p access.Person) (string, error) {
+	if !own {
+		afresh(tx)
+	}
 	isNew := id == ""
 	ch, err := read(ctx, tx, c, t, values, shown, isNew, p)
 	if err != nil {
 		return "", err
 	}
-	ch.id = keep
+	ch.id, ch.own = keep, own
 	var changed []string
 	if isNew {
 		id, changed, err = insert(ctx, tx, c, t, ch, p)
@@ -84,6 +87,9 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	}
 	if err == nil {
 		err = after(ctx, tx, c, t, id, changed, isNew, p)
+	}
+	if err == nil && !own {
+		err = Follow(ctx, tx)
 	}
 	return id, err
 }
@@ -199,6 +205,30 @@ func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id strin
 	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
 }
 
+// Class returns the concrete table that a record belongs to, resolving child
+// classes when the record was accessed through a parent table.
+func Class(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string) (*tables.Table, error) {
+	var class int
+	if err := tx.QueryRow(ctx, "SELECT class FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
+		return nil, err
+	}
+	own := c.OfID(class)
+	if own == nil {
+		return nil, fmt.Errorf("no table has the number %d", class)
+	}
+	return own, nil
+}
+
+// Lock keeps others from changing the record id of t until the end of the
+// transaction. It says whether the record is there.
+func Lock(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) (bool, error) {
+	err := lock(ctx, tx, t.Chain()[0], id, "NO KEY UPDATE")
+	if errors.Is(err, errNoRecord) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // MatchesCondition says whether record id of t fits an encoded-query condition.
 // An empty condition always matches. Conditions are evaluated with Servidora's
 // rights while keeping p for scripts such as javascript:gs.getUserID().
@@ -215,4 +245,48 @@ func MatchesCondition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND (" + where + "))"
 	err = tx.QueryRow(ctx, sql, b.args...).Scan(&yes)
 	return yes, err
+}
+
+// ReadValues returns the display text of the named fields on one record.
+// Unknown or journal fields are left out.
+func ReadValues(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, names []string) (map[string]string, error) {
+	result := map[string]string{}
+	if len(names) == 0 {
+		return result, nil
+	}
+	b := newBuilder(c, t, access.System)
+	var cols []string
+	var kept []string
+	seen := map[string]bool{}
+	for _, name := range names {
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		col, ok, err := b.column(name)
+		if err != nil || !ok || col.hidden || col.kind == tables.Journal {
+			continue
+		}
+		cols = append(cols, "coalesce("+b.display(col)+"::text, '')")
+		kept = append(kept, name)
+	}
+	if len(kept) == 0 {
+		return result, nil
+	}
+	vals := make([]string, len(kept))
+	into := make([]any, len(kept))
+	for i := range vals {
+		into[i] = &vals[i]
+	}
+	sql := "SELECT " + strings.Join(cols, ", ") + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid"
+	if b.err != nil {
+		return nil, b.err
+	}
+	if err := tx.QueryRow(ctx, sql, b.args...).Scan(into...); err != nil {
+		return nil, err
+	}
+	for i, name := range kept {
+		result[name] = vals[i]
+	}
+	return result, nil
 }

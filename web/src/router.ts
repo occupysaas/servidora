@@ -24,6 +24,7 @@ export const navigation = [
   { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
   { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
   { path: '/slas', meta: { title: 'sla.title', administrator: true }, component: () => import('./sla/SlasPage.vue') },
+  { path: '/flows', meta: { title: 'flows.title', administrator: true }, component: () => import('./flows/FlowsPage.vue') },
   { path: '/imports', meta: { title: 'imports.title', administrator: true }, component: () => import('./imports/ImportPage.vue') },
   { path: '/gidora', meta: { title: 'gidora.title', administrator: true }, component: () => import('./gidora/GidoraSettingsPage.vue') },
   { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },

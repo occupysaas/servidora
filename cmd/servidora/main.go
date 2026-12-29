@@ -237,7 +237,8 @@ func run(ctx context.Context, ready func(address string)) error {
 		return err
 	}
 	defer db.Close()
-	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil, Sophidora: wiki})
+	config := server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil, Sophidora: wiki}
+	handler, err := server.New(config)
 	if err != nil {
 		return err
 	}
@@ -259,6 +260,7 @@ func run(ctx context.Context, ready func(address string)) error {
 			}
 		}
 	})
+	work.Go(func() { server.Work(working, config) })
 	if emails != nil {
 		work.Go(func() { approvals.Deliver(working, db, emails, site) })
 	}

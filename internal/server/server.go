@@ -19,6 +19,7 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/flows"
 	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
@@ -73,50 +74,47 @@ func New(c Config) (http.Handler, error) {
 	return secureHeaders(inTime(crossOrigin.Handler(mux), grace), strings.HasPrefix(c.URL, "https://")), nil
 }
 
-func routes(c Config) (*http.ServeMux, error) {
-	mux := http.NewServeMux()
-	// Also asks the database, so that a proxy sends nobody to a server without one.
-	mux.HandleFunc("GET /healthz", httpapi.Handle(func(w http.ResponseWriter, r *http.Request) error {
-		if err := c.DB.Ping(r.Context()); err != nil {
-			return httpapi.Fail(http.StatusServiceUnavailable, "The database can't be reached.")
-		}
-		httpapi.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
-		return nil
-	}))
+// parts are the services that a change of a record goes through.
+type parts struct {
+	accounts  *auth.Service
+	catalog   *tables.Service
+	data      *records.Service
+	answers   *approvals.Service
+	asked     *requests.Service
+	planned   *changes.Service
+	targets   *sla.Service
+	workflows *flows.Service
+}
+
+// connect makes them and tells each what the others need to know.
+func connect(c Config) parts {
 	accounts := &auth.Service{DB: c.DB, Proxies: c.Proxies, Origin: func(r *http.Request) string {
 		if c.URL != "" {
 			return c.URL
 		}
 		return "http://" + r.Host
 	}}
-	accounts.Routes(mux)
-	if err := accounts.OIDCRoutes(mux, c.URL, c.OIDC); err != nil {
-		return nil, err
-	}
 	catalog := &tables.Service{DB: c.DB, CheckCondition: records.CheckCondition, CheckValue: records.CheckValue}
-	catalog.Routes(mux, accounts)
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	targets := &sla.Service{DB: c.DB, Tables: catalog, Auth: accounts, Now: c.Now}
-	catalog.After = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, _ []string, _ bool, who any) error {
-		if t.Chain()[0].Name != "task" {
-			return nil
-		}
-		return targets.Evaluate(ctx, tx, c, id, who.(access.Person))
-	}
+	workflows := &flows.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
 		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
 			return err
 		}
 		return planned.Settled(ctx, tx, c, task, approved, p)
 	}
-	answers.Describe = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (approvals.Subject, error) {
+	answers.Describe = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task, round string) (approvals.Subject, error) {
 		about, err := asked.Describe(ctx, tx, task)
 		if err != nil {
 			return about, err
 		}
-		return about, changes.Describe(ctx, tx, c, task, &about)
+		if err := changes.Describe(ctx, tx, c, task, &about); err != nil {
+			return about, err
+		}
+		return about, workflows.Describe(ctx, tx, round, &about)
 	}
 	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
 		"task": func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
@@ -128,13 +126,51 @@ func routes(c Config) (*http.ServeMux, error) {
 		"sysapproval_approver": answers.Changed,
 		"task_sla":             targets.TaskSLAChanged,
 	}}
+	workflows.Records = data
+	answers.FlowSettled = workflows.Settled
+	catalog.Gone = workflows.Gone
+	catalog.After = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, _ []string, isNew bool, who any) error {
+		p := who.(access.Person)
+		if t.Chain()[0].Name == "task" {
+			if err := targets.Evaluate(ctx, tx, c, id, p); err != nil {
+				return err
+			}
+		}
+		return workflows.AfterChange(ctx, tx, c, t, id, isNew, p)
+	}
+	return parts{accounts, catalog, data, answers, asked, planned, targets, workflows}
+}
+
+// Work goes on with waiting flows until ctx ends. Several servers can do it.
+func Work(ctx context.Context, c Config) {
+	connect(c).workflows.Run(ctx)
+}
+
+func routes(c Config) (*http.ServeMux, error) {
+	mux := http.NewServeMux()
+	// Also asks the database, so that a proxy sends nobody to a server without one.
+	mux.HandleFunc("GET /healthz", httpapi.Handle(func(w http.ResponseWriter, r *http.Request) error {
+		if err := c.DB.Ping(r.Context()); err != nil {
+			return httpapi.Fail(http.StatusServiceUnavailable, "The database can't be reached.")
+		}
+		httpapi.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return nil
+	}))
+	in := connect(c)
+	accounts, catalog, data := in.accounts, in.catalog, in.data
+	accounts.Routes(mux)
+	if err := accounts.OIDCRoutes(mux, c.URL, c.OIDC); err != nil {
+		return nil, err
+	}
+	catalog.Routes(mux, accounts)
 	data.Routes(mux)
 	data.AppRoutes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
-	asked.Routes(mux)
-	answers.Routes(mux)
-	planned.Routes(mux)
-	targets.Routes(mux)
+	in.asked.Routes(mux)
+	in.answers.Routes(mux)
+	in.planned.Routes(mux)
+	in.targets.Routes(mux)
+	in.workflows.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)
