@@ -53,6 +53,9 @@ func (b *builder) order(q query) (string, error) {
 			continue
 		}
 		by := col.sql
+		if col.kind == tables.Choice {
+			by = asNumber(col.sql) + map[bool]string{true: " DESC NULLS LAST"}[o.descending] + ", " + by
+		}
 		if col.kind == tables.Reference {
 			by = col.display()
 		}
@@ -100,7 +103,12 @@ func (b *builder) condition(c condition) (string, bool, error) {
 		if family(col.kind) != family(other.kind) || other.kind == tables.Journal {
 			return "", false, unsupported("comparing " + c.field + " with " + c.value)
 		}
-		return as(col.sql + " " + comparisons[c.operator] + " " + other.sql)
+		sql := col.sql + " " + comparisons[c.operator] + " " + other.sql
+		if col.kind == tables.Choice && other.kind == tables.Choice && strings.HasSuffix(c.operator, "FIELD") {
+			a, b := asNumber(col.sql), asNumber(other.sql)
+			sql = "CASE WHEN " + a + " IS NOT NULL AND " + b + " IS NOT NULL THEN " + a + " " + comparisons[c.operator] + " " + b + " ELSE " + sql + " END"
+		}
+		return as(sql)
 
 	case "LIKE", "*", "NOT LIKE", "!*", "STARTSWITH", "ENDSWITH", "%":
 		text := col.value()
@@ -202,10 +210,14 @@ func (b *builder) compare(col column, operator, value string) (string, bool, err
 	}
 	if col.kind == tables.Choice && operator != "=" && operator != "!=" && wholeNumber.MatchString(text) {
 		// Choices such as 1, 2 and 10 are numbers for people.
-		return "CASE WHEN " + col.sql + " ~ '^-?[0-9]{1,18}$' THEN " + col.sql + "::bigint END " +
-			operator + " " + b.arg(text) + "::bigint", true, nil
+		return asNumber(col.sql) + " " + operator + " " + b.arg(text) + "::bigint", true, nil
 	}
 	return col.sql + " " + comparisons[operator] + " " + b.arg(text) + "::" + cast(col.kind), true, nil
+}
+
+// asNumber is a choice as a number, or NULL if it isn't one.
+func asNumber(sql string) string {
+	return "(CASE WHEN " + sql + " ~ '^-?[0-9]{1,18}$' THEN " + sql + "::bigint END)"
 }
 
 // family puts types together that can be compared.

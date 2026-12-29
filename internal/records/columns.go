@@ -43,6 +43,10 @@ var standard = []struct {
 const (
 	maxSteps = 5  // references to follow in one name
 	maxJoins = 50 // for all names of a request
+
+	// What an answer shows of a journal: its newest entries.
+	maxEntries = 100
+	maxJournal = 200_000 // characters
 )
 
 // builder makes one SELECT. It joins the tables that names lead to.
@@ -65,7 +69,7 @@ func newBuilder(c *tables.Catalog, t *tables.Table) *builder {
 
 // source reads the records of t under the name alias, with the tables that t
 // extends. The topmost table has what every record has, and is called alias.
-func source(t *tables.Table, alias, join string) string {
+func source(t *tables.Table, alias string) string {
 	sql := ""
 	for i, level := range t.Chain() {
 		if i == 0 {
@@ -73,9 +77,17 @@ func source(t *tables.Table, alias, join string) string {
 			continue
 		}
 		name := levelName(level, alias)
-		sql += join + level.SQL() + " " + name + " ON " + name + ".id = " + alias + ".id"
+		sql += " JOIN " + level.SQL() + " " + name + " ON " + name + ".id = " + alias + ".id"
 	}
 	return sql
+}
+
+// joinable puts several joined tables in brackets, and leaves a single one alone.
+func joinable(source string) string {
+	if strings.Contains(source, " JOIN ") {
+		return "(" + source + ")"
+	}
+	return source
 }
 
 func levelName(t *tables.Table, alias string) string {
@@ -95,7 +107,7 @@ func (b *builder) arg(v any) string {
 }
 
 func (b *builder) from() string {
-	return " FROM " + source(b.table, "a", " JOIN ") + strings.Join(b.joins, "")
+	return " FROM " + source(b.table, "a") + strings.Join(b.joins, "")
 }
 
 // column finds what a name leads to. It answers false if there is no such field.
@@ -117,7 +129,7 @@ func (b *builder) column(name string) (column, bool, error) {
 				return column{}, false, httpapi.Fail(http.StatusBadRequest, "The request follows too many references: "+name)
 			}
 			next = place{fmt.Sprintf("j%d", len(b.joins)), col.target}
-			b.joins = append(b.joins, " LEFT JOIN ("+source(col.target, next.alias, " JOIN ")+") ON "+next.alias+".id = "+col.sql)
+			b.joins = append(b.joins, " LEFT JOIN "+joinable(source(col.target, next.alias))+" ON "+next.alias+".id = "+col.sql)
 			b.joined[path] = next
 		}
 		at = next
@@ -167,10 +179,12 @@ func (c column) display() string {
 	case c.kind == tables.Choice:
 		return fmt.Sprintf("coalesce((SELECT label FROM field_choices WHERE field_id = %d AND value = %s), %s)", c.field.ID, c.sql, c.sql)
 	case c.kind == tables.Reference:
-		return fmt.Sprintf("(SELECT %s FROM %s WHERE d.id = %s)", title(c.target, "d"), source(c.target, "d", " JOIN "), c.sql)
+		return fmt.Sprintf("(SELECT %s FROM %s WHERE d.id = %s)", title(c.target, "d"), source(c.target, "d"), c.sql)
 	case c.kind == tables.Journal:
-		return fmt.Sprintf(`(SELECT string_agg(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' - ' || created_by || E'\n' || body, E'\n\n' ORDER BY id DESC)
-			FROM journal_entries WHERE record_id = %s AND field_id = %d)`, c.record, c.field.ID)
+		return fmt.Sprintf(`(SELECT CASE WHEN length(s) > %d THEN left(s, %d) || E'\n…' ELSE s END FROM (
+			SELECT string_agg(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' - ' || created_by || E'\n' || body, E'\n\n' ORDER BY id DESC)
+			FROM (SELECT * FROM journal_entries WHERE record_id = %s AND field_id = %d ORDER BY id DESC LIMIT %d) e) j (s))`,
+			maxJournal, maxJournal, c.record, c.field.ID, maxEntries)
 	}
 	return c.value()
 }

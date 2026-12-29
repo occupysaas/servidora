@@ -18,3 +18,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T3 | Programs sign in with an email address and an API token as the password, or with the token alone. There is no OAuth. | |
 | T3 | Queries can't have hierarchies, related lists, "dynamic" values, relative times or scripts other than those for days. | They are refused, never left out. |
 | T3 | A value in a query can't contain `^`. | |
+| T3 | A journal shows its newest 100 entries, and at most 200,000 characters. | S5 shows all of them. |
+| T3 | Deleting a record can empty a mandatory field that points to it. | Programs see it as a change of that record. |

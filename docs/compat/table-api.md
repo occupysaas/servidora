@@ -24,4 +24,4 @@ Read on 2026-12-28, in our own words here:
 | `ORDERBY`, `ORDERBYDESC` | Several are possible. The oldest record comes first otherwise. |
 | `javascript:gs.daysAgoStart(n)`, `gs.daysAgoEnd(n)`, `gs.beginningOfToday()`, `gs.endOfToday()` | As a value for dates and times, in UTC. Servidora runs no scripts: it knows these four. |
 
-A name can follow up to five references, as in `caller.department.name`.
+A query has up to 500 conditions and sorts by up to 20 fields. A name can follow up to five references, as in `caller.department.name`.

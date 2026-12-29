@@ -164,7 +164,7 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 			return s, "", nil
 		}
 		target := c.Table(f.Table)
-		rows, err := tx.Query(ctx, "SELECT replace(d.id::text, '-', '') FROM "+source(target, "d", " JOIN ")+" WHERE "+title(target, "d")+" = $1 LIMIT 2", s)
+		rows, err := tx.Query(ctx, "SELECT replace(d.id::text, '-', '') FROM "+source(target, "d")+" WHERE "+title(target, "d")+" = $1 LIMIT 2", s)
 		if err != nil {
 			return "", "", err
 		}
@@ -220,12 +220,16 @@ func (ch change) of(t *tables.Table) []set {
 // lock keeps others from changing the record until the end of the transaction.
 func lock(ctx context.Context, tx pgx.Tx, t *tables.Table, id, how string) error {
 	var there bool
-	err := tx.QueryRow(ctx, "SELECT TRUE FROM "+source(t, "a", " JOIN ")+" WHERE a.id = $1::uuid FOR "+how+" OF a", id).Scan(&there)
+	err := tx.QueryRow(ctx, "SELECT TRUE FROM "+source(t, "a")+" WHERE a.id = $1::uuid FOR "+how+" OF a", id).Scan(&there)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNoRecord
 	}
 	return err
 }
+
+// later is the time of a change. The change may have waited for another one, so
+// it can't be the time at which it started.
+const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 
 // update changes a record. If nothing is different, the record stays as it is,
 // with the same person and time of its last change.
@@ -241,7 +245,7 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 	}
 	different := make([]bool, len(compare))
 	if len(compare) > 0 {
-		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"] FROM "+source(t, "a", " JOIN ")+" WHERE a.id = $1::uuid", args...).Scan(&different)
+		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"] FROM "+source(t, "a")+" WHERE a.id = $1::uuid", args...).Scan(&different)
 		if err != nil {
 			return explain(err, t)
 		}
@@ -263,7 +267,7 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 		args, sets := []any{id}, []string{}
 		if i == 0 {
 			args = append(args, who)
-			sets = append(sets, "version = version + 1", "updated_by = $2", "updated_at = date_trunc('second', now())")
+			sets = append(sets, "version = version + 1", "updated_by = $2", "updated_at = "+later)
 		}
 		for _, s := range changed.of(level) {
 			args = append(args, s.value)
@@ -282,22 +286,56 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string) error {
 	for _, e := range entries {
 		if _, err := tx.Exec(ctx, `INSERT INTO journal_entries (record_id, field_id, body, created_at, created_by)
-			VALUES ($1::uuid, $2, $3, date_trunc('second', now()), $4)`, id, e.field.ID, e.value, who); err != nil {
+			VALUES ($1::uuid, $2, $3, date_trunc('second', clock_timestamp()), $4)`, id, e.field.ID, e.value, who); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func remove(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) error {
+// remove deletes a record. The fields that point to it become empty, which
+// changes those records too.
+func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, who string) error {
+	// Nobody can point to the record any more once it is locked.
 	if err := lock(ctx, tx, t, id, "UPDATE"); err != nil {
 		return err
 	}
+	top := t.Chain()[0]
+	for _, other := range c.Tables {
+		for i := range other.Fields {
+			// Its own table, or one above or below it.
+			if f := &other.Fields[i]; f.Type == tables.Reference && c.Table(f.Table).Chain()[0] == top {
+				if err := empty(ctx, tx, f, id, who); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	// The tables that extend the topmost one follow by themselves.
-	if _, err := tx.Exec(ctx, "DELETE FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id); err != nil {
+	if _, err := tx.Exec(ctx, "DELETE FROM "+top.SQL()+" WHERE id = $1::uuid", id); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, "DELETE FROM journal_entries WHERE record_id = $1::uuid", id)
+	return err
+}
+
+// empty empties a field in all records where it points to id.
+func empty(ctx context.Context, tx pgx.Tx, f *tables.Field, id, who string) error {
+	t := f.Owner()
+	// The topmost table first, like every other change.
+	rows, err := tx.Query(ctx, "SELECT a.id::text FROM "+source(t, "a")+" WHERE "+fieldSQL(f, "a")+" = $1::uuid ORDER BY a.id FOR NO KEY UPDATE OF a", id)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "UPDATE "+t.SQL()+" SET "+f.Column()+" = NULL WHERE "+f.Column()+" = $1::uuid", id); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "UPDATE "+t.Chain()[0].SQL()+" SET version = version + 1, updated_by = $2, updated_at = "+later+
+		" WHERE id = ANY($1::text[]::uuid[])", ids, who)
 	return err
 }
 

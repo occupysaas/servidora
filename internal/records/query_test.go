@@ -34,7 +34,7 @@ func TestParse(t *testing.T) {
 			t.Errorf("%q = %s, %v, want %s", encoded, got, err, want)
 		}
 	}
-	for _, encoded := range []string{"a=1^RLQUERYb.c,>=1^ENDRLQUERY", "javascript:'a=1'", strings.Repeat("a=1^", maxConditions+1), strings.Repeat("ORDERBYa^", maxConditions+1) + "a=1"} {
+	for _, encoded := range []string{"a=1^RLQUERYb.c,>=1^ENDRLQUERY", "javascript:'a=1'", strings.Repeat("a=1^", maxConditions+1), strings.Repeat("ORDERBYa^", maxOrder+1)} {
 		if _, err := parse(encoded); err == nil {
 			t.Errorf("%.40q is fine", encoded)
 		}
@@ -62,7 +62,7 @@ func TestScriptTime(t *testing.T) {
 func TestText(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		`null`: "", `"a"`: "a", `true`: "true", `1.50`: "1.50", `12345678901234567890`: "12345678901234567890", `1e3`: "1000",
+		`null`: "", `"a"`: "a", `true`: "true", `1.50`: "1.50", `12345678901234567890`: "12345678901234567890", `1e3`: "1000", `9007199254740993e0`: "9007199254740993", `-12.5E-1`: "-1.25", `1e-40`: "0", `1e999999999`: "refused",
 		`{"value":"v","display_value":"d"}`: "v", `{"link":"x","value":2}`: "2", `[]`: "refused", `{}`: "refused", `{"value":{"value":1}}`: "refused",
 	} {
 		decoder := json.NewDecoder(strings.NewReader(in))

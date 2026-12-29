@@ -11,6 +11,9 @@ import (
 // maxConditions is the most conditions in one query.
 const maxConditions = 500
 
+// maxOrder is the most fields to sort by.
+const maxOrder = 20
+
 // condition compares one field with a value.
 type condition struct {
 	field, operator, value string
@@ -75,7 +78,7 @@ func parse(encoded string) (query, error) {
 				break
 			}
 		}
-		if count++; count > maxConditions || len(q.order) > maxConditions {
+		if count++; count > maxConditions {
 			return q, httpapi.Fail(http.StatusBadRequest, "The query has too many conditions.")
 		}
 		last := &q.groups[len(q.groups)-1]
@@ -84,6 +87,9 @@ func parse(encoded string) (query, error) {
 		} else {
 			*last = append(*last, []condition{c})
 		}
+	}
+	if len(q.order) > maxOrder {
+		return q, httpapi.Fail(http.StatusBadRequest, "The query sorts by too many fields.")
 	}
 	return q, nil
 }
