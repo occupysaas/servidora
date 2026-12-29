@@ -31,7 +31,7 @@ watch(before, load, { immediate: true })
 
 const names: Record<Entry['action'], string> = {
   table_created: 'log.tableCreated', table_changed: 'log.tableChanged', form_changed: 'log.formChanged', field_added: 'log.fieldAdded', field_changed: 'log.fieldChanged',
-  rules_changed: 'log.rulesChanged', save_rules_changed: 'log.saveRulesChanged', assignment_rules_changed: 'log.assignmentRulesChanged', questions_changed: 'log.questionsChanged', steps_changed: 'log.stepsChanged', approval_changed: 'log.approvalChanged', imported: 'log.imported', record_created: 'log.recordCreated', record_changed: 'log.recordChanged', record_deleted: 'log.recordDeleted',
+  rules_changed: 'log.rulesChanged', save_rules_changed: 'log.saveRulesChanged', assignment_rules_changed: 'log.assignmentRulesChanged', questions_changed: 'log.questionsChanged', steps_changed: 'log.stepsChanged', approval_changed: 'log.approvalChanged', email_settings_changed: 'log.emailSettingsChanged', email_template_changed: 'log.emailTemplateChanged', email_token_changed: 'log.emailTokenChanged', imported: 'log.imported', record_created: 'log.recordCreated', record_changed: 'log.recordChanged', record_deleted: 'log.recordDeleted',
 }
 const linked = (e: Entry) => (e.detail.names as Record<string, string> | undefined) ?? {}
 /** What it is about. A record that only joins others has no name of its own. */

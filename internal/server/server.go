@@ -21,6 +21,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
+	"github.com/occupysaas/servidora/internal/inbound"
 	"github.com/occupysaas/servidora/internal/journal"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
@@ -31,6 +32,10 @@ import (
 type Config struct {
 	// Email says whether emails can be sent.
 	Email bool
+	// SMTPFrom and SMTPServer are displayed on the admin email settings page
+	// and used by inbound loop suppression.
+	SMTPFrom   string
+	SMTPServer string
 	// App holds the built web app, with index.html at its root.
 	App fs.FS
 	DB  *pgxpool.Pool
@@ -100,18 +105,35 @@ func routes(c Config) (*http.ServeMux, error) {
 		}
 		return about, changes.Describe(ctx, tx, c, task, &about)
 	}
+	email := &inbound.Service{
+		DB:         c.DB,
+		Tables:     catalog,
+		Auth:       accounts,
+		SiteURL:    c.URL,
+		SMTPFrom:   c.SMTPFrom,
+		SMTPServer: c.SMTPServer,
+	}
 	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
 		"task": func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
 			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
 				return err
 			}
-			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
+			if err := planned.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
+				return err
+			}
+			return email.OnTaskChanged(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
+	}, OnJournal: func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, id, field, body string, p access.Person) error {
+		f := own.Field(field)
+		internal := f == nil || journal.IsInternalField(f)
+		return email.OnJournalAdded(ctx, tx, c, own, id, field, body, internal, p)
 	}}
+	email.Records = data
 	data.Routes(mux)
 	data.AppRoutes(mux)
-	(&journal.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
+	(&journal.Service{DB: c.DB, Tables: catalog, Auth: accounts, OnJournal: email.OnJournalAdded}).Routes(mux)
+	email.Routes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
 	asked.Routes(mux)
 	answers.Routes(mux)

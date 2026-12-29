@@ -2,6 +2,7 @@ package journal
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
+	"github.com/occupysaas/servidora/internal/tables"
 )
 
 const (
@@ -185,6 +187,62 @@ func looksActiveMarkup(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// ValidateAttachment checks a filename and payload using S5's file safety
+// rules (size, path-traversal, blocked extensions, executable magic bytes,
+// active HTML/SVG markup, and extension-vs-MIME matching).
+func ValidateAttachment(rawName string, data []byte) (fileName, contentType, digest string, err error) {
+	fileName, err = validateFileName(rawName)
+	if err != nil {
+		return "", "", "", err
+	}
+	if len(data) == 0 {
+		return "", "", "", httpapi.Invalid(map[string]string{"file": "The file is empty."})
+	}
+	if int64(len(data)) > MaxFileBytes {
+		return "", "", "", httpapi.Fail(http.StatusRequestEntityTooLarge, fmt.Sprintf("Files can be at most %d MB.", MaxFileBytes>>20))
+	}
+	contentType, err = detectSafeMIME(fileName, data)
+	if err != nil {
+		return "", "", "", err
+	}
+	sum := sha256.Sum256(data)
+	return fileName, contentType, hex.EncodeToString(sum[:]), nil
+}
+
+// SaveAttachment stores a previously validated attachment on a record within
+// tx, enforcing the per-record file limit.
+func SaveAttachment(ctx context.Context, tx pgx.Tx, own *tables.Table, recordID, fileName, contentType, digest string, data []byte, internal bool, byEmail, uploaderID string) (Attachment, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('record_attachments' || $1, 0))", recordID); err != nil {
+		return Attachment{}, err
+	}
+	var count int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid", recordID).Scan(&count); err != nil {
+		return Attachment{}, err
+	}
+	if count >= maxFilesPerRecord {
+		return Attachment{}, httpapi.Fail(http.StatusConflict, fmt.Sprintf("A record can have at most %d files. Delete one first.", maxFilesPerRecord))
+	}
+	created := Attachment{
+		FileName:    fileName,
+		ContentType: contentType,
+		Size:        int64(len(data)),
+		SHA256:      digest,
+		Internal:    internal,
+		By:          byEmail,
+		CanDelete:   true,
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO record_attachments (record_id, table_id, file_name, content_type, size_bytes, sha256, internal, created_by, uploader_id)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, nullif($9, '')::uuid)
+		RETURNING replace(id::text, '-', ''), created_at`,
+		recordID, own.ID, fileName, contentType, int64(len(data)), digest, internal, byEmail, uploaderID).Scan(&created.ID, &created.At); err != nil {
+		return Attachment{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO record_attachment_data (attachment_id, content) VALUES ($1::uuid, $2)`, created.ID, data); err != nil {
+		return Attachment{}, err
+	}
+	return created, nil
 }
 
 // detectSafeMIME sniffs the file bytes and validates them against blocked

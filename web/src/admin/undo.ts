@@ -2,20 +2,21 @@ import type { Reply } from '../api/client'
 import { setRule, type Rule as ApprovalRule } from '../approvals/api'
 import { setQuestions, setSteps, type Question, type Step } from '../catalog/api'
 import { setSettings } from '../changes/api'
+import { saveEmailSettings, saveEmailTemplate, type EmailSettings, type EmailTemplateUpdate } from '../email/api'
 import { changeField, changeTable, getTable, setAssignmentRules, setForm, setRules, setSaveRules, type Arrangement, type AssignmentRule, type Own, type Rule, type SaveRule } from './api'
 
 export interface Entry {
   id: number
   at: string
   by: string
-  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'assignment_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'imported' | 'record_created' | 'record_changed' | 'record_deleted'
+  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'save_rules_changed' | 'assignment_rules_changed' | 'questions_changed' | 'steps_changed' | 'approval_changed' | 'email_settings_changed' | 'email_template_changed' | 'email_token_changed' | 'imported' | 'record_created' | 'record_changed' | 'record_deleted'
   table: string
   record?: string
   detail: Record<string, unknown>
 }
 
 /** Changes of records, also by an import, are in the records themselves. A deleted one is gone. */
-export const canUndo = (e: Entry) => !e.action.startsWith('record_') && e.action !== 'imported'
+export const canUndo = (e: Entry) => !e.action.startsWith('record_') && e.action !== 'imported' && e.action !== 'email_token_changed'
 
 /** Puts back what an entry of the log changed. Something new is hidden,
  * because tables and fields are never deleted. */
@@ -33,6 +34,8 @@ export async function undo(e: Entry): Promise<Reply<unknown>> {
       const old = e.detail.old as ApprovalRule | null
       return e.record ? setRule(e.record, old) : setSettings(old)
     }
+    case 'email_settings_changed': return saveEmailSettings(e.detail.old as EmailSettings)
+    case 'email_template_changed': return saveEmailTemplate(e.detail.name as string, e.detail.old as EmailTemplateUpdate)
     case 'field_added': return changeField(e.table, e.detail.field as string, { hidden: true, mandatory: false })
     case 'field_changed': {
       const old = e.detail.old as Own

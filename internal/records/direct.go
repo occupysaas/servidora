@@ -68,6 +68,26 @@ func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tabl
 	if follow := s.Changed[t.Chain()[0].Name]; err == nil && follow != nil {
 		err = follow(ctx, tx, c, id, changed, isNew, p)
 	}
+	if err == nil && s.OnJournal != nil && len(ch.entries) > 0 {
+		own := t
+		if !isNew {
+			var class int
+			if qerr := tx.QueryRow(ctx, "SELECT class FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id).Scan(&class); qerr != nil {
+				return id, qerr
+			}
+			if found := c.OfID(class); found != nil {
+				own = found
+			}
+		}
+		for _, e := range ch.entries {
+			if e.value == nil {
+				continue
+			}
+			if err = s.OnJournal(ctx, tx, c, own, id, e.field.Name, *e.value, p); err != nil {
+				return id, err
+			}
+		}
+	}
 	return id, err
 }
 

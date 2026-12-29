@@ -29,8 +29,11 @@ const (
 	QuestionsChanged       = "questions_changed"
 	StepsChanged           = "steps_changed"
 	ApprovalChanged        = "approval_changed" // of an item in the catalog
-	Imported               = "imported"         // a part of a file
-	RecordCreated          = "record_created"   // these two only where records decide who can do what
+	EmailSettingsChanged   = "email_settings_changed"
+	EmailTemplateChanged   = "email_template_changed"
+	EmailTokenChanged      = "email_token_changed"
+	Imported               = "imported"       // a part of a file
+	RecordCreated          = "record_created" // these two only where records decide who can do what
 	RecordChanged          = "record_changed"
 	RecordDeleted          = "record_deleted"
 )

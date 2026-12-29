@@ -35,6 +35,9 @@ type Service struct {
 	// Changed goes on after someone changed fields of a record or made a new one,
 	// in the same transaction. The key is the topmost table.
 	Changed map[string]func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
+	// OnJournal runs in the same transaction when journal entries are written
+	// through the Table API or Save.
+	OnJournal func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, id, field, body string, p access.Person) error
 }
 
 // Routes adds the operations. They also work with a version in the path.

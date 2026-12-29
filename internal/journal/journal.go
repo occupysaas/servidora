@@ -42,6 +42,10 @@ type Service struct {
 	DB     *pgxpool.Pool
 	Tables *tables.Service
 	Auth   *auth.Service
+	// OnJournal runs in the same transaction after a journal entry is written.
+	// Internal fields (such as work_notes) are marked via internal=true so
+	// callers can guarantee they never trigger outbound email.
+	OnJournal func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, id, field, body string, internal bool, p access.Person) error
 }
 
 // Routes adds the journal and file endpoints under Servidora's API.
@@ -157,6 +161,18 @@ func isInternalField(f *tables.Field) bool {
 		}
 	}
 	return restricted
+}
+
+// IsInternalField reports whether a journal field is restricted to staff rather
+// than visible to requesters.
+func IsInternalField(f *tables.Field) bool {
+	return isInternalField(f)
+}
+
+// CanPostToField reports whether p may append an entry to journal field f on a
+// readable record of class own.
+func CanPostToField(own *tables.Table, f *tables.Field, writable bool, p access.Person) bool {
+	return canPostToField(own, f, writable, p)
 }
 
 // canPostToField reports whether p may append an entry to journal field f on a
@@ -402,7 +418,13 @@ func (s *Service) addEntry(w http.ResponseWriter, r *http.Request, p access.Pers
 			RETURNING id, created_at`, id, f.ID, body, p.Email).Scan(&created.ID, &created.At); err != nil {
 			return err
 		}
-		return bumpRecord(ctx, tx, own, id, p.Email)
+		if err := bumpRecord(ctx, tx, own, id, p.Email); err != nil {
+			return err
+		}
+		if s.OnJournal != nil {
+			return s.OnJournal(ctx, tx, c, own, id, f.Name, body, created.Internal, p)
+		}
+		return nil
 	})
 	if err != nil {
 		return err

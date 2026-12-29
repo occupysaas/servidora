@@ -24,6 +24,7 @@ export const navigation = [
   { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
   { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
   { path: '/imports', meta: { title: 'imports.title', administrator: true }, component: () => import('./imports/ImportPage.vue') },
+  { path: '/email', meta: { title: 'emailAdmin.title', administrator: true }, component: () => import('./email/EmailPage.vue') },
   { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]
 

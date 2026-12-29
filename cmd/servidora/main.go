@@ -21,10 +21,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/inbound"
+	"github.com/occupysaas/servidora/internal/journal"
 	"github.com/occupysaas/servidora/internal/mail"
+	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/server"
 	"github.com/occupysaas/servidora/internal/store"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -42,6 +47,7 @@ const usage = `Usage:
                                                  -no-password is for single sign-on only
   servidora set-password -email ADDRESS          replace a password, and sign the person out everywhere
   servidora test-email -to ADDRESS               send a message, to check the settings for email
+  servidora ingest-email                         read one raw email from stdin and process it
   servidora version                              print the version
   servidora help                                 print this text
 
@@ -83,6 +89,8 @@ func main() {
 		err = setPassword(ctx, args[1:], os.Stdin, os.Stdout)
 	case args[0] == "test-email":
 		err = testEmail(ctx, args[1:], os.Stdout)
+	case args[0] == "ingest-email":
+		err = ingestEmail(ctx, args[1:], os.Stdin, os.Stdout)
 	case args[0] == "version":
 		fmt.Println(version)
 	case args[0] == "help":
@@ -211,7 +219,12 @@ func run(ctx context.Context, ready func(address string)) error {
 		return err
 	}
 	defer db.Close()
-	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, Email: emails != nil})
+	smtpFrom, smtpServer := "", ""
+	if emails != nil {
+		smtpFrom = emails.Address()
+		smtpServer = emails.Server()
+	}
+	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, Email: emails != nil, SMTPFrom: smtpFrom, SMTPServer: smtpServer})
 	if err != nil {
 		return err
 	}
@@ -235,6 +248,7 @@ func run(ctx context.Context, ready func(address string)) error {
 	})
 	if emails != nil {
 		work.Go(func() { approvals.Deliver(working, db, emails, site) })
+		work.Go(func() { inbound.Deliver(working, db, emails, site) })
 	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	address := "http://" + ln.Addr().String()
@@ -348,6 +362,63 @@ func testEmail(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "The mail server took the message.")
+	return err
+}
+
+func ingestEmail(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	flags := flag.NewFlagSet("ingest-email", flag.ContinueOnError)
+	if err := parse(flags, args); err != nil {
+		return err
+	}
+	site, err := siteURL()
+	if err != nil {
+		return err
+	}
+	emails, err := sender(site)
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, inbound.MaxRawEmailBytes+1))
+	if err != nil {
+		return fmt.Errorf("read email: %w", err)
+	}
+	if len(raw) > inbound.MaxRawEmailBytes {
+		return errors.New("email message exceeds maximum allowed size")
+	}
+	db, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	catalog := &tables.Service{DB: db, CheckCondition: records.CheckCondition, CheckValue: records.CheckValue}
+	smtpFrom, smtpServer := "", ""
+	if emails != nil {
+		smtpFrom = emails.Address()
+		smtpServer = emails.Server()
+	}
+	svc := &inbound.Service{
+		DB:         db,
+		Tables:     catalog,
+		SiteURL:    site,
+		SMTPFrom:   smtpFrom,
+		SMTPServer: smtpServer,
+	}
+	svc.Records = &records.Service{
+		Tables: catalog,
+		Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
+			"task": svc.OnTaskChanged,
+		},
+		OnJournal: func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, id, field, body string, p access.Person) error {
+			f := own.Field(field)
+			internal := f == nil || journal.IsInternalField(f)
+			return svc.OnJournalAdded(ctx, tx, c, own, id, field, body, internal, p)
+		},
+	}
+	res, err := svc.Ingest(ctx, raw)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s %s\n", res.Action, strings.TrimSpace(res.Number+" "+res.Reason))
 	return err
 }
 
