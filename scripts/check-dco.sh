@@ -12,7 +12,8 @@ head=${2:?usage: check-dco.sh <base> <head>}
 dependabot='49699333+dependabot[bot]@users.noreply.github.com'
 missing=0
 checked=0
-for c in $(git rev-list --no-merges "$base..$head"); do
+commits=$(git rev-list --no-merges "$base..$head") # by itself, so that a failure ends the script
+for c in $commits; do
 	checked=$((checked + 1))
 	email=$(git log -1 --format='%ae' "$c")
 	if [ "${PR_AUTHOR:-}" = 'dependabot[bot]' ] && [ "$email" = "$dependabot" ]; then continue; fi

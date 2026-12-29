@@ -3,6 +3,8 @@ package mail
 import (
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"net/smtp"
 	"strings"
 	"sync"
@@ -383,5 +385,24 @@ func TestXOAUTH2RefusedTwice(t *testing.T) {
 	}
 	if len(smtpServer.Messages()) != 0 || len(tokens.Requests()) != 2 {
 		t.Errorf("%d messages, %d tokens asked for", len(smtpServer.Messages()), len(tokens.Requests()))
+	}
+}
+
+// A redirect must not take the secret to another server.
+func TestOAuthRedirect(t *testing.T) {
+	t.Parallel()
+	smtpServer, elsewhere := mailtest.New(t), mailtest.NewTokens(t)
+	moved := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusTemporaryRedirect))
+	t.Cleanup(moved.Close)
+	s, err := New(Config{Addr: smtpServer.Addr, From: "a@example.com", Username: "a@example.com", TLS: "off",
+		OAuth: OAuth{TokenURL: moved.URL, ClientID: "id", ClientSecret: "secret"}}, "https://servidora.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Send(t.Context(), Message{To: "b@example.com", Text: Phrase{Key: "email.test"}}); err == nil {
+		t.Error("it was sent")
+	}
+	if n := len(elsewhere.Requests()); n != 0 {
+		t.Errorf("the other server got %d requests", n)
 	}
 }

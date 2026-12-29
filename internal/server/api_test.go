@@ -236,7 +236,7 @@ func TestTokens(t *testing.T) {
 	bearer := s.anonymous()
 	bearer.header.Set("Authorization", "Bearer "+token)
 	equal(t, "bearer", bearer.who(), "mei@example.com")
-	equal(t, "someone else's address", s.withToken("ada@example.com", token).who(), "")
+	s.withToken("ada@example.com", token).want(401, "GET", sessionPath, "") // someone else's address
 	// A program can't make tokens, and a bad token never falls back to the session.
 	bearer.want(403, "POST", tokensPath, `{"name":"More"}`)
 	mei.header.Set("Authorization", "Bearer servidora_wrong")
@@ -247,5 +247,5 @@ func TestTokens(t *testing.T) {
 	s.signIn("ada@example.com").want(404, "DELETE", path, "")
 	mei.want(404, "DELETE", tokensPath+"/x", "")
 	mei.want(204, "DELETE", path, "")
-	equal(t, "deleted", bearer.who(), "")
+	bearer.want(401, "GET", sessionPath, "")
 }

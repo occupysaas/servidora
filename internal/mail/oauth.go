@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/smtp"
 	"net/url"
 	"slices"
 	"sync"
+	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
@@ -108,7 +110,14 @@ func (t *tokens) Fresh(ctx context.Context) (string, error) {
 	return t.renew(ctx)
 }
 
+// tokenHTTP never follows a redirect, which could take a secret to another server.
+var tokenHTTP = &http.Client{
+	Timeout:       10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 func (t *tokens) renew(ctx context.Context) (string, error) {
+	ctx = context.WithValue(ctx, oauth2.HTTPClient, tokenHTTP)
 	var tok *oauth2.Token
 	var err error
 	if t.cred != nil {

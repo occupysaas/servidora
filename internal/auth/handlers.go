@@ -36,6 +36,9 @@ func (s *Service) getSession(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if !ok && r.Header.Get("Authorization") != "" {
+		return s.wrongSecret(w, r, errSignIn)
+	}
 	if !ok {
 		httpapi.JSON(w, http.StatusOK, session{})
 		return nil

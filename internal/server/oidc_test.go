@@ -31,6 +31,7 @@ const (
 )
 
 func TestOIDCSettings(t *testing.T) {
+	t.Parallel()
 	for _, cfg := range []Config{
 		{OIDC: auth.OIDCConfig{Issuer: "https://example.org", ClientID: "app"}},
 		{URL: "https://example.org", OIDC: auth.OIDCConfig{Name: "Example"}},
@@ -263,6 +264,7 @@ func finishOIDC(t *testing.T, c *client, path, want string) {
 }
 
 func TestOIDC(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	id := s.addUser("noam@example.com", "Noam Levy", false)
 	p := newIssuer(t, s)
@@ -348,6 +350,7 @@ func TestOIDC(t *testing.T) {
 }
 
 func TestOIDCConcurrentLinks(t *testing.T) {
+	t.Parallel()
 	const dest = oidcDest
 	for _, tc := range []struct{ other, want string }{
 		{"second", refused + "no-account"},
@@ -398,6 +401,7 @@ func TestOIDCConcurrentLinks(t *testing.T) {
 }
 
 func TestOIDCConfidentialClient(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	s.addUser("noam@example.com", "Noam Levy", false)
 	p := newIssuer(t, s)

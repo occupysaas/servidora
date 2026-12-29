@@ -137,7 +137,32 @@ func TestSecretLimits(t *testing.T) {
 	with("wrong").want(401, "GET", tokensPath, "")
 	s.fill()
 	with("wrong").want(429, "GET", tokensPath, "")
+	with("wrong").want(429, "GET", sessionPath, "")
 	// One that works gets the answer it always gets, and the session doesn't suffer.
 	with(token).want(403, "GET", tokensPath, "")
 	mei.want(200, "GET", tokensPath, "")
+}
+
+func TestRefusedAttemptsLeaveNothing(t *testing.T) {
+	t.Parallel()
+	s := newProxiedSite(t)
+	stranger := s.from("203.0.113.1")
+	stranger.want(401, "POST", sessionPath, details("a@example.com", "wrong"))
+	s.fill()
+	stranger.want(429, "POST", sessionPath, details("b@example.com", "wrong")) // the one that goes over
+	rows := func() (n int) {
+		if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM sign_in_attempts").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := rows()
+	for i := range 5 {
+		stranger.want(429, "POST", sessionPath, details(fmt.Sprintf("c%d@example.com", i), "wrong"))
+	}
+	equal(t, "rows after refusals", rows(), before)
+	// Counts that are over go away, also when nobody signs in.
+	s.exec("UPDATE sign_in_attempts SET since = since - interval '1 hour'")
+	s.from("203.0.113.2").want(401, "POST", sessionPath, details("d@example.com", "wrong"))
+	equal(t, "rows after an hour", rows(), 3)
 }

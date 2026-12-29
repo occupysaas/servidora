@@ -33,6 +33,7 @@ func lands(t *testing.T, c *client, path, want string) {
 }
 
 func TestSignOutAtProvider(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	p := leaving(t)
 	s.serve(p)
@@ -92,6 +93,7 @@ func TestSignOutAtProvider(t *testing.T) {
 }
 
 func TestSignOutHereOnly(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	p := leaving(t)
 	s.serve(p)
@@ -103,6 +105,7 @@ func TestSignOutHereOnly(t *testing.T) {
 }
 
 func TestSignOutWithoutTheProvider(t *testing.T) {
+	t.Parallel()
 	s := newSite(t)
 	for name, change := range map[string]func(*testing.T, *fakeIssuer){
 		"no endpoint": func(_ *testing.T, p *fakeIssuer) { p.more = nil },

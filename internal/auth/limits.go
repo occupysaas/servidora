@@ -89,6 +89,21 @@ func (s *Service) take(w http.ResponseWriter, r *http.Request, counters []counte
 	wait := 0
 	err := pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
 		wait = 0
+		// Look before counting. Otherwise each refused request, with an address
+		// that nobody tried before, would add a row.
+		keys, limits := make([][]byte, len(counters)), make([]int, len(counters))
+		for i, c := range counters {
+			keys[i], limits[i] = c.key, c.max
+		}
+		err := tx.QueryRow(ctx, `SELECT coalesce(max(greatest(1, ceil(extract(epoch FROM since + $3::interval - now())))), 0)::int
+			FROM sign_in_attempts a JOIN unnest($1::bytea[], $2::int[]) c (key, most) USING (key)
+			WHERE failures > most AND since > now() - $3::interval`, keys, limits, attemptWindow).Scan(&wait)
+		if err != nil || wait > 0 {
+			return err
+		}
+		if err := forgetAttempts(ctx, tx); err != nil {
+			return err
+		}
 		for _, c := range counters {
 			var failures, left int
 			err := tx.QueryRow(ctx, `INSERT INTO sign_in_attempts AS a (key, failures, since) VALUES ($1, 1, now())
@@ -128,7 +143,7 @@ func (t *trial) right(ctx context.Context) error {
 				return err
 			}
 		}
-		return forgetAttempts(ctx, tx)
+		return nil
 	})
 }
 
