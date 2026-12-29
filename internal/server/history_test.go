@@ -113,11 +113,65 @@ func TestLog(t *testing.T) {
 	entries := ada.want(200, "GET", logPath, "")
 	equal(t, "who", entries.at("entries", 0, "by"), "ada@example.com")
 	equal(t, "person", entries.at("entries", 0, "record"), s.mei)
-	equal(t, "values", fmt.Sprint(entries.at("entries", 0, "detail")), "map[names:map[] values:map[active:false]]")
+	equal(t, "values", fmt.Sprint(entries.at("entries", 0, "detail")), "map[name:Mei Tanaka names:map[] values:map[active:false]]")
 	equal(t, "deleted", entries.at("entries", 3, "detail", "name"), "Old lamp")
 	equal(t, "rules", fmt.Sprint(entries.at("entries", 5, "detail")), "map[new:[map[action:read]] old:[]]")
 	equal(t, "label", fmt.Sprint(entries.at("entries", 7, "detail")), "map[new:map[label:Item] old:map[label:Thing]]")
 	equal(t, "names", fmt.Sprint(entries.at("entries", 1, "detail", "names")), "map[role:helper user:Mei Tanaka]")
 	second := int(entries.at("entries", 1, "id").(float64))
 	equal(t, "older ones", len(ada.want(200, "GET", fmt.Sprintf("%s?before=%d", logPath, second), "").at("entries").([]any)), 7)
+}
+
+func TestLogOfGroups(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	// A table that extends groups has groups too, and is just as protected.
+	ada.want(201, "POST", tablesPath, `{"name":"team","label":"Team","extends":"sys_user_group","fields":[{"name":"motto","label":"Motto","type":"text","maxLength":5000}]}`)
+	ada.want(400, "PUT", tablesPath+"/team/rules", `{"rules":[{"action":"write"}]}`)
+	ada.want(201, "POST", tablesPath+"/task/fields", `{"name":"seat","label":"Seat","type":"reference","table":"sys_user_grmember"}`)
+	ada.role("helper")
+	role := ada.want(200, "GET", nowPath+"sys_user_role?sysparm_query=name=helper", "").at("result", 0, "sys_id").(string)
+	team := ada.add("team", `{"name":"Blue","manager":"`+s.mei+`"}`)
+	mei.want(403, "PATCH", nowPath+"team/"+team, `{"motto":"x"}`)
+	long := strings.Repeat("ש", 1200)
+	ada.want(200, "PATCH", nowPath+"sys_user_group/"+team, `{"description":"`+long[:1200]+`"}`)
+	ada.want(200, "PATCH", nowPath+"team/"+team, `{"motto":"`+long+`"}`)
+	seat := ada.add("sys_user_grmember", `{"group":"`+team+`","user":"`+s.mei+`"}`)
+	ada.add("sys_group_has_role", `{"group":"`+team+`","role":"`+role+`"}`)
+	task := ada.add("task", `{"short_description":"One","seat":"`+seat+`"}`)
+
+	last := ada.want(200, "GET", logPath, "").at("entries", 0, "id").(float64)
+	ada.want(204, "DELETE", nowPath+"sys_user_group/"+team, "")
+	entries := ada.want(200, "GET", logPath, "")
+	got := map[string]string{}
+	for i, e := range entries.at("entries").([]any) {
+		entry := e.(map[string]any)
+		if entry["id"].(float64) <= last {
+			equal(t, "deletions", i, 3)
+			equal(t, "cut off", entries.at("entries", i+2, "detail", "values", "motto"), long[:2000]+"…")
+			break
+		}
+		equal(t, "action", entry["action"], "record_deleted")
+		got[entry["table"].(string)] = fmt.Sprint(entry["detail"].(map[string]any)["names"])
+	}
+	equal(t, "team", got["team"], "map[manager:Mei Tanaka]")
+	equal(t, "member", got["sys_user_grmember"], "map[group:Blue user:Mei Tanaka]")
+	equal(t, "role", got["sys_group_has_role"], "map[group:Blue role:helper]")
+	// The task that pointed to the member changed.
+	equal(t, "task", ada.changes("task", task), "1 seat >")
+	equal(t, "count", ada.want(200, "GET", nowPath+"task/"+task, "").at("result", "sys_mod_count"), "1")
+
+	// Deleting a person empties a field of a group, which is in the log too.
+	group := ada.add("sys_user_group", `{"name":"Red","manager":"`+s.mei+`"}`)
+	ada.want(204, "DELETE", nowPath+"sys_user/"+s.mei, "")
+	found := false
+	for _, e := range ada.want(200, "GET", logPath, "").at("entries").([]any) {
+		entry := e.(map[string]any)
+		if entry["record"] == group && entry["action"] == "record_changed" {
+			found = true
+			equal(t, "emptied", fmt.Sprint(entry["detail"]), "map[name:Red names:map[manager:Mei Tanaka] values:map[manager:<nil>]]")
+		}
+	}
+	equal(t, "found", found, true)
 }

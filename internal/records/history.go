@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -90,7 +91,9 @@ func (s *Service) history(w http.ResponseWriter, r *http.Request, p access.Perso
 		}
 		rows, err := tx.Query(ctx, fmt.Sprintf(`SELECT version, at, by, field_id, coalesce(left(old_value, %d), ''), coalesce(left(new_value, %[1]d), '')
 			FROM record_history WHERE record_id = $1::uuid AND field_id = ANY($2) AND version IN (
-				SELECT DISTINCT version FROM record_history WHERE record_id = $1::uuid AND field_id = ANY($2) AND version < $3 ORDER BY version DESC LIMIT $4)
+				-- Field by field, so that many changes of fields that the person can't read cost nothing.
+				SELECT DISTINCT h.version FROM unnest($2::int[]) f, LATERAL (SELECT version FROM record_history
+					WHERE record_id = $1::uuid AND field_id = f AND version < $3 ORDER BY version DESC LIMIT $4) h ORDER BY h.version DESC LIMIT $4)
 			ORDER BY version DESC, id`, maxShown+1), id, ids, before, history.Page+1)
 		if err != nil {
 			return err
@@ -122,9 +125,7 @@ func (s *Service) history(w http.ResponseWriter, r *http.Request, p access.Perso
 }
 
 func shownAs(f *tables.Field, value string) shownValue {
-	if text := []rune(value); len(text) > maxShown {
-		value = string(text[:maxShown]) + "…"
-	}
+	value = cut(value)
 	v := shownValue{value, value}
 	switch f.Type {
 	case tables.Choice:
@@ -166,7 +167,7 @@ func nameReferences(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables
 			}
 		}
 		b := newBuilder(c, target, p)
-		sql := "SELECT replace(a.id::text, '-', ''), " + b.title(target, "a") + b.from() + " WHERE a.id = ANY(" + b.arg(ids) + "::text[]::uuid[]) AND " + b.permit(target, "a", tables.Read)
+		sql := fmt.Sprintf("SELECT replace(a.id::text, '-', ''), left(%s, %d)", b.title(target, "a"), maxShown+1) + b.from() + " WHERE a.id = ANY(" + b.arg(ids) + "::text[]::uuid[]) AND " + b.permit(target, "a", tables.Read)
 		if b.err != nil {
 			return b.err
 		}
@@ -176,7 +177,7 @@ func nameReferences(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables
 		}
 		names := map[string]string{}
 		var id, name string
-		if _, err := pgx.ForEachRow(rows, []any{&id, &name}, func() error { names[id] = name; return nil }); err != nil {
+		if _, err := pgx.ForEachRow(rows, []any{&id, &name}, func() error { names[id] = cut(name); return nil }); err != nil {
 			return err
 		}
 		for _, v := range all {
@@ -186,44 +187,64 @@ func nameReferences(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables
 	return nil
 }
 
-// logged adds a change of people, groups and roles to the administration log.
-func logged(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, action string, ch change, who string) error {
-	if !t.Protected() {
-		return nil
-	}
+// logged adds records of t, or of tables above and below it, to the
+// administration log. It has the names of the records, and of those that they
+// point to where records decide who can do what, because an ID says nothing
+// once they are gone. values are the fields that changed.
+func logged(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ids []string, action string, values map[string]any, who string) error {
 	detail := map[string]any{}
-	for _, s := range ch.sets {
-		if s.value != nil && len(*s.value) <= maxShown {
-			detail[s.field.Name] = *s.value
-		} else {
-			detail[s.field.Name] = nil
-		}
+	if values != nil {
+		detail["values"] = values
 	}
-	names, err := linked(ctx, tx, c, t, id)
+	data, err := json.Marshal(detail)
 	if err != nil {
 		return err
 	}
-	return history.Log(ctx, tx, who, action, t.Name, id, map[string]any{"values": detail, "names": names})
+	for _, own := range c.Tables {
+		if own.Chain()[0] != t.Chain()[0] {
+			continue
+		}
+		b := newBuilder(c, own, access.System)
+		about := fmt.Sprintf("jsonb_build_object('name', left(%s, %d))", b.title(own, "a"), maxShown)
+		if own.Protected() {
+			about += " || jsonb_build_object('names', '{}'::jsonb"
+			for _, f := range own.All() {
+				if f.Type == tables.Reference {
+					target := c.Table(f.Table)
+					about += fmt.Sprintf(" || coalesce((SELECT jsonb_build_object(%s::text, left(%s, %d)) FROM %s WHERE b.id = %s), '{}')",
+						b.arg(f.Name), b.title(target, "b"), maxShown, source(target, "b"), fieldSQL(f, "a"))
+				}
+			}
+			about += ")"
+		}
+		sql := "INSERT INTO admin_log (by, action, table_name, record_id, detail) SELECT " + b.arg(who) + ", " + b.arg(action) + ", " + b.arg(own.Name) + ", a.id, " +
+			about + " || " + b.arg(string(data)) + "::text::jsonb FROM " + source(own, "a") + " WHERE a.id = ANY(" + b.arg(ids) + "::text[]::uuid[]) AND a.class = " + b.arg(own.ID) + " ORDER BY a.id"
+		if b.err != nil {
+			return b.err
+		}
+		if _, err := tx.Exec(ctx, sql, b.args...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// linked returns what the records are called that a record points to. The log
-// has to say who got which role even after both are gone.
-func linked(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string) (map[string]string, error) {
-	names := map[string]string{}
-	for _, f := range t.All() {
-		if f.Type != tables.Reference {
-			continue
+// values are the changed fields for the log, long text cut off.
+func (ch change) values() map[string]any {
+	all := map[string]any{}
+	for _, s := range ch.sets {
+		if s.value == nil {
+			all[s.field.Name] = nil
+		} else {
+			all[s.field.Name] = cut(*s.value)
 		}
-		target := c.Table(f.Table)
-		b := newBuilder(c, target, access.System)
-		var name string
-		err := tx.QueryRow(ctx, "SELECT "+b.title(target, "b")+" FROM "+source(t, "a")+" JOIN "+joinable(source(target, "b"))+" ON b.id = "+fieldSQL(f, "a")+" WHERE a.id = $1::uuid", id).Scan(&name)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-		names[f.Name] = name
 	}
-	return names, nil
+	return all
+}
+
+func cut(value string) string {
+	if text := []rune(value); len(text) > maxShown {
+		return string(text[:maxShown]) + "…"
+	}
+	return value
 }

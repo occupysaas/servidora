@@ -42,8 +42,9 @@ const names = {
   table_created: 'log.tableCreated', table_changed: 'log.tableChanged', field_added: 'log.fieldAdded', field_changed: 'log.fieldChanged',
   rules_changed: 'log.rulesChanged', record_created: 'log.recordCreated', record_changed: 'log.recordChanged', record_deleted: 'log.recordDeleted',
 }
-const linked = (e: Entry) => Object.values((e.detail.names as Record<string, string> | undefined) ?? {}).join(' – ')
-const about = (e: Entry) => linked(e) || String(e.detail.name ?? e.detail.field ?? e.detail.label ?? '')
+const linked = (e: Entry) => (e.detail.names as Record<string, string> | undefined) ?? {}
+/** What it is about. A record that only joins others has no name of its own. */
+const about = (e: Entry) => (e.detail.name && e.detail.name === e.record ? Object.values(linked(e)) : [String(e.detail.name ?? e.detail.field ?? e.detail.label ?? '')].filter(Boolean))
 const chosen = ref<Entry>()
 const open = computed({ get: () => !!chosen.value, set: (is) => { if (!is) chosen.value = undefined } })
 const text = (value: unknown) => JSON.stringify(value, null, 2)
@@ -65,23 +66,25 @@ const text = (value: unknown) => JSON.stringify(value, null, 2)
         </thead>
         <tbody>
           <tr v-for="entry in found.entries" :key="entry.id" class="border-b border-hair last:border-0 hover:bg-tag">
-            <td class="px-3 py-1 whitespace-nowrap"><button type="button" class="min-h-9 cursor-pointer text-start font-bold text-accent underline hover:text-accent-hover" @click="chosen = entry">{{ t(names[entry.action]) }}</button></td>
+            <td class="px-3 py-1 whitespace-nowrap"><button type="button" class="min-h-9 cursor-pointer text-start font-bold text-accent underline hover:text-accent-hover" @click="chosen = entry">{{ t(names[entry.action]) }}<span class="sr-only">: {{ about(entry).join(', ') }}</span></button></td>
             <td class="px-3 py-1"><bdi>{{ entry.table }}</bdi></td>
-            <td class="max-w-80 min-w-24 px-3 py-1"><bdi class="line-clamp-2 wrap-anywhere">{{ about(entry) }}</bdi></td>
+            <td class="max-w-80 min-w-24 px-3 py-1"><span class="line-clamp-2 wrap-anywhere"><template v-for="(name, i) in about(entry)" :key="i">{{ i ? ' – ' : '' }}<bdi>{{ name }}</bdi></template></span></td>
             <td class="px-3 py-1"><bdi>{{ entry.by }}</bdi></td>
             <td class="px-3 py-1 whitespace-nowrap"><time :datetime="entry.at">{{ moment(entry.at) }}</time></td>
           </tr>
         </tbody>
       </table>
     </div>
-    <StepControl v-model="before" :older="found.more ? found.entries.at(-1)!.id : undefined" />
   </div>
+  <StepControl v-model="before" :busy="loading" :older="!problem && found?.more ? found.entries.at(-1)!.id : undefined" />
   <AppDialog v-model:open="open" large :title="chosen ? t(names[chosen.action]) : ''">
     <dl v-if="chosen" class="grid gap-4 sm:grid-cols-3">
       <div><dt class="text-muted">{{ t('log.table') }}</dt><dd><bdi>{{ chosen.table }}</bdi></dd></div>
       <div><dt class="text-muted">{{ t('log.who') }}</dt><dd class="wrap-anywhere"><bdi>{{ chosen.by }}</bdi></dd></div>
       <div><dt class="text-muted">{{ t('log.when') }}</dt><dd>{{ moment(chosen.at) }}</dd></div>
-      <div v-if="about(chosen)" class="sm:col-span-3"><dt class="text-muted">{{ t('log.about') }}</dt><dd class="wrap-anywhere"><bdi>{{ about(chosen) }}</bdi></dd></div>
+      <div v-if="about(chosen).length === 1" class="sm:col-span-3"><dt class="text-muted">{{ t('log.about') }}</dt><dd class="wrap-anywhere"><bdi>{{ about(chosen)[0] }}</bdi></dd></div>
+      <div v-if="chosen.detail.extends" class="sm:col-span-3"><dt class="text-muted">{{ t('log.extends') }}</dt><dd class="wrap-anywhere"><bdi>{{ chosen.detail.extends }}</bdi></dd></div>
+      <div v-for="(name, field) in linked(chosen)" :key="field"><dt class="text-muted"><bdi>{{ field }}</bdi></dt><dd class="wrap-anywhere"><bdi>{{ name }}</bdi></dd></div>
       <div v-if="chosen.record" class="sm:col-span-3"><dt class="text-muted">{{ t('log.record') }}</dt><dd class="wrap-anywhere">{{ chosen.record }}</dd></div>
       <template v-for="(name, part) in { old: 'history.before', new: 'history.after', values: 'log.values', fields: 'log.fields' }" :key="part">
         <div v-if="chosen.detail[part] !== undefined" class="sm:col-span-3"><dt class="text-muted">{{ t(name) }}</dt><dd><pre dir="ltr" class="rounded bg-tag p-3 wrap-anywhere whitespace-pre-wrap">{{ text(chosen.detail[part]) }}</pre></dd></div>

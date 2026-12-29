@@ -40,9 +40,12 @@ type Rule struct {
 }
 
 // Protected says whether records of t decide who can do what. Whoever could
-// change them could make themselves an administrator of everything.
+// change them could make themselves an administrator of everything. Records of
+// a table that extends one of these are records of it too.
 func (t *Table) Protected() bool {
-	return slices.Contains([]string{"sys_user", "sys_user_group", "sys_user_role", "sys_user_has_role", "sys_group_has_role", "sys_user_grmember"}, t.Name)
+	return slices.ContainsFunc(t.Chain(), func(level *Table) bool {
+		return slices.Contains([]string{"sys_user", "sys_user_group", "sys_user_role", "sys_user_has_role", "sys_group_has_role", "sys_user_grmember"}, level.Name)
+	})
 }
 
 // Joins says whether f is one of the two references that a record of its table

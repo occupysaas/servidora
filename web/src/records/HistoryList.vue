@@ -54,6 +54,6 @@ function shown(change: Change, value: Change['old']) {
         </dl>
       </li>
     </ol>
-    <StepControl v-model="before" :older="found.more ? found.changes.at(-1)!.version : undefined" />
   </div>
+  <StepControl v-model="before" :busy="loading" :older="!failed && found?.more ? found.changes.at(-1)!.version : undefined" />
 </template>

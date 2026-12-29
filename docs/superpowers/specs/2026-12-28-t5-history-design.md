@@ -40,6 +40,9 @@ holds for changes through the Table API, because both ways use the same code.
 - The page shows the first 1,000 characters of a value. All of it is stored.
 - The log has the names of the people, groups and roles that a change was about, because an ID says
   nothing once they are gone.
+- Members and roles that go away with a group, a person or a role each get their own line.
+- Records of a table that extends groups are groups too. They are logged and protected like them.
+- The log cuts values off after 1,000 characters.
 - Both have pages of 50. `before` asks for older ones, so new entries don't move the pages.
 
 ## Left out
