@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -216,6 +217,16 @@ func Class(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 		return nil, fmt.Errorf("no table has the number %d", class)
 	}
 	return own, nil
+}
+
+// Lock keeps others from changing the record id of t until the end of the
+// transaction. It says whether the record is there.
+func Lock(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) (bool, error) {
+	err := lock(ctx, tx, t.Chain()[0], id, "NO KEY UPDATE")
+	if errors.Is(err, errNoRecord) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // MatchesCondition says whether record id of t fits an encoded-query condition.

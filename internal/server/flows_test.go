@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -481,4 +482,50 @@ func TestFlowsEndAndLimits(t *testing.T) {
 	if err := s.db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM flow_runs WHERE flow_id = $1::uuid AND status = 'failed' AND error_message LIKE '%more than 1000 steps%')", many).Scan(&told); err != nil || !told {
 		t.Errorf("no run says why it stopped: %v", err)
 	}
+}
+
+// What a flow waits for can also happen because another record is deleted, or
+// while the worker looks at the record.
+func TestFlowsSeeEveryChange(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	group := ada.want(201, "POST", nowPath+"sys_user_group", `{"name":"Night shift"}`).at("result", "sys_id").(string)
+	left := ada.flow("Left alone", "task", "create", "short_description=Alone", `{"id":"w","name":"Alone","kind":"wait","waitKind":"condition","condition":"assignment_groupISEMPTY"}`)
+	ada.want(201, "POST", nowPath+"task", `{"short_description":"Alone","assignment_group":"`+group+`"}`)
+	equal(t, "waits", len(ada.runs(left, "waiting")), 1)
+	ada.want(204, "DELETE", nowPath+"sys_user_group/"+group, "")
+	equal(t, "goes on", len(ada.runs(left, "completed")), 1)
+
+	timed := ada.flow("Timed", "task", "create", "short_description=Timed", `{"id":"d","name":"Later","kind":"wait","waitKind":"duration","durationMinutes":5},{"id":"w","name":"Urgent","kind":"wait","waitKind":"condition","condition":"priority=1"}`)
+	id := ada.want(201, "POST", nowPath+"task", `{"short_description":"Timed"}`).at("result", "sys_id").(string)
+	if _, err := s.db.Exec(t.Context(), "UPDATE flow_runs SET resume_at = now() - interval '1 minute' WHERE flow_id = $1::uuid", timed); err != nil {
+		t.Fatal(err)
+	}
+	// Someone makes the task urgent and hasn't finished when the worker starts.
+	tx, err := s.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(t.Context())
+	if _, err := tx.Exec(t.Context(), "UPDATE records.task SET priority = '1' WHERE id = $1::uuid", id); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := connect(Config{DB: s.db}).workflows.ResumeDue(t.Context())
+		done <- err
+	}()
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := s.db.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')").Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "saw it", len(ada.runs(timed, "completed")), 1)
 }

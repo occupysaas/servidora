@@ -626,14 +626,34 @@ func (s *Service) Delete(ctx context.Context, by, id string) error {
 		return err
 	}
 	return records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
+		// The records first, like everything that ends a run.
+		rows, err := tx.Query(ctx, "SELECT table_id, replace(record_id::text, '-', '') FROM flow_runs WHERE flow_id = $1::uuid AND status IN ('running', 'waiting') ORDER BY record_id", id)
+		if err != nil {
+			return err
+		}
+		type about struct {
+			Table int
+			ID    string
+		}
+		of, err := pgx.CollectRows(rows, pgx.RowToStructByPos[about])
+		if err != nil {
+			return err
+		}
+		for _, r := range of {
+			if t := c.OfID(r.Table); t != nil {
+				if _, err := records.Lock(ctx, tx, t, r.ID); err != nil {
+					return err
+				}
+			}
+		}
+		// From now on, no run starts.
 		old, err := loadFlow(ctx, tx, c, id, true)
 		if err != nil {
 			return err
 		}
-		// Cancel open approval rounds started by waiting runs of this flow.
 		if s.Approvals != nil {
-			rows, err := tx.Query(ctx, `SELECT waiting_round_id::text FROM flow_runs
-				WHERE flow_id = $1::uuid AND status = 'waiting' AND waiting_kind = 'approval' AND waiting_round_id IS NOT NULL ORDER BY id FOR UPDATE`, id)
+			// All runs that go on, because one may start to ask right now.
+			rows, err := tx.Query(ctx, "SELECT coalesce(waiting_round_id::text, '') FROM flow_runs WHERE flow_id = $1::uuid AND status IN ('running', 'waiting') ORDER BY id FOR UPDATE", id)
 			if err != nil {
 				return err
 			}
@@ -642,6 +662,9 @@ func (s *Service) Delete(ctx context.Context, by, id string) error {
 				return err
 			}
 			for _, round := range rounds {
+				if round == "" {
+					continue
+				}
 				if err := s.Approvals.CancelRound(ctx, tx, c, round, systemPerson(by)); err != nil {
 					return err
 				}

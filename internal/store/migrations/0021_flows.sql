@@ -46,7 +46,7 @@ CREATE INDEX flow_runs_flow ON flow_runs (flow_id, id DESC);
 CREATE INDEX flow_runs_record ON flow_runs (record_id, id DESC);
 CREATE INDEX flow_runs_waiting_duration ON flow_runs (resume_at, id) WHERE status = 'waiting' AND waiting_kind = 'duration';
 CREATE INDEX flow_runs_waiting_condition ON flow_runs (record_id) WHERE status = 'waiting' AND waiting_kind = 'condition';
-CREATE INDEX flow_runs_waiting_approval ON flow_runs (waiting_round_id) WHERE status = 'waiting' AND waiting_kind = 'approval';
+CREATE INDEX flow_runs_waiting_approval ON flow_runs (waiting_round_id) WHERE waiting_round_id IS NOT NULL;
 CREATE INDEX flow_runs_waiting_task ON flow_runs (waiting_task_id) WHERE status = 'waiting' AND waiting_kind = 'task';
 CREATE UNIQUE INDEX flow_runs_active_unique ON flow_runs (flow_id, record_id) WHERE status IN ('running', 'waiting');
 
