@@ -17,6 +17,7 @@ declare module 'vue-router' {
 /** Pages in the navigation, in order. */
 export const navigation = [
   { path: '/', meta: { title: 'nav.home' }, component: () => import('./pages/HomePage.vue') },
+  { path: '/queue', meta: { title: 'queue.title' }, component: () => import('./queue/QueuePage.vue') },
   { path: '/catalog', meta: { title: 'catalog.title' }, component: () => import('./catalog/CatalogPage.vue') },
   { path: '/requests', meta: { title: 'request.mine' }, component: () => import('./requests/RequestsPage.vue') },
   { path: '/approvals', meta: { title: 'approval.title' }, component: () => import('./approvals/ApprovalsPage.vue') },
