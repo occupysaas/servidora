@@ -31,7 +31,7 @@ func ExportCSV(res *records.ReportResult) ([]byte, error) {
 		row := []string{
 			safeCSVCell(res.TableLabel),
 			strconv.FormatInt(res.TotalRecords, 10),
-			formatFloat(res.SummaryValue),
+			res.SummaryValue.String(),
 		}
 		if res.Aggregate == "percent" {
 			header = []string{"Table", "Matched", "Records", "Percent"}
@@ -39,7 +39,7 @@ func ExportCSV(res *records.ReportResult) ([]byte, error) {
 				safeCSVCell(res.TableLabel),
 				strconv.FormatInt(res.TotalMatched, 10),
 				strconv.FormatInt(res.TotalRecords, 10),
-				formatFloat(res.SummaryValue),
+				res.SummaryValue.String(),
 			}
 		}
 		if err := w.Write(header); err != nil {
@@ -82,7 +82,7 @@ func ExportCSV(res *records.ReportResult) ([]byte, error) {
 				safeCSVCell(label),
 				strconv.FormatInt(r.Matched, 10),
 				strconv.FormatInt(r.Count, 10),
-				formatFloat(r.Value),
+				r.Value.String(),
 				formatFloat(r.Share),
 			}
 		case "count":
@@ -95,7 +95,7 @@ func ExportCSV(res *records.ReportResult) ([]byte, error) {
 			line = []string{
 				safeCSVCell(label),
 				strconv.FormatInt(r.Count, 10),
-				formatFloat(r.Value),
+				r.Value.String(),
 				formatFloat(r.Share),
 			}
 		}

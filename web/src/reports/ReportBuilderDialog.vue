@@ -130,11 +130,15 @@ function chooseTable(next: string) {
   table.value = next
   chooseGroup('')
   metricField.value = ''
-  previewResult.value = undefined
-  asked++
-  previewing.value = false
   void loadFields(next)
 }
+
+// A preview is only of what is chosen right now.
+watch([table, aggregate, groupBy, bucket, metricField, targetQuery, query, sort, limit], () => {
+  asked++
+  previewing.value = false
+  previewResult.value = undefined
+}, { flush: 'sync' })
 
 function chooseGroup(next: string) {
   groupBy.value = next

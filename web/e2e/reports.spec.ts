@@ -38,6 +38,10 @@ test('create a report with live preview, view breakdown, and export CSV', async 
   await expect(dialog(page).getByRole('link', { name: 'Critical' })).toBeVisible()
   await expect(dialog(page).getByRole('link', { name: 'Low' })).toBeVisible()
   await checkPage(page)
+  // A preview of something else goes away.
+  await dialog(page).getByLabel('Calculation').selectOption('percent')
+  await expect(dialog(page).getByText('Live preview')).toHaveCount(0)
+  await dialog(page).getByLabel('Calculation').selectOption('count')
   await dialog(page).getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('dialog[open]')).toHaveCount(0)
 

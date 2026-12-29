@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -39,13 +40,13 @@ type ReportSpec struct {
 
 // ReportRow is one group or bucket in a report result.
 type ReportRow struct {
-	Key        string  `json:"key"`
-	Label      string  `json:"label"`
-	Count      int64   `json:"count"`
-	Matched    int64   `json:"matched,omitempty"`
-	Value      float64 `json:"value"`
-	Share      float64 `json:"share"`
-	DrillQuery string  `json:"drillQuery,omitempty"`
+	Key        string      `json:"key"`
+	Label      string      `json:"label"`
+	Count      int64       `json:"count"`
+	Matched    int64       `json:"matched,omitempty"`
+	Value      json.Number `json:"value"`
+	Share      float64     `json:"share"`
+	DrillQuery string      `json:"drillQuery,omitempty"`
 }
 
 // ReportResult is the full output of running a declarative report.
@@ -60,7 +61,7 @@ type ReportResult struct {
 	MetricLabel  string      `json:"metricLabel,omitempty"`
 	TotalRecords int64       `json:"totalRecords"`
 	TotalMatched int64       `json:"totalMatched,omitempty"`
-	SummaryValue float64     `json:"summaryValue"`
+	SummaryValue json.Number `json:"summaryValue"`
 	TotalGroups  int64       `json:"totalGroups"`
 	Truncated    bool        `json:"truncated,omitempty"`
 	BaseQuery    string      `json:"baseQuery,omitempty"`
@@ -92,6 +93,13 @@ func NormalizeReport(spec ReportSpec) ReportSpec {
 	}
 	spec.MetricField = strings.TrimSpace(spec.MetricField)
 	spec.TargetQuery = strings.TrimSpace(spec.TargetQuery)
+	// Nothing stays that isn't used, because nobody would check who may see it.
+	if spec.Aggregate != "percent" {
+		spec.TargetQuery = ""
+	}
+	if !slices.Contains([]string{"sum", "avg", "min", "max"}, spec.Aggregate) {
+		spec.MetricField = ""
+	}
 	spec.Sort = strings.TrimSpace(spec.Sort)
 	if spec.Sort == "" {
 		if spec.Bucket == "day" || spec.Bucket == "week" || spec.Bucket == "month" || spec.Bucket == "age" {
@@ -324,21 +332,21 @@ func RunReport(ctx context.Context, tx pgx.Tx, c *tables.Catalog, spec ReportSpe
 func runSummaryOnly(ctx context.Context, tx pgx.Tx, prep *preparedReport, where string, res *ReportResult) (*ReportResult, error) {
 	b := prep.builder
 	matchedExpr := "0::bigint"
-	valExpr := "COUNT(*)::double precision"
+	valExpr := "COUNT(*)::numeric"
 	switch prep.spec.Aggregate {
 	case "percent":
 		matchedExpr = "COUNT(*) FILTER (WHERE (" + prep.targetSQL + "))::bigint"
-		valExpr = "CASE WHEN COUNT(*) = 0 THEN 0::double precision ELSE ROUND((COUNT(*) FILTER (WHERE (" + prep.targetSQL + ")))::numeric * 100.0 / COUNT(*), 1)::double precision END"
+		valExpr = "CASE WHEN COUNT(*) = 0 THEN 0 ELSE ROUND((COUNT(*) FILTER (WHERE (" + prep.targetSQL + ")))::numeric * 100.0 / COUNT(*), 1)::numeric END"
 	case "sum":
-		valExpr = "COALESCE(SUM(" + prep.metricCol.sql + "), 0)::double precision"
+		valExpr = "COALESCE(SUM(" + prep.metricCol.sql + "), 0)::numeric"
 	case "avg":
-		valExpr = "COALESCE(ROUND(AVG(" + prep.metricCol.sql + ")::numeric, 2), 0)::double precision"
+		valExpr = "COALESCE(ROUND(AVG(" + prep.metricCol.sql + ")::numeric, 2), 0)::numeric"
 	case "min":
-		valExpr = "COALESCE(MIN(" + prep.metricCol.sql + "), 0)::double precision"
+		valExpr = "COALESCE(MIN(" + prep.metricCol.sql + "), 0)::numeric"
 	case "max":
-		valExpr = "COALESCE(MAX(" + prep.metricCol.sql + "), 0)::double precision"
+		valExpr = "COALESCE(MAX(" + prep.metricCol.sql + "), 0)::numeric"
 	}
-	sql := "SELECT COUNT(*)::bigint, " + matchedExpr + ", " + valExpr + b.from() + " WHERE " + where
+	sql := "SELECT COUNT(*)::bigint, " + matchedExpr + ", trim_scale(" + valExpr + ")::text" + b.from() + " WHERE " + where
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -380,30 +388,29 @@ func runGrouped(ctx context.Context, tx pgx.Tx, prep *preparedReport, where stri
 	if prep.spec.Aggregate == "percent" {
 		targetBool = "COALESCE((" + prep.targetSQL + "), FALSE)"
 	}
-	// Exact numbers: only the result becomes a floating one.
 	metricExpr := "NULL::numeric"
 	if prep.hasMetric {
 		metricExpr = prep.metricCol.sql + "::numeric"
 	}
 
-	groupValExpr := "COUNT(*)::double precision"
-	summaryOverExpr := "COALESCE(SUM(cnt) OVER (), 0)::double precision"
+	groupValExpr := "COUNT(*)::numeric"
+	summaryOverExpr := "COALESCE(SUM(cnt) OVER (), 0)::numeric"
 	switch prep.spec.Aggregate {
 	case "percent":
-		groupValExpr = "CASE WHEN COUNT(*) = 0 THEN 0::double precision ELSE ROUND((COUNT(*) FILTER (WHERE is_match))::numeric * 100.0 / COUNT(*), 1)::double precision END"
-		summaryOverExpr = "CASE WHEN SUM(cnt) OVER () = 0 THEN 0::double precision ELSE ROUND((SUM(matched) OVER ())::numeric * 100.0 / (SUM(cnt) OVER ()), 1)::double precision END"
+		groupValExpr = "CASE WHEN COUNT(*) = 0 THEN 0 ELSE ROUND((COUNT(*) FILTER (WHERE is_match))::numeric * 100.0 / COUNT(*), 1)::numeric END"
+		summaryOverExpr = "CASE WHEN SUM(cnt) OVER () = 0 THEN 0 ELSE ROUND((SUM(matched) OVER ())::numeric * 100.0 / (SUM(cnt) OVER ()), 1)::numeric END"
 	case "sum":
-		groupValExpr = "COALESCE(SUM(metric_val), 0)::double precision"
-		summaryOverExpr = "COALESCE(SUM(m_sum) OVER (), 0)::double precision"
+		groupValExpr = "COALESCE(SUM(metric_val), 0)::numeric"
+		summaryOverExpr = "COALESCE(SUM(m_sum) OVER (), 0)::numeric"
 	case "avg":
-		groupValExpr = "COALESCE(ROUND(AVG(metric_val)::numeric, 2), 0)::double precision"
-		summaryOverExpr = "COALESCE(ROUND((SUM(m_sum) OVER () / NULLIF(SUM(m_cnt) OVER (), 0))::numeric, 2), 0)::double precision"
+		groupValExpr = "COALESCE(ROUND(AVG(metric_val)::numeric, 2), 0)::numeric"
+		summaryOverExpr = "COALESCE(ROUND((SUM(m_sum) OVER () / NULLIF(SUM(m_cnt) OVER (), 0))::numeric, 2), 0)::numeric"
 	case "min":
-		groupValExpr = "COALESCE(MIN(metric_val), 0)::double precision"
-		summaryOverExpr = "COALESCE(MIN(m_min) OVER (), 0)::double precision"
+		groupValExpr = "COALESCE(MIN(metric_val), 0)::numeric"
+		summaryOverExpr = "COALESCE(MIN(m_min) OVER (), 0)::numeric"
 	case "max":
-		groupValExpr = "COALESCE(MAX(metric_val), 0)::double precision"
-		summaryOverExpr = "COALESCE(MAX(m_max) OVER (), 0)::double precision"
+		groupValExpr = "COALESCE(MAX(metric_val), 0)::numeric"
+		summaryOverExpr = "COALESCE(MAX(m_max) OVER (), 0)::numeric"
 	}
 
 	orderExpr := buildGroupOrder(prep.spec.Bucket, prep.spec.Sort)
@@ -417,10 +424,10 @@ func runGrouped(ctx context.Context, tx pgx.Tx, prep *preparedReport, where stri
 		"grouped AS (SELECT CASE WHEN raw_lbl IS NULL THEN '' ELSE coalesce(raw_k, '') END AS k, coalesce(raw_lbl, '') AS lbl, " +
 		"COUNT(*)::bigint AS cnt, COUNT(*) FILTER (WHERE is_match)::bigint AS matched, " + groupValExpr + " AS val, " +
 		"COALESCE(SUM(metric_val), 0) AS m_sum, COUNT(metric_val)::bigint AS m_cnt, " +
-		"MIN(metric_val) AS m_min, MAX(metric_val) AS m_max " +
+		"bool_or(raw_k IS NOT NULL) AS elsewhere, MIN(metric_val) AS m_min, MAX(metric_val) AS m_max " +
 		"FROM base GROUP BY 1, 2) " +
-		"SELECT k, lbl, cnt, matched, val, " +
-		"COUNT(*) OVER ()::bigint, COALESCE(SUM(cnt) OVER (), 0)::bigint, COALESCE(SUM(matched) OVER (), 0)::bigint, " + summaryOverExpr +
+		"SELECT k, lbl, cnt, matched, trim_scale(val)::text, elsewhere, " +
+		"COUNT(*) OVER ()::bigint, COALESCE(SUM(cnt) OVER (), 0)::bigint, COALESCE(SUM(matched) OVER (), 0)::bigint, trim_scale(" + summaryOverExpr + ")::text" +
 		" FROM grouped ORDER BY " + orderExpr + " LIMIT " + limitParam
 
 	if b.err != nil {
@@ -436,15 +443,20 @@ func runGrouped(ctx context.Context, tx pgx.Tx, prep *preparedReport, where stri
 	for rows.Next() {
 		var row ReportRow
 		var totalGroups, totalRecords, totalMatched int64
-		var summaryVal float64
-		if err := rows.Scan(&row.Key, &row.Label, &row.Count, &row.Matched, &row.Value, &totalGroups, &totalRecords, &totalMatched, &summaryVal); err != nil {
+		var summaryVal json.Number
+		var hasValue bool
+		if err := rows.Scan(&row.Key, &row.Label, &row.Count, &row.Matched, &row.Value, &hasValue, &totalGroups, &totalRecords, &totalMatched, &summaryVal); err != nil {
 			return nil, err
 		}
 		res.TotalGroups = totalGroups
 		res.TotalRecords = totalRecords
 		res.TotalMatched = totalMatched
 		res.SummaryValue = summaryVal
-		row.DrillQuery = buildDrillQuery(prep.spec.Query, prep.spec.GroupBy, prep.groupCol.kind, prep.spec.Bucket, row.Key, prep.now)
+		// Records that point to one which p can't read are here too, and no
+		// condition finds them together with the empty ones.
+		if row.Key != "" || !hasValue {
+			row.DrillQuery = buildDrillQuery(prep.spec.Query, prep.spec.GroupBy, prep.groupCol.kind, prep.spec.Bucket, row.Key, prep.now)
+		}
 		res.Rows = append(res.Rows, row)
 	}
 	if err := rows.Err(); err != nil {
@@ -565,7 +577,11 @@ func buildDrillQuery(base, field string, kind tables.Type, bucket, key string, n
 	if extra == "" {
 		return ""
 	}
-	return combineEncodedQuery(base, extra)
+	all := combineEncodedQuery(base, extra)
+	if _, err := parse(all); err != nil || len(all) > maxListQuery {
+		return "" // A long filter can leave no room for another condition.
+	}
+	return all
 }
 
 func combineEncodedQuery(base, extra string) string {

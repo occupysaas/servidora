@@ -127,7 +127,7 @@ func (s *Service) getReport(w http.ResponseWriter, r *http.Request, p access.Per
 		return err
 	}
 	var rep Report
-	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
 		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, "")
 		return err
@@ -464,7 +464,7 @@ func (s *Service) listDashboards(w http.ResponseWriter, r *http.Request, p acces
 		return err
 	}
 	list := []Dashboard{}
-	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `SELECT replace(id::text, '-', ''), name, description, is_default, user_id IS NULL
 			FROM dashboards
 			WHERE user_id IS NULL OR user_id = $1::uuid
@@ -544,7 +544,7 @@ func (s *Service) getDashboard(w http.ResponseWriter, r *http.Request, p access.
 		return err
 	}
 	var d Dashboard
-	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
 		d, err = s.loadVisibleDashboard(r.Context(), tx, c, r.PathValue("id"), p, false)
 		return err

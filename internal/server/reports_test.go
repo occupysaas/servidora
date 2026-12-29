@@ -332,6 +332,8 @@ func TestReportsOpenWorkAgeVolumeTargetsMetAndIsolation(t *testing.T) {
 	equal(t, "mei vault key masked", meiVault.at("rows", 0, "key"), "")
 	equal(t, "mei vault label masked", meiVault.at("rows", 0, "label"), "")
 	equal(t, "mei vault count still 3", meiVault.at("rows", 0, "count"), 3.0)
+	equal(t, "no link for hidden and empty ones together", meiVault.at("rows", 0, "drillQuery"), nil)
+	equal(t, "ada's link for the empty one", adaVault.at("rows", 1, "drillQuery"), "vaultISEMPTY")
 
 	// 6. CSV export + formula injection neutralization.
 	csvReq, err := http.NewRequest("POST", s.url+reportsPath+"/export", strings.NewReader(`{"name":"Incident Titles","table":"incident","aggregate":"count","groupBy":"short_description"}`))
@@ -408,6 +410,7 @@ func TestReportsHideWhatAPersonCantRead(t *testing.T) {
 	}
 	secret := report("About Bob", `,"query":"reasonLIKEfire Bob"`)
 	open := report("Everyone's", "")
+	report("Unused target", `,"targetQuery":"reasonLIKEfire Bob"`)
 	for _, path := range []string{"", "?table=badge"} {
 		if text := fmt.Sprint(mei.want(200, "GET", reportsPath+path, "").at("reports")); strings.Contains(text, "Bob") || !strings.Contains(text, "Everyone's") {
 			t.Errorf("Mei's list: %s", text)
@@ -480,6 +483,21 @@ func TestReportNumbersAndLinks(t *testing.T) {
 	equal(t, "the smallest", low["b"]["value"], -5.0)
 	equal(t, "the largest", high["b"]["value"], 2.0)
 	equal(t, "a link that can't be written", sum["x^y"]["drillQuery"], nil)
+
+	// Exact also where a floating number isn't.
+	ada.want(201, "POST", tablesPath, `{"name":"atom","label":"Atom","fields":[{"name":"kind","label":"Kind","type":"text"},{"name":"mass","label":"Mass","type":"number"}]}`)
+	ada.add("atom", `{"kind":"a","mass":"9007199254740992"}`)
+	ada.add("atom", `{"kind":"a","mass":"1"}`)
+	for _, group := range []string{"", "kind"} {
+		body, _ := ada.wantRaw(200, "POST", reportsPath+"/run", strings.NewReader(`{"table":"atom","aggregate":"sum","metricField":"mass","groupBy":"`+group+`"}`), "application/json")
+		if !strings.Contains(string(body), `"summaryValue":9007199254740993,`) {
+			t.Errorf("a large sum by %q: %s", group, body)
+		}
+	}
+
+	// A filter that leaves no room for another condition.
+	full := strings.TrimSuffix(strings.Repeat("size<9^", 500), "^")
+	equal(t, "a link that would be too long", run("count", full)["a"]["drillQuery"], nil)
 
 	// The records behind each group are as many as it counts, whatever the filter.
 	for _, query := range []string{"", "size>0", "size>1^ORsize<0.15", "size<0^NQsize>1", "size<0^ORsize=0.1^NQkind=b"} {

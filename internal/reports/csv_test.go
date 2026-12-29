@@ -17,12 +17,12 @@ func TestExportCSVCountAndFormulaInjection(t *testing.T) {
 		GroupByLabel: "Short description",
 		Bucket:       "value",
 		TotalRecords: 4,
-		SummaryValue: 4,
+		SummaryValue: "4",
 		Rows: []records.ReportRow{
-			{Key: "=cmd|' /C calc'!A0", Label: "=cmd|' /C calc'!A0", Count: 1, Value: 1, Share: 25},
-			{Key: "+SUM(A1:A2)", Label: "+SUM(A1:A2)", Count: 1, Value: 1, Share: 25},
-			{Key: "@evil", Label: "@evil", Count: 1, Value: 1, Share: 25},
-			{Key: "", Label: "", Count: 1, Value: 1, Share: 25},
+			{Key: "=cmd|' /C calc'!A0", Label: "=cmd|' /C calc'!A0", Count: 1, Value: "1", Share: 25},
+			{Key: "+SUM(A1:A2)", Label: "+SUM(A1:A2)", Count: 1, Value: "1", Share: 25},
+			{Key: "@evil", Label: "@evil", Count: 1, Value: "1", Share: 25},
+			{Key: "", Label: "", Count: 1, Value: "1", Share: 25},
 		},
 	}
 	data, err := ExportCSV(res)
@@ -51,7 +51,7 @@ func TestExportCSVPercentAndAge(t *testing.T) {
 		Aggregate:    "percent",
 		TotalRecords: 10,
 		TotalMatched: 9,
-		SummaryValue: 90,
+		SummaryValue: "90",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -69,8 +69,8 @@ func TestExportCSVPercentAndAge(t *testing.T) {
 		Bucket:       "age",
 		TotalRecords: 3,
 		Rows: []records.ReportRow{
-			{Key: "lt_24h", Label: "lt_24h", Count: 2, Value: 2, Share: 66.7},
-			{Key: "gt_30d", Label: "gt_30d", Count: 1, Value: 1, Share: 33.3},
+			{Key: "lt_24h", Label: "lt_24h", Count: 2, Value: "2", Share: 66.7},
+			{Key: "gt_30d", Label: "gt_30d", Count: 1, Value: "1", Share: 33.3},
 		},
 	})
 	if err != nil {
