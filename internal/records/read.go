@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -59,7 +60,7 @@ func (b *builder) outputs(v view) ([]output, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		if ok && !col.hidden {
 			all = append(all, output{name, col})
 		}
 		if len(all) > maxColumns {
@@ -74,7 +75,7 @@ func (b *builder) selecting(all []output, v view) string {
 	for _, o := range all {
 		columns = append(columns, o.value())
 		if v.display {
-			columns = append(columns, o.display())
+			columns = append(columns, b.display(o.column))
 		}
 	}
 	return "SELECT " + strings.Join(columns, ", ")
@@ -152,13 +153,16 @@ func writeJSON(w io.Writer, v any) error {
 }
 
 // one writes the answer with a single record, or errNoRecord.
-func one(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, v view, out *bufio.Writer) error {
-	b := newBuilder(c, t)
+func one(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, v view, out *bufio.Writer) error {
+	b := newBuilder(c, t, p)
 	all, err := b.outputs(v)
 	if err != nil {
 		return err
 	}
-	sql := b.selecting(all, v) + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid"
+	sql := b.selecting(all, v) + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND " + b.permit(t, "a", tables.Read)
+	if b.err != nil {
+		return b.err
+	}
 	rows, err := tx.Query(ctx, sql, b.args...)
 	if err != nil {
 		return err

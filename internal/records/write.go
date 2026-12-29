@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -45,9 +46,9 @@ func (s set) sql(placeholder string) string {
 // read checks the fields that a request sends. As documented for reading, it
 // leaves out what isn't a field. Programs also send standard fields back, and
 // those only the server changes.
-func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool, u auth.User) (change, error) {
+func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool, p access.Person) (change, error) {
 	var ch change
-	wrong := map[string]string{}
+	wrong, forbidden := map[string]string{}, map[string]string{}
 	for _, f := range t.All() {
 		sent, ok := body[f.Name]
 		if !ok && !isNew {
@@ -69,9 +70,15 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 				}
 				value = now.UTC().Format(time.RFC3339)
 			case value == tables.DefaultMe && f.Type == tables.Reference:
-				value = u.ID
+				value = p.ID
 			}
 			ch.sets = append(ch.sets, set{f, &value})
+			continue
+		}
+		// A change tells whether the value was different. So it must not get that far
+		// if the person can't read the field.
+		if ok && !p.Field(f, tables.Write) && (isNew && s != "" || f.Type == tables.Journal && s != "" || !isNew && !p.Field(f, tables.Read)) {
+			forbidden[f.Name] = cantChange
 			continue
 		}
 		if s == "" && isNew && f.Name == "number" {
@@ -98,7 +105,7 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 		if shown {
 			var message string
 			var err error
-			if s, message, err = stored(ctx, tx, c, f, s); err != nil {
+			if s, message, err = stored(ctx, tx, c, f, s, p); err != nil {
 				return ch, err
 			}
 			if message != "" {
@@ -128,10 +135,68 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 			ch.sets = append(ch.sets, set{f, &value})
 		}
 	}
+	if len(forbidden) > 0 {
+		return ch, forbid(forbidden)
+	}
 	if len(wrong) > 0 {
 		return ch, httpapi.Invalid(wrong)
 	}
 	return ch, nil
+}
+
+const cantChange = "You can't change this field."
+
+func forbid(fields map[string]string) error {
+	return &httpapi.Error{Status: http.StatusForbidden, Message: "You can't change some of the fields.", Fields: fields}
+}
+
+// allowed says whether the person may do action with the record as it is now.
+func allowed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, action string) (yes bool, err error) {
+	if p.Everything() {
+		return true, nil
+	}
+	b := newBuilder(c, t, p)
+	sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND " + b.permit(t, "a", action) + ")"
+	if b.err != nil {
+		return false, b.err
+	}
+	err = tx.QueryRow(ctx, sql, b.args...).Scan(&yes)
+	return yes, err
+}
+
+// may returns an error unless the person may do action with the record. Someone
+// who can't read it doesn't get to know that it exists.
+func may(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person, action string) error {
+	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Read); err != nil || !yes {
+		return errors.Join(err, map[bool]error{true: errNoRecord}[err == nil])
+	}
+	yes, err := allowed(ctx, tx, c, t, id, p, action)
+	if err == nil && !yes {
+		return httpapi.Fail(http.StatusForbidden, "You can't do this with this record.")
+	}
+	return err
+}
+
+// reachable refuses references to records that the person can't read, with the
+// same answer as for records that don't exist.
+func reachable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ch change, p access.Person) error {
+	me, _ := recordID(p.ID)
+	for _, s := range ch.sets {
+		if s.field.Type != tables.Reference || s.value == nil {
+			continue
+		}
+		if id, _ := recordID(*s.value); id == me {
+			continue // everyone knows themselves
+		}
+		yes, err := allowed(ctx, tx, c, c.Table(s.field.Table), *s.value, p, tables.Read)
+		if err != nil {
+			return err
+		}
+		if !yes {
+			return httpapi.Invalid(map[string]string{s.field.Name: "There is no such record."})
+		}
+	}
+	return nil
 }
 
 // nextNumber counts on for the nearest table that has numbers. It is empty if
@@ -154,7 +219,7 @@ func inactive(f *tables.Field, value string) bool {
 }
 
 // stored finds the value behind what people see.
-func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, s string) (value, wrong string, err error) {
+func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, s string, p access.Person) (value, wrong string, err error) {
 	switch f.Type {
 	case tables.Choice:
 		for _, o := range f.Choices {
@@ -167,7 +232,12 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 			return s, "", nil
 		}
 		target := c.Table(f.Table)
-		rows, err := tx.Query(ctx, "SELECT replace(d.id::text, '-', '') FROM "+source(target, "d")+" WHERE "+title(target, "d")+" = $1 LIMIT 2", s)
+		b := newBuilder(c, target, p)
+		sql := "SELECT replace(a.id::text, '-', '')" + b.from() + " WHERE " + b.title(target, "a") + " = " + b.arg(s) + " AND " + b.permit(target, "a", tables.Read) + " LIMIT 2"
+		if b.err != nil {
+			return "", "", b.err
+		}
+		rows, err := tx.Query(ctx, sql, b.args...)
 		if err != nil {
 			return "", "", err
 		}
@@ -186,8 +256,12 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 }
 
 // insert adds a record and returns its ID.
-func insert(ctx context.Context, tx pgx.Tx, t *tables.Table, ch change, who string) (string, error) {
+func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
+	if err := reachable(ctx, tx, c, ch, p); err != nil {
+		return "", err
+	}
 	var id string
+	who := p.Email
 	for i, level := range t.Chain() {
 		columns := []string{"class", "created_at", "updated_at", "created_by", "updated_by"}
 		values := []string{"$1", "date_trunc('second', now())", "date_trunc('second', now())", "$2", "$2"}
@@ -205,6 +279,10 @@ func insert(ctx context.Context, tx pgx.Tx, t *tables.Table, ch change, who stri
 		if err != nil {
 			return "", explain(err, level)
 		}
+	}
+	// The conditions of a rule are about the record as it would be.
+	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
+		return "", errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
 	}
 	return id, write(ctx, tx, id, ch.entries, who)
 }
@@ -236,11 +314,15 @@ const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 
 // update changes a record. If nothing is different, the record stays as it is,
 // with the same person and time of its last change.
-func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch change, who string) error {
+func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) error {
+	who := p.Email
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
 		return err
 	}
 	// Only now, because someone else may have changed the record until then.
+	if err := may(ctx, tx, c, t, id, p, tables.Write); err != nil {
+		return err
+	}
 	args, compare := []any{id}, []string{}
 	for _, s := range ch.sets {
 		args = append(args, s.value)
@@ -255,8 +337,13 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 	}
 	var changed change
 	for i, s := range ch.sets {
-		if !different[i] {
+		// If the person can't read the field, a record that stays as it is would
+		// tell them that they guessed its value.
+		if !different[i] && p.Field(s.field, tables.Read) {
 			continue
+		}
+		if !p.Field(s.field, tables.Write) {
+			return forbid(map[string]string{s.field.Name: cantChange})
 		}
 		if s.value != nil && inactive(s.field, *s.value) {
 			return httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
@@ -265,6 +352,9 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 	}
 	if len(changed.sets) == 0 && len(ch.entries) == 0 {
 		return nil
+	}
+	if err := reachable(ctx, tx, c, changed, p); err != nil {
+		return err
 	}
 	for i, level := range t.Chain() {
 		args, sets := []any{id}, []string{}
@@ -284,6 +374,12 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 		}
 	}
 	for _, s := range changed.sets {
+		if s.field.Name == "name" && s.field.Owner().Name == "sys_user_role" {
+			// The rules that every server keeps in memory name the role.
+			if _, err := tx.Exec(ctx, "UPDATE tables_revision SET revision = revision + 1"); err != nil {
+				return err
+			}
+		}
 		if s.field.Name == "active" && s.field.Owner().Name == "sys_user" && *s.value == "false" {
 			// For good: the person signs in anew if the account becomes active again.
 			if err := auth.SignOut(ctx, tx, id); err != nil {
@@ -306,8 +402,12 @@ func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string)
 
 // remove deletes a record. The fields that point to it become empty, which
 // changes those records too.
-func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, who string) error {
+func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person) error {
+	who := p.Email
 	if err := lock(ctx, tx, t, id, "UPDATE"); err != nil {
+		return err
+	}
+	if err := may(ctx, tx, c, t, id, p, tables.Delete); err != nil {
 		return err
 	}
 	top := t.Chain()[0]
@@ -332,6 +432,12 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			if f.Type != tables.Reference || c.Table(f.Table).Chain()[0] != top {
 				continue
 			}
+			if f.Joins() {
+				if _, err := tx.Exec(ctx, "DELETE FROM "+other.SQL()+" WHERE "+f.Column()+" = $1::uuid", id); err != nil {
+					return err
+				}
+				continue
+			}
 			ids, err := empty(ctx, tx, f, id)
 			if err != nil {
 				return err
@@ -353,6 +459,10 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	}
 	// The tables that extend the topmost one follow by themselves.
 	if _, err := tx.Exec(ctx, "DELETE FROM "+top.SQL()+" WHERE id = $1::uuid", id); err != nil {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.ConstraintName == "access_rules_role_id_fkey" {
+			return httpapi.Fail(http.StatusConflict, "Access rules still name this role. Change them first.")
+		}
 		return err
 	}
 	_, err := tx.Exec(ctx, "DELETE FROM journal_entries WHERE record_id = $1::uuid", id)
@@ -405,6 +515,8 @@ func explain(err error, t *tables.Table) error {
 		}
 	}
 	switch pg.Code {
+	case "23505":
+		return httpapi.Fail(http.StatusConflict, "There is already a record like this.")
 	case "22003": // only after rounding up
 		return httpapi.Fail(http.StatusBadRequest, "A number has too many digits.")
 	}

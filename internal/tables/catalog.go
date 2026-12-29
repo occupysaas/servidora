@@ -40,9 +40,12 @@ type Table struct {
 	Prefix string `json:"numberPrefix,omitempty"`
 	// Fields are the table's own. All has the others too.
 	Fields []Field `json:"fields"`
+	// Rules say who may do what, besides administrators.
+	Rules []Rule `json:"-"`
 
 	parent  *Table
 	storage string
+	link    bool
 }
 
 // Field is one field of a table.
@@ -177,6 +180,8 @@ func (c *Catalog) Table(name string) *Table { return c.byName[name] }
 // Service reads and changes tables.
 type Service struct {
 	DB *pgxpool.Pool
+	// CheckCondition says what is wrong with the condition of a rule for t.
+	CheckCondition func(c *Catalog, t *Table, condition string) error
 
 	mu    sync.Mutex // held while the catalog is read, so that only one request does
 	known *Catalog
@@ -212,7 +217,7 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err := tx.QueryRow(ctx, "SELECT revision FROM tables_revision").Scan(&c.revision); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0) FROM tables ORDER BY name COLLATE "C"`)
+	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0), link FROM tables ORDER BY name COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +225,7 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	c.Tables, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Table, error) {
 		t := &Table{Fields: []Field{}}
 		var parent int
-		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent)
+		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent, &t.link)
 		parents[t] = parent
 		return t, err
 	})
@@ -263,5 +268,8 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 		byID[table].Fields = append(byID[table].Fields, f)
 		return nil
 	})
-	return c, err
+	if err != nil {
+		return nil, err
+	}
+	return c, readRules(ctx, tx, byID)
 }

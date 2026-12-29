@@ -18,6 +18,8 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	mux.HandleFunc("POST "+auth.Path+"/tables", a.RequireAdministrator(s.create))
 	mux.HandleFunc("GET "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.get))
 	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.relabel))
+	mux.HandleFunc("GET "+auth.Path+"/tables/{table}/rules", a.RequireAdministrator(s.rules))
+	mux.HandleFunc("PUT "+auth.Path+"/tables/{table}/rules", a.RequireAdministrator(s.setRules))
 	mux.HandleFunc("POST "+auth.Path+"/tables/{table}/fields", a.RequireAdministrator(s.addField))
 	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}/fields/{field}", a.RequireAdministrator(s.changeField))
 }
@@ -115,6 +117,47 @@ func (s *Service) changeField(w http.ResponseWriter, r *http.Request, _ auth.Use
 		return err
 	}
 	return answer(w, http.StatusOK)(s.ChangeField(r.Context(), r.PathValue("table"), r.PathValue("field"), in))
+}
+
+type ruleList struct {
+	Rules []Rule `json:"rules"`
+}
+
+func sendRules(w http.ResponseWriter, t *Table) {
+	list := ruleList{t.Rules}
+	if list.Rules == nil {
+		list.Rules = []Rule{}
+	}
+	httpapi.JSON(w, http.StatusOK, list)
+}
+
+func (s *Service) rules(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	c, err := s.Load(r.Context())
+	if err != nil {
+		return err
+	}
+	t := c.Table(r.PathValue("table"))
+	if t == nil {
+		return errNoTable
+	}
+	sendRules(w, t)
+	return nil
+}
+
+func (s *Service) setRules(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	in, err := httpapi.Read[ruleList](w, r)
+	if err != nil {
+		return err
+	}
+	if in.Rules == nil {
+		return httpapi.Invalid(map[string]string{"rules": "Send all rules of the table, or an empty list."})
+	}
+	t, err := s.SetRules(r.Context(), r.PathValue("table"), in.Rules)
+	if err != nil {
+		return err
+	}
+	sendRules(w, t)
+	return nil
 }
 
 // answer sends the table as it is after a change.

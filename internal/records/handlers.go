@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -42,7 +43,7 @@ func (s *Service) Routes(site *http.ServeMux) {
 	mux.HandleFunc("PUT "+tablePath+"{table}/{id}", s.handle(s.change))
 	mux.HandleFunc("PATCH "+tablePath+"{table}/{id}", s.handle(s.change))
 	mux.HandleFunc("DELETE "+tablePath+"{table}/{id}", s.handle(s.delete))
-	wrongMethod := s.handle(func(http.ResponseWriter, *http.Request, auth.User) error {
+	wrongMethod := s.handle(func(http.ResponseWriter, *http.Request, access.Person) error {
 		return httpapi.Fail(http.StatusMethodNotAllowed, "This address doesn't support the method.")
 	})
 	mux.HandleFunc(tablePath+"{table}", wrongMethod)
@@ -79,17 +80,18 @@ type asked struct {
 	first bool // version 1, which answers 404 if a list is empty
 }
 
-// handle checks who asks, and answers with errors in the documented form. Until
-// roles come with roadmap item T4, only administrators can use records.
-func (s *Service) handle(h func(http.ResponseWriter, *http.Request, auth.User) error) http.HandlerFunc {
+// handle checks who asks, and answers with errors in the documented form. What
+// the person may do depends on the records, so h has to ask for that.
+func (s *Service) handle(h func(http.ResponseWriter, *http.Request, access.Person) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := func() error {
 			user, err := s.Auth.Identify(w, r)
 			if err != nil {
 				return err
 			}
-			if !user.Administrator {
-				return httpapi.Fail(http.StatusForbidden, "Only administrators can do this.")
+			person, err := access.Load(r.Context(), s.Tables.DB, user)
+			if err != nil {
+				return err
 			}
 			if a := r.Header.Get("Accept"); a != "" && !strings.Contains(a, "application/json") && !strings.Contains(a, "*/*") && !strings.Contains(a, "application/*") {
 				return httpapi.Fail(http.StatusNotAcceptable, "Servidora answers with application/json only.")
@@ -98,7 +100,7 @@ func (s *Service) handle(h func(http.ResponseWriter, *http.Request, auth.User) e
 				// Go would leave out the wrong part, and maybe a condition with it.
 				return httpapi.Fail(http.StatusBadRequest, "The parameters in the address are not valid.")
 			}
-			return h(w, r, user)
+			return h(w, r, person)
 		}()
 		if err != nil {
 			refuse(w, r, err)
@@ -166,7 +168,7 @@ func number(q url.Values, name string, otherwise, most int) (int, error) {
 	return n, nil
 }
 
-func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	ctx := r.Context()
 	c, t, err := s.table(r)
 	if err != nil {
@@ -204,11 +206,19 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) erro
 		}
 	}
 
-	b := newBuilder(c, t)
+	b := newBuilder(c, t, p)
+	permit := b.permit(t, "a", tables.Read)
+	if permit == "FALSE" {
+		return httpapi.Fail(http.StatusForbidden, "You can't read this table.")
+	}
 	where, err := b.where(q)
 	if err != nil {
 		return err
 	}
+	if where == "" {
+		where = "TRUE"
+	}
+	where = " WHERE " + permit + " AND (" + where + ")"
 	filtered, filterArgs := b.from()+where, slices.Clone(b.args)
 	order, err := b.order(q)
 	if err != nil {
@@ -222,6 +232,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) erro
 		return err
 	}
 	sql := page + b.selecting(all, v) + b.from() + " WHERE a.id IN (SELECT id FROM page)" + order
+	if b.err != nil {
+		return b.err
+	}
 
 	started := false
 	err = pgx.BeginTxFunc(ctx, s.Tables.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -322,7 +335,7 @@ func (s *Service) links(r *http.Request, params url.Values, offset, limit, total
 	return strings.Join(all, ",")
 }
 
-func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	c, t, err := s.table(r)
 	if err != nil {
 		return err
@@ -337,7 +350,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.User) error
 	}
 	var body bytes.Buffer
 	err = pgx.BeginTxFunc(r.Context(), s.Tables.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		return into(&body, func(out *bufio.Writer) error { return one(r.Context(), tx, c, t, id, v, out) })
+		return into(&body, func(out *bufio.Writer) error { return one(r.Context(), tx, c, t, id, p, v, out) })
 	})
 	if err != nil {
 		return err
@@ -386,20 +399,20 @@ func fields(w http.ResponseWriter, r *http.Request) (map[string]any, error) {
 	return object, nil
 }
 
-func (s *Service) create(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	return s.save(w, r, u, "")
+func (s *Service) create(w http.ResponseWriter, r *http.Request, p access.Person) error {
+	return s.save(w, r, p, "")
 }
 
-func (s *Service) change(w http.ResponseWriter, r *http.Request, u auth.User) error {
+func (s *Service) change(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	id, ok := recordID(r.PathValue("id"))
 	if !ok {
 		return errNoRecord
 	}
-	return s.save(w, r, u, id)
+	return s.save(w, r, p, id)
 }
 
 // save adds a record if id is empty, and changes that one otherwise.
-func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id string) error {
+func (s *Service) save(w http.ResponseWriter, r *http.Request, p access.Person, id string) error {
 	ctx := r.Context()
 	v, err := s.view(r)
 	if err != nil {
@@ -415,23 +428,33 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id s
 		return err
 	}
 	isNew := id == ""
+	if all, some, _ := p.Records(t, tables.Create); isNew && !all && len(some) == 0 {
+		return httpapi.Fail(http.StatusForbidden, "You can't create records in this table.")
+	}
 	quiet := r.Header.Get("X-No-Response-Body") == "true"
 	var body bytes.Buffer
 	err = writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 		body.Reset()
-		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew, u)
+		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew, p)
 		if err != nil {
 			return err
 		}
 		if isNew {
-			id, err = insert(ctx, tx, t, ch, u.Email) // a new one for each try
+			id, err = insert(ctx, tx, c, t, ch, p) // a new one for each try
 		} else {
-			err = update(ctx, tx, t, id, ch, u.Email)
+			err = update(ctx, tx, c, t, id, ch, p)
 		}
 		if err != nil || quiet {
 			return err
 		}
-		return into(&body, func(out *bufio.Writer) error { return one(ctx, tx, c, t, id, v, out) })
+		err = into(&body, func(out *bufio.Writer) error { return one(ctx, tx, c, t, id, p, v, out) })
+		if errors.Is(err, errNoRecord) {
+			// The person may write the record but not read it, or not any more.
+			body.Reset()
+			body.WriteString(`{"result":{"sys_id":"` + id + "\"}}\n")
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		return err
@@ -451,7 +474,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id s
 	return nil
 }
 
-func (s *Service) delete(w http.ResponseWriter, r *http.Request, u auth.User) error {
+func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	c, t, err := s.table(r)
 	if err != nil {
 		return err
@@ -460,7 +483,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, u auth.User) er
 	if !ok {
 		return errNoRecord
 	}
-	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, u.Email) }); err != nil {
+	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

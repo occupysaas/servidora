@@ -32,6 +32,8 @@ type sorting struct {
 type query struct {
 	groups [][][]condition
 	order  []sorting
+	// skipped are parts that aren't conditions.
+	skipped int
 }
 
 // operators has longer ones before those that they start with.
@@ -69,6 +71,9 @@ func parse(encoded string) (query, error) {
 		term, or := strings.CutPrefix(term, "OR")
 		name := fieldName.FindString(term)
 		if name == "" {
+			if term != "" && term != "EQ" {
+				q.skipped++
+			}
 			continue // nothing, or not a condition
 		}
 		c := condition{field: name}
