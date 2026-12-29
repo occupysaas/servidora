@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 )
 
@@ -43,8 +45,9 @@ var (
 	validPrefix = regexp.MustCompile(`^[A-Z]{1,10}$`)
 )
 
-// Create adds a table with its first fields, and returns it.
-func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
+// Create adds a table with its first fields, and returns it. Like the other
+// changes, it goes into the administration log with who made it.
+func (s *Service) Create(ctx context.Context, by string, t Table) (*Table, error) {
 	t.Label = strings.TrimSpace(t.Label)
 	wrong := map[string]string{}
 	checkName(wrong, t.Name)
@@ -101,6 +104,13 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 				return within(err, fmt.Sprintf("fields.%d.", i))
 			}
 		}
+		names := []string{}
+		for _, f := range made.Fields {
+			names = append(names, f.Name)
+		}
+		if err := history.Log(ctx, tx, by, history.TableCreated, t.Name, "", map[string]any{"label": t.Label, "extends": t.Extends, "fields": names}); err != nil {
+			return err
+		}
 		if t.Prefix == "" {
 			return nil
 		}
@@ -112,31 +122,58 @@ func (s *Service) Create(ctx context.Context, t Table) (*Table, error) {
 	})
 }
 
-// Relabel gives a table another label.
-func (s *Service) Relabel(ctx context.Context, table, label string) (*Table, error) {
-	label = strings.TrimSpace(label)
-	wrong := map[string]string{}
-	if checkLabel(wrong, label); len(wrong) > 0 {
-		return nil, httpapi.Invalid(wrong)
-	}
+// TableChange is what can change about a table. Nil leaves a part as it is.
+type TableChange struct {
+	Label  *string `json:"label"`
+	Hidden *bool   `json:"hidden"`
+}
+
+// ChangeTable changes a table itself. Its name stays, because programs rely on it.
+func (s *Service) ChangeTable(ctx context.Context, by, table string, change TableChange) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
 		}
-		_, err := tx.Exec(ctx, "UPDATE tables SET label = $2 WHERE id = $1", t.ID, label)
-		return err
+		label, hidden := t.Label, t.Hidden
+		if change.Label != nil {
+			label = strings.TrimSpace(*change.Label)
+			wrong := map[string]string{}
+			if checkLabel(wrong, label); len(wrong) > 0 {
+				return httpapi.Invalid(wrong)
+			}
+		}
+		if change.Hidden != nil {
+			hidden = *change.Hidden
+		}
+		old, now := map[string]any{}, map[string]any{}
+		if label != t.Label {
+			old["label"], now["label"] = t.Label, label
+		}
+		if hidden != t.Hidden {
+			old["hidden"], now["hidden"] = t.Hidden, hidden
+		}
+		if len(now) == 0 {
+			return nil
+		}
+		if _, err := tx.Exec(ctx, "UPDATE tables SET label = $2, hidden = $3 WHERE id = $1", t.ID, label, hidden); err != nil {
+			return err
+		}
+		return history.Log(ctx, tx, by, history.TableChanged, table, "", map[string]any{"old": old, "new": now})
 	})
 }
 
 // AddField adds a field to a table that may have records already.
-func (s *Service) AddField(ctx context.Context, table string, f Field) (*Table, error) {
+func (s *Service) AddField(ctx context.Context, by, table string, f Field) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
 			return errNoTable
 		}
-		return addField(ctx, tx, c, t, f)
+		if err := addField(ctx, tx, c, t, f); err != nil {
+			return err
+		}
+		return history.Log(ctx, tx, by, history.FieldAdded, table, "", map[string]any{"field": f.Name, "new": t.Fields[len(t.Fields)-1]})
 	})
 }
 
@@ -144,13 +181,14 @@ func (s *Service) AddField(ctx context.Context, table string, f Field) (*Table, 
 type FieldChange struct {
 	Label     *string   `json:"label"`
 	Mandatory *bool     `json:"mandatory"`
+	Hidden    *bool     `json:"hidden"`
 	MaxLength *int      `json:"maxLength"`
 	Choices   *[]Option `json:"choices"`
 }
 
 // ChangeField changes a field. Its name and type stay, because programs and
 // records rely on them.
-func (s *Service) ChangeField(ctx context.Context, table, field string, change FieldChange) (*Table, error) {
+func (s *Service) ChangeField(ctx context.Context, by, table, field string, change FieldChange) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
@@ -172,11 +210,18 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 			f.Mandatory = *change.Mandatory
 			checkMandatory(wrong, f)
 		}
+		if change.Hidden != nil {
+			f.Hidden = *change.Hidden
+		}
+		if f.Hidden && f.Mandatory {
+			wrong["hidden"] = "A field that needs a value can't be hidden."
+		}
 		if change.MaxLength != nil {
 			f.MaxLength = *change.MaxLength
 			switch {
 			case f.Type != Text:
 				wrong["maxLength"] = "Only text has a length."
+			case f.MaxLength == old.MaxLength:
 			case t.storage == "public.users" && old.storage != "":
 				wrong["maxLength"] = "This length can't change."
 			case f.MaxLength < old.MaxLength:
@@ -200,10 +245,11 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 				}
 			}
 		}
+		checkChoosable(wrong, f)
 		if len(wrong) > 0 {
 			return httpapi.Invalid(wrong)
 		}
-		if _, err := tx.Exec(ctx, "UPDATE fields SET label = $2, mandatory = $3, max_length = nullif($4, 0) WHERE id = $1", f.ID, f.Label, f.Mandatory, f.MaxLength); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE fields SET label = $2, mandatory = $3, max_length = nullif($4, 0), hidden = $5 WHERE id = $1", f.ID, f.Label, f.Mandatory, f.MaxLength, f.Hidden); err != nil {
 			return err
 		}
 		if f.MaxLength > old.MaxLength {
@@ -213,9 +259,14 @@ func (s *Service) ChangeField(ctx context.Context, table, field string, change F
 			}
 		}
 		if change.Choices != nil {
-			return saveChoices(ctx, tx, c, old, f)
+			if err := saveChoices(ctx, tx, c, old, f); err != nil {
+				return err
+			}
 		}
-		return nil
+		if reflect.DeepEqual(*old, f) {
+			return nil
+		}
+		return history.Log(ctx, tx, by, history.FieldChanged, table, "", map[string]any{"field": f.Name, "old": *old, "new": f})
 	})
 }
 
@@ -306,7 +357,7 @@ func changeOnce(ctx context.Context, conn *pgxpool.Conn, do func(*edit, *Catalog
 
 func addField(ctx context.Context, tx *edit, c *Catalog, t *Table, f Field) error {
 	f.Label = strings.TrimSpace(f.Label)
-	f.Default, f.owner = "", t
+	f.Default, f.Hidden, f.owner = "", false, t
 	column, err := checkField(c, t, &f)
 	if err != nil {
 		return err
@@ -396,6 +447,7 @@ func checkField(c *Catalog, t *Table, f *Field) (string, error) {
 		column = "boolean NOT NULL DEFAULT false"
 	case Choice:
 		f.Choices = checkChoices(wrong, f.Choices)
+		checkChoosable(wrong, *f)
 		column = fmt.Sprintf("varchar(%d)", maxValue)
 	case Reference:
 		target := c.Table(f.Table)
@@ -445,6 +497,13 @@ func checkLabel(wrong map[string]string, label string) {
 func checkMandatory(wrong map[string]string, f Field) {
 	if f.Mandatory && f.Type == YesNo {
 		wrong["mandatory"] = "A yes or no field always has a value."
+	}
+}
+
+// checkChoosable keeps a field from needing a value that nobody can choose.
+func checkChoosable(wrong map[string]string, f Field) {
+	if f.Mandatory && f.Type == Choice && wrong["choices"] == "" && !slices.ContainsFunc(f.Choices, func(o Option) bool { return o.Active }) {
+		wrong["choices"] = "A field that needs a value needs an active choice."
 	}
 }
 

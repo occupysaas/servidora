@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -93,12 +94,7 @@ func plain(s string) (string, bool) {
 }
 
 func hasChoice(f *tables.Field, value string) bool {
-	for _, o := range f.Choices {
-		if o.Value == value {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(f.Choices, func(o tables.Option) bool { return o.Value == value })
 }
 
 // check reads a value that isn't empty for a field, and returns it the way the
@@ -140,7 +136,7 @@ func check(f *tables.Field, s string) (value, wrong string) {
 		}
 		return strconv.FormatBool(yes), ""
 	case tables.Choice:
-		if !hasChoice(f, s) {
+		if !f.Possible(s) {
 			return "", "This isn't one of the choices."
 		}
 	case tables.Reference:

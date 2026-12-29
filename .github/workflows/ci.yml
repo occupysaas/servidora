@@ -124,6 +124,31 @@ jobs:
       - name: Build the image and try compose.yaml
         run: ./scripts/smoke-compose.sh
 
+  clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres: *postgres
+    env:
+      SERVIDORA_TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install unmodified MIT clients
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clients-venv"
+          "$RUNNER_TEMP/clients-venv/bin/pip" install --no-cache-dir -r compat/clients/requirements.txt
+      - name: Run unmodified PySNC and pysnow against Servidora
+        env:
+          PYTEST: ${{ runner.temp }}/clients-venv/bin/pytest
+        run: go run ./compat/clients/cmd/runclients
+
   upgrade:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -140,7 +165,7 @@ jobs:
         run: go run ./cmd/release smoke-upgrade -from all
 
   gate:
-    needs: [go, web, browser, image, upgrade]
+    needs: [go, web, browser, image, clients, upgrade]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 15

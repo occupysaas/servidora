@@ -559,14 +559,14 @@ func runSingleUpgrade(from, repo string, port int) (retErr error) {
 		return err
 	}
 
-	fmt.Println("==> Verifying API snapshot matches identically after upgrade")
+	fmt.Println("==> Verifying that everything in the API snapshot is still there after the upgrade")
 	after, err := captureSnapshot(site, adminClient, userClient)
 	if err != nil {
 		return fmt.Errorf("snapshot after: %w", err)
 	}
 	for name, want := range before {
-		if !reflect.DeepEqual(want, after[name]) {
-			return fmt.Errorf("snapshot %q differed after upgrade", name)
+		if at := lost(want, after[name]); at != "" {
+			return fmt.Errorf("snapshot %q differed after upgrade at %s", name, at)
 		}
 	}
 
@@ -647,6 +647,44 @@ func runSingleUpgrade(from, repo string, port int) (retErr error) {
 
 	fmt.Printf("==> Upgrade and backup verification passed (%s -> candidate)\n", from)
 	return nil
+}
+
+// lost says where something of before is missing or different in after. A newer
+// version can bring more tables, fields and choices, so what is new is fine.
+func lost(before, after any) string {
+	switch b := before.(type) {
+	case map[string]any:
+		a, ok := after.(map[string]any)
+		if !ok {
+			return "/"
+		}
+		for key, value := range b {
+			if at := lost(value, a[key]); at != "" {
+				return "/" + key + at
+			}
+		}
+		return ""
+	case []any:
+		a, ok := after.([]any)
+		if !ok {
+			return "/"
+		}
+		next := 0 // the order stays
+		for i, value := range b {
+			for next < len(a) && lost(value, a[next]) != "" {
+				next++
+			}
+			if next == len(a) {
+				return fmt.Sprintf("/%d", i)
+			}
+			next++
+		}
+		return ""
+	}
+	if !reflect.DeepEqual(before, after) {
+		return "/"
+	}
+	return ""
 }
 
 func captureSnapshot(site string, admin, user *http.Client) (map[string]any, error) {

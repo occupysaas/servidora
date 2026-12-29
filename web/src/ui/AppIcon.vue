@@ -12,7 +12,10 @@ const paths = {
   plus: 'M12 5v14M5 12h14',
   check: 'M4 13l5 5L20 6',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  up: 'M12 20V5M6 11l6-6 6 6',
+  down: 'M12 4v15M6 13l6 6 6-6',
   arrow: 'M4 12h16M14 6l6 6-6 6',
+  columns: 'M4 5h16v14H4zM10 5v14M15 5v14',
   search: 'M10 4a6 6 0 1 0 0 12a6 6 0 1 0 0-12M15 15l5 5',
 }
 export type IconName = keyof typeof paths

@@ -8,27 +8,43 @@ export interface User {
   administrator: boolean
 }
 
+export interface Problem {
+  message: string
+  /** What is wrong with each field, by name. */
+  fields?: Record<string, string>
+}
+
 export interface Reply<T> {
   /** 0 if the server couldn't be reached. */
   status: number
   ok: boolean
   data?: T
+  /** How many there are in all, for a page of records. */
+  total?: number
+  error?: Problem
 }
 
 let refused: () => void = () => {}
 /** Calls back when the server refuses a request because nobody is signed in. */
 export const onRefused = (then: () => void) => (refused = then)
 
-export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<Reply<T>> {
+/** `path` is one of our own API, or a whole path that starts with /api/. */
+export async function call<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, body?: unknown, signal?: AbortSignal): Promise<Reply<T>> {
   try {
-    const response = await fetch(base + path, {
+    const response = await fetch(path.startsWith('/api/') ? path : base + path, {
       method,
+      signal,
       headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     })
-    if (response.status === 401 && path !== '/session') refused()
-    const data = response.ok && response.status !== 204 ? ((await response.json()) as T) : undefined
-    return { status: response.status, ok: response.ok, data }
+    const { status, ok } = response
+    if (status === 401 && path !== '/session') refused()
+    if (!ok) {
+      const answer = (await response.json().catch(() => undefined)) as { error?: Problem } | undefined
+      return { status, ok, error: answer?.error }
+    }
+    const count = response.headers.get('X-Total-Count')
+    return { status, ok, data: status === 204 ? undefined : ((await response.json()) as T), total: count === null ? undefined : Number(count) }
   } catch {
     return { status: 0, ok: false }
   }

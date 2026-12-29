@@ -19,8 +19,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      actions: read # to read the environment
       contents: read
     steps:
+      # GitHub makes a missing environment by itself, without any protection. The
+      # release would then be published without asking anyone.
+      - name: Somebody has to approve the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            --jq '[.protection_rules[] | select(.type == "required_reviewers") | .reviewers[]] | length') || reviewers=0
+          [ "$reviewers" -gt 0 ] 2>/dev/null ||
+            { echo "::error::The environment production needs a required reviewer. See RELEASING.md."; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

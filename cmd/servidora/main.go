@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/server"
@@ -184,8 +185,8 @@ func run(ctx context.Context, ready func(address string)) error {
 	if unencrypted(site) {
 		slog.Warn("SERVIDORA_URL has no HTTPS, so others on the way can read passwords")
 	}
-	// Nothing sends email yet. Wrong settings should still show at the start.
-	if _, err = sender(site); err != nil {
+	emails, err := sender(site)
+	if err != nil {
 		return err
 	}
 	oidc, err := provider()
@@ -210,7 +211,7 @@ func run(ctx context.Context, ready func(address string)) error {
 		return err
 	}
 	defer db.Close()
-	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks})
+	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, Email: emails != nil})
 	if err != nil {
 		return err
 	}
@@ -232,6 +233,9 @@ func run(ctx context.Context, ready func(address string)) error {
 			}
 		}
 	})
+	if emails != nil {
+		work.Go(func() { approvals.Deliver(working, db, emails, site) })
+	}
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	address := "http://" + ln.Addr().String()
 	slog.Info("servidora is ready", "address", address, "version", version)

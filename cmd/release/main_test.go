@@ -92,3 +92,29 @@ func TestParseUpgradeVersions(t *testing.T) {
 		t.Fatalf("ParseUpgradeVersions = %#v, want [0.1.0-rc.1 0.1.0]", got)
 	}
 }
+
+func TestLost(t *testing.T) {
+	list := func(names ...string) any {
+		all := []any{}
+		for _, name := range names {
+			all = append(all, map[string]any{"name": name, "label": "Label of " + name})
+		}
+		return map[string]any{"tables": all}
+	}
+	for _, c := range []struct {
+		name          string
+		before, after any
+		fine          bool
+	}{
+		{"the same", list("a", "b"), list("a", "b"), true},
+		{"new tables", list("a", "c"), list("a", "b", "c", "d"), true},
+		{"a table is gone", list("a", "b"), list("a", "c"), false},
+		{"another order", list("a", "b"), list("b", "a"), false},
+		{"another value", map[string]any{"n": 1.0}, map[string]any{"n": 2.0}, false},
+		{"nothing left", list("a"), nil, false},
+	} {
+		if at := lost(c.before, c.after); (at == "") != c.fine {
+			t.Errorf("%s: got %q", c.name, at)
+		}
+	}
+}

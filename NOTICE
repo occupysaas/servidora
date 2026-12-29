@@ -8,6 +8,8 @@ and is used here only nominatively to describe compatibility.
 The server, sign-in, email, web shell, build and test foundation is adapted from
 Gidora (https://github.com/occupysaas/gidora), commit
 8fbdf5e2f5da44d9308af10e8fd3e19bff8441af, under the Apache License 2.0.
+The web app's tabs, autocomplete, selects, form rows and large dialog are adapted
+from its commit 8df7ac78a782f36d049aef8b6c1dd52846c052d9.
 
 The web app includes the font Glacial Indifference, under the SIL Open Font
 License 1.1: see web/src/assets/fonts/OFL.txt.

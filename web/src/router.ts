@@ -9,19 +9,29 @@ declare module 'vue-router' {
     title: string
     /** Can be opened without signing in. */
     public?: boolean
+    /** Only administrators see it in the navigation. The server checks it itself. */
+    administrator?: boolean
   }
 }
 
 /** Pages in the navigation, in order. */
 export const navigation = [
   { path: '/', meta: { title: 'nav.home' }, component: () => import('./pages/HomePage.vue') },
+  { path: '/catalog', meta: { title: 'catalog.title' }, component: () => import('./catalog/CatalogPage.vue') },
+  { path: '/requests', meta: { title: 'request.mine' }, component: () => import('./requests/RequestsPage.vue') },
+  { path: '/approvals', meta: { title: 'approval.title' }, component: () => import('./approvals/ApprovalsPage.vue') },
+  { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
+  { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
+  { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]
 
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
     ...navigation,
+    { path: '/records/:table', meta: { title: 'nav.records' }, component: () => import('./records/RecordsPage.vue') },
     { path: '/account', meta: { title: 'account.title' }, component: () => import('./pages/AccountPage.vue') },
+    { path: '/approve', meta: { title: 'approval.one', public: true }, component: () => import('./approvals/LinkPage.vue') },
     { path: '/sign-in', meta: { title: 'signIn.title', public: true }, component: SignInPage },
     { path: '/:path(.*)*', meta: { title: 'notFound.title' }, component: NotFoundPage },
   ],
