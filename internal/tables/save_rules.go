@@ -72,9 +72,9 @@ func (t *Table) AllSaveRules(isNew bool) []SaveRule {
 	return all
 }
 
-// Fills says whether a rule can give the field of a new record a value.
-func (t *Table) Fills(field string) bool {
-	return slices.ContainsFunc(t.AllSaveRules(true), func(r SaveRule) bool { return r.Field == field && r.Action != ActionRequire && r.Value != "" })
+// Fills says whether a rule can give a field a value.
+func (t *Table) Fills(field string, isNew bool) bool {
+	return slices.ContainsFunc(t.AllSaveRules(isNew), func(r SaveRule) bool { return r.Field == field && r.Action != ActionRequire && r.Value != "" })
 }
 
 // SetSaveRules replaces the save rules of a table. With was, it only does so if

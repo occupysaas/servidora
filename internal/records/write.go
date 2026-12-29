@@ -100,8 +100,11 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 		if s == "" {
 			switch {
 			case f.Type == tables.Journal && !isNew:
-			case f.Mandatory && isNew && t.Fills(f.Name):
+			case f.Mandatory && t.Fills(f.Name, isNew):
 				awaited[f.Name] = "Enter a value."
+				if !isNew {
+					ch.sets = append(ch.sets, set{f, nil})
+				}
 			case f.Mandatory:
 				wrong[f.Name] = "Enter a value."
 			case f.Type == tables.Journal || isNew:
@@ -390,6 +393,9 @@ const later = "greatest(updated_at, date_trunc('second', clock_timestamp()))"
 // were.
 func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, ch change, p access.Person) (fields []string, err error) {
 	who := p.Email
+	if ch.own && len(ch.awaited) > 0 {
+		return nil, httpapi.Invalid(ch.awaited)
+	}
 	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
 		return nil, err
 	}
