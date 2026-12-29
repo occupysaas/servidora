@@ -691,6 +691,8 @@ func explain(err error, t *tables.Table) error {
 	switch pg.Code {
 	case "23505":
 		return httpapi.Fail(http.StatusConflict, "There is already a record like this.")
+	case "23514":
+		return httpapi.Fail(http.StatusBadRequest, "These values don't go together.")
 	case "22003": // only after rounding up
 		return httpapi.Fail(http.StatusBadRequest, "A number has too many digits.")
 	}

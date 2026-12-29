@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref, watch } from 'vue'
 import SearchInput from '../ui/SearchInput.vue'
 import type { Choice } from '../ui/search'
 import { findRecords, getActions } from './api'
@@ -9,15 +9,18 @@ const props = defineProps<{ table: string; /** The name of the record that is ch
 const model = defineModel<string>({ default: '' })
 const start = ref<Choice[]>([])
 const search = findRecords(props.table)
-onMounted(async () => {
-  const value = model.value
-  if (!value) return
+// Dialogs have their fields before they open, and fill them in then.
+let chosen = ''
+watch([model, () => props.name], async ([value, name]) => {
+  if (!value || value === chosen) return
   // Without a name, the person may not be able to read the record any more.
-  start.value = [{ value, label: props.name ?? '…' }]
-  if (props.name === undefined) start.value = [{ value, label: (await getActions(props.table, value)).data?.title ?? value }]
-})
+  start.value = [{ value, label: name || '…' }]
+  if (name) return
+  const { data } = await getActions(props.table, value)
+  if (model.value === value) start.value = [{ value, label: data?.title || value }]
+}, { immediate: true })
 </script>
 
 <template>
-  <SearchInput v-model="model" :options="start" :search="search" :clearable="clearable" />
+  <SearchInput v-model="model" :options="start" :search="search" :clearable="clearable" @choose="chosen = $event.value" />
 </template>
