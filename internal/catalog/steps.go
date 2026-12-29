@@ -33,13 +33,13 @@ type Step struct {
 	GroupName string `json:"groupName,omitempty"`
 }
 
-func readSteps(ctx context.Context, tx pgx.Tx, id string) ([]Step, error) {
-	steps := []Step{}
-	err := tx.QueryRow(ctx, "SELECT steps FROM catalog_steps WHERE item_id = $1::uuid", id).Scan(&steps)
+func readSteps(ctx context.Context, tx pgx.Tx, id string) (steps []Step, revision int, err error) {
+	steps = []Step{}
+	err = tx.QueryRow(ctx, "SELECT steps, revision FROM catalog_steps WHERE item_id = $1::uuid", id).Scan(&steps, &revision)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
+		return nil, 0, err
 	}
-	return steps, nameGroups(ctx, tx, steps)
+	return steps, revision, nameGroups(ctx, tx, steps)
 }
 
 // nameGroups fills in the names of the groups, and takes out those that are gone.
@@ -75,8 +75,8 @@ func nameGroups(ctx context.Context, tx pgx.Tx, steps []Step) error {
 func (s *Service) setSteps(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	in, err := httpapi.Read[struct {
 		Steps []Step `json:"steps"`
-		// Was are the steps that someone saw before they changed them.
-		Was *[]Step `json:"was"`
+		// Revision is that of the steps that someone saw before they changed them.
+		Revision *int `json:"revision"`
 	}](w, r)
 	if err != nil {
 		return err
@@ -110,8 +110,9 @@ func (s *Service) setSteps(w http.ResponseWriter, r *http.Request, p access.Pers
 	if len(wrong) > 0 {
 		return httpapi.Invalid(wrong)
 	}
+	revision := 0
 	err = s.changeItem(r, func(tx pgx.Tx, id, name string) error {
-		old, err := readSteps(r.Context(), tx, id)
+		old, now, err := readSteps(r.Context(), tx, id)
 		if err != nil {
 			return err
 		}
@@ -124,22 +125,23 @@ func (s *Service) setSteps(w http.ResponseWriter, r *http.Request, p access.Pers
 				return httpapi.Invalid(map[string]string{fmt.Sprintf("steps.%d.group", i): "There is no such group."})
 			}
 		}
-		if in.Was != nil && !slices.EqualFunc(old, *in.Was, sameStep) {
+		if in.Revision != nil && *in.Revision != now {
 			return httpapi.Fail(http.StatusConflict, "Someone else has changed the tasks meanwhile. Open them again to see theirs.")
 		}
-		in.Steps = sent
+		in.Steps, revision = sent, now
 		if slices.EqualFunc(old, sent, sameStep) {
 			return nil
 		}
-		if _, err := tx.Exec(r.Context(), "INSERT INTO catalog_steps (item_id, steps) VALUES ($1::uuid, $2) ON CONFLICT (item_id) DO UPDATE SET steps = excluded.steps", id, sent); err != nil {
+		revision++
+		if _, err := tx.Exec(r.Context(), "INSERT INTO catalog_steps (item_id, steps, revision) VALUES ($1::uuid, $2, $3) ON CONFLICT (item_id) DO UPDATE SET steps = excluded.steps, revision = excluded.revision", id, sent, revision); err != nil {
 			return err
 		}
-		return history.Log(r.Context(), tx, p.Email, history.StepsChanged, itemTable, id, map[string]any{"name": name, "old": old, "new": sent})
+		return history.Log(r.Context(), tx, p.Email, history.StepsChanged, itemTable, id, map[string]any{"name": name, "old": old, "new": sent, "revision": revision})
 	})
 	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusOK, map[string]any{"steps": in.Steps})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"steps": in.Steps, "revision": revision})
 	return nil
 }
 
@@ -188,7 +190,7 @@ func Ask(ctx context.Context, tx pgx.Tx, p access.Person, id string) (Offer, err
 	} else if err != nil {
 		return o, err
 	}
-	o.Steps, err = readSteps(ctx, tx, id)
+	o.Steps, _, err = readSteps(ctx, tx, id)
 	return o, err
 }
 

@@ -167,6 +167,7 @@
   "picker.suggested": "Suggestions: {count}. Use the arrow keys to choose.",
   "question.add": "Add a question",
   "question.arrange": "Change the questions",
+  "question.choicesHint": "People see the label. The value is what programs get.",
   "question.edit": "Change question",
   "question.editOne": "Change: {name}",
   "question.hint": "Help text",

@@ -167,6 +167,7 @@
   "picker.suggested": "Suggestions : {count}. Choisissez avec les touches fléchées.",
   "question.add": "Ajouter une question",
   "question.arrange": "Modifier les questions",
+  "question.choicesHint": "Le libellé est affiché. Les programmes reçoivent la valeur.",
   "question.edit": "Modifier la question",
   "question.editOne": "Modifier : {name}",
   "question.hint": "Texte d’aide",

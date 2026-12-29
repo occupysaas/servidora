@@ -13,7 +13,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <FormField v-for="q in questions" :key="q.name" :class="{ 'max-w-md': !isLong(q) && q.type !== 'text' }" :label="q.mandatory ? t('record.required', { field: q.label }) : q.label" :hint="q.hint" :error="problems?.[q.name]">
+  <FormField v-for="q in questions" :key="`${q.name} ${q.type} ${q.table}`" :class="{ 'max-w-md': !isLong(q) && q.type !== 'text' }" :label="q.mandatory ? t('record.required', { field: q.label }) : q.label" :hint="q.hint" :error="problems?.[q.name]">
     <ValueInput v-model="answers[q.name]" :field="q" :optional="!q.mandatory" />
   </FormField>
 </template>

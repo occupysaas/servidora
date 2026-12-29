@@ -22,8 +22,8 @@ export async function undo(e: Entry): Promise<Reply<unknown>> {
     case 'table_created': return changeTable(e.table, { hidden: true })
     case 'table_changed': return changeTable(e.table, e.detail.old as { label?: string; hidden?: boolean })
     case 'form_changed': return setForm(e.table, (e.detail.old as Arrangement | null) ?? { sections: [], hidden: [] })
-    case 'rules_changed': return setRules(e.table, e.detail.old as Rule[])
-    case 'questions_changed': return setQuestions(e.record!, e.detail.old as Question[])
+    case 'rules_changed': return setRules(e.table, e.detail.old as Rule[], e.detail.new as Rule[])
+    case 'questions_changed': return setQuestions(e.record!, e.detail.old as Question[], e.detail.revision as number)
     case 'field_added': return changeField(e.table, e.detail.field as string, { hidden: true, mandatory: false })
     case 'field_changed': {
       const old = e.detail.old as Own

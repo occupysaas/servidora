@@ -12,21 +12,21 @@ import QuestionEditor from './QuestionEditor.vue'
 // The questions of an item, in order. All of them are saved together.
 const props = defineProps<{ item: Item }>()
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ saved: [questions: Question[]]; stale: [] }>()
+const emit = defineEmits<{ saved: [now: Pick<Item, 'questions' | 'revision'>]; stale: [] }>()
 const { t } = useI18n()
 const session = useSessionStore()
 const id = useId()
 const { busy, failure, reset, save } = useSave(id, [])
 const list = ref<Question[]>([])
-let seen: Question[] = []
+let seen = 0
 const dirty = computed(() => JSON.stringify(list.value) !== JSON.stringify(props.item.questions))
 const editing = ref<number>()
 const editorOpen = computed({ get: () => editing.value !== undefined, set: (is) => { if (!is) editing.value = undefined } })
 watch(open, (is) => {
   if (!is) return
   reset()
-  seen = props.item.questions
-  list.value = [...seen]
+  seen = props.item.revision
+  list.value = [...props.item.questions]
 }, { immediate: true })
 const at = ref(0)
 function edit(i: number) {
@@ -55,7 +55,7 @@ async function submit() {
   })
   if (!answer) return
   open.value = false
-  emit('saved', answer.questions)
+  emit('saved', answer)
 }
 </script>
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -26,7 +27,7 @@ func closed(state string) bool { return state == stateDone || state == stateCanc
 // openStep opens the nth task of an item, counted from 1.
 func openStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, item string, steps []catalog.Step, n int, all access.Person) error {
 	step := steps[n-1]
-	values := map[string]any{"short_description": step.ShortDescription, "description": step.Description, "request_item": item, "step": n}
+	values := map[string]any{"short_description": step.ShortDescription, "description": step.Description, "request_item": item, "step": strconv.Itoa(n)}
 	if step.Group != "" {
 		// The group can be gone since the request was sent.
 		if yes, err := records.Readable(ctx, tx, c, "sys_user_group", step.Group, all); err != nil {

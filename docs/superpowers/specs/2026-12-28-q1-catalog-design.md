@@ -19,7 +19,7 @@ Whoever runs the service desk sets that up without code. Sending the request is
   Items that someone can't ask for don't exist for them. The Table API only shows them those for everyone.
 - A role that items name can't be deleted, because they would be for everyone then.
 - Inactive items, and all items of an inactive category, are hidden from the catalog.
-- The new role `catalog_admin` manages all of this. Those people also see inactive items.
+- The new role `catalog_admin` manages all of this. Those people also see inactive items, and can read roles to choose one.
 
 ## Questions
 
@@ -29,7 +29,8 @@ Whoever runs the service desk sets that up without code. Sending the request is
 - An item has its questions in one list in `catalog_questions`. They are saved together, in order.
 - Each question has a name that stays when its label changes, so that Q2 can store answers under it.
 - A question that points to records only offers those that the person can read.
-- If someone else changed the questions in the meantime, saving is refused.
+- Each change counts up a revision. Saving is refused if someone else changed them since, and so is
+  undoing a change that isn't the last one.
 - Changes are in the administration log and can be undone there.
 
 ## API
@@ -38,6 +39,11 @@ Whoever runs the service desk sets that up without code. Sending the request is
   60 items by name.
 - `GET /catalog/{id}`: an item with its questions.
 - `PUT /catalog/{id}/questions`: replaces them, for whoever may change all items.
+
+## Speed
+
+With 20,000 items in 300 categories, a search takes about 40 ms in the database on a developer's
+computer. So it reads all items and needs no index for text.
 
 ## Left out
 

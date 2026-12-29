@@ -167,6 +167,7 @@
   "picker.suggested": "הצעות: {count}. לבחירה השתמשו במקשי החיצים.",
   "question.add": "הוספת שאלה",
   "question.arrange": "שינוי השאלות",
+  "question.choicesHint": "התווית היא מה שמוצג. תוכנות מקבלות את הערך.",
   "question.edit": "שינוי השאלה",
   "question.editOne": "שינוי: {name}",
   "question.hint": "טקסט עזרה",

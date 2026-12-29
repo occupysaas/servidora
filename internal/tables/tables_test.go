@@ -77,7 +77,7 @@ func TestEveryType(t *testing.T) {
 }
 
 // builtIn is how many tables Servidora brings along.
-const builtIn = 9
+const builtIn = 12
 
 func TestExtend(t *testing.T) {
 	t.Parallel()

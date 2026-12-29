@@ -149,9 +149,11 @@ type Item struct {
 	summary
 	Description string     `json:"description"`
 	Questions   []Question `json:"questions"`
+	Revision    int        `json:"revision"` // of the questions
 	Manage      bool       `json:"manage"`
 	// Steps are only for whoever manages the catalog.
-	Steps []Step `json:"steps,omitempty"`
+	Steps         []Step `json:"steps,omitempty"`
+	StepsRevision int    `json:"stepsRevision,omitempty"`
 }
 
 func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -166,10 +168,10 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 	// Whoever manages the catalog also prepares items that nobody sees yet.
 	item := Item{Manage: manage}
 	err = s.Tables.DB.QueryRow(r.Context(), `SELECT replace(i.id::text, '-', ''), coalesce(i.name, ''), coalesce(i.short_description, ''), coalesce(c.name, ''), coalesce(i.description, ''),
-		coalesce((SELECT questions FROM catalog_questions WHERE item_id = i.id), '[]')
+		coalesce((SELECT questions FROM catalog_questions WHERE item_id = i.id), '[]'), coalesce((SELECT revision FROM catalog_questions WHERE item_id = i.id), 0)
 		FROM records.sc_cat_item i LEFT JOIN records.sc_category c ON c.id = i.category
 		WHERE i.id = $3::uuid AND ($4 OR i.active AND coalesce(c.active, true) AND `+forThem+")", p.Roles(), p.Everything(), id, manage).
-		Scan(&item.ID, &item.Name, &item.ShortDescription, &item.Category, &item.Description, &item.Questions)
+		Scan(&item.ID, &item.Name, &item.ShortDescription, &item.Category, &item.Description, &item.Questions, &item.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNoItem
 	} else if err != nil {
@@ -177,7 +179,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 	}
 	if manage {
 		if err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error {
-			item.Steps, err = readSteps(r.Context(), tx, id)
+			item.Steps, item.StepsRevision, err = readSteps(r.Context(), tx, id)
 			return err
 		}); err != nil {
 			return err
@@ -190,8 +192,8 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 func (s *Service) setQuestions(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	in, err := httpapi.Read[struct {
 		Questions []Question `json:"questions"`
-		// Was are the questions that someone saw before they changed them.
-		Was *[]Question `json:"was"`
+		// Revision is that of the questions that someone saw before they changed them.
+		Revision *int `json:"revision"`
 	}](w, r)
 	if err != nil {
 		return err
@@ -209,26 +211,29 @@ func (s *Service) setQuestions(w http.ResponseWriter, r *http.Request, p access.
 	if err := check(c, in.Questions); err != nil {
 		return err
 	}
+	revision := 0
 	err = s.changeItem(r, func(tx pgx.Tx, id, name string) error {
 		old := []Question{}
-		err = tx.QueryRow(r.Context(), "SELECT questions FROM catalog_questions WHERE item_id = $1::uuid", id).Scan(&old)
+		revision = 0
+		err := tx.QueryRow(r.Context(), "SELECT questions, revision FROM catalog_questions WHERE item_id = $1::uuid", id).Scan(&old, &revision)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if in.Was != nil && !reflect.DeepEqual(old, *in.Was) {
+		if in.Revision != nil && *in.Revision != revision {
 			return httpapi.Fail(http.StatusConflict, "Someone else has changed the questions meanwhile. Open them again to see theirs.")
 		}
 		if reflect.DeepEqual(old, in.Questions) {
 			return nil
 		}
-		if _, err := tx.Exec(r.Context(), "INSERT INTO catalog_questions (item_id, questions) VALUES ($1::uuid, $2) ON CONFLICT (item_id) DO UPDATE SET questions = excluded.questions", id, in.Questions); err != nil {
+		revision++
+		if _, err := tx.Exec(r.Context(), "INSERT INTO catalog_questions (item_id, questions, revision) VALUES ($1::uuid, $2, $3) ON CONFLICT (item_id) DO UPDATE SET questions = excluded.questions, revision = excluded.revision", id, in.Questions, revision); err != nil {
 			return err
 		}
-		return history.Log(r.Context(), tx, p.Email, history.QuestionsChanged, itemTable, id, map[string]any{"name": name, "old": old, "new": in.Questions})
+		return history.Log(r.Context(), tx, p.Email, history.QuestionsChanged, itemTable, id, map[string]any{"name": name, "old": old, "new": in.Questions, "revision": revision})
 	})
 	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusOK, map[string]any{"questions": in.Questions})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"questions": in.Questions, "revision": revision})
 	return nil
 }

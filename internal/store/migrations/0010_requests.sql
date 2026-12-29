@@ -40,8 +40,9 @@ ORDER BY f.position;
 
 -- The tasks that an item brings, in order. See the type Step in internal/catalog.
 CREATE TABLE catalog_steps (
-    item_id uuid PRIMARY KEY REFERENCES records.sc_cat_item ON DELETE CASCADE,
-    steps   jsonb NOT NULL
+    item_id  uuid PRIMARY KEY REFERENCES records.sc_cat_item ON DELETE CASCADE,
+    steps    jsonb NOT NULL,
+    revision integer NOT NULL DEFAULT 1 -- counts the changes
 );
 -- What someone answered and which tasks the item had then. Later changes of the
 -- catalog don't change it.

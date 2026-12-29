@@ -37,3 +37,4 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | Q1 | A question can't depend on the answer to another, and can't take a file. | Ask it anyway, and say in the help text when it applies. S5 brings files. |
 | Q1 | An item is for everyone or for one role. | Give the role to groups. |
 | Q1 | Only administrators can add a question that points to records, because it needs the list of all tables. | |
+| Q1 | The catalog offers at most 200 categories to choose from, by name. | Search finds items of all of them. |
