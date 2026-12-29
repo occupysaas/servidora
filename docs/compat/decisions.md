@@ -1,0 +1,11 @@
+# Decisions
+
+What we chose where the sources leave it open, or where the choice shapes the product. Newest last.
+
+| # | Date | Item | Decision | Why |
+|---|---|---|---|---|
+| 1 | 2026-12-28 | F3 | Servidora has its own table engine. Parts of SalesCompel's are copied where they fit. | SalesCompel's follows Salesforce's model throughout and can't extend tables. [Study](../superpowers/specs/2026-12-28-f3-engine-study-design.md#1-write-our-own-engine-and-copy-the-parts-that-fit) |
+| 2 | 2026-12-28 | F3 | A table that extends another has its own table in the database, joined by id. | Any record of a family can be referred to, and each table has its own limit of columns, not one for the whole family. [Measurements](../../spikes/engine/README.md) |
+| 3 | 2026-12-28 | F3 | A field name is used once from the top table of a family down to any table. Tables beside each other may use the same name. | A name then means one field in every record. |
+| 4 | 2026-12-28 | F3 | Record ids are 16 bytes, written as 32 hexadecimal digits. T3 confirms the form. | Imported records keep their ids. |
+| 5 | 2026-12-28 | F3 | F4 copies its skeleton from Gidora. | It serves one company and its foundation is separate from its issues. |
