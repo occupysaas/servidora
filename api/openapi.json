@@ -4723,7 +4723,8 @@
                 "required": [
                   "table",
                   "format",
-                  "content"
+                  "content",
+                  "mapping"
                 ],
                 "properties": {
                   "table": {

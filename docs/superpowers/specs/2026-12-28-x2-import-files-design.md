@@ -29,7 +29,12 @@ their order, Servidora looks for:
 
 If nothing is found, the row becomes a new record. It keeps its `sys_id`, so that
 addresses and other programs that have it still find it. Empty values don't empty
-a field of a record that is there already.
+a field of a record that is there already, and an entry of a journal isn't added
+twice. The page puts `sys_id` first, and the others in the order of the file.
+
+Group members and the like are found by both references together. If the columns
+belong to different records, the row is refused. Imports into the same table wait
+for each other row by row, so that two at once don't make a record twice.
 
 ### How references between files are matched
 
@@ -42,11 +47,13 @@ again after that completes it.
 
 A file has up to 10 MiB and 50,000 rows. One request goes on for about 8 seconds
 and says where to go on, and the page sends the next one and shows how far it is.
-The check tries the first 50 rows in a transaction that is then rolled back.
+The check tries the first 50 rows in a transaction that is then rolled back. It uses up numbers, as
+any record that isn't saved in the end does.
 
 ### Safety
 
-- Only administrators import. Files can't give roles or approvals.
+- Only administrators import. Files can't contain roles or approvals. They can
+  put people into groups, which gives them the roles of the group.
 - Files are read in memory and never stored or logged. The administration log
   says who imported how many records into which table.
 - There is no connection to a ServiceNow site (out of scope).

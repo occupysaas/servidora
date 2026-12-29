@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -24,11 +26,15 @@ import (
 
 const (
 	maxFile     = 10 << 20
+	maxBody     = 3 * maxFile // the text gets longer in JSON
+	maxKey      = 500
 	maxSample   = 5   // values shown for each column
 	maxChecked  = 50  // rows in a check
 	maxProblems = 100 // in one answer
 	// patience is how long one request goes on. The page then sends the next one.
 	patience = 8 * time.Second
+	// lockSpace sets the locks of imports apart from others.
+	lockSpace = 0x696d70
 )
 
 // Service imports files. Only administrators may.
@@ -97,7 +103,7 @@ type job struct {
 }
 
 func (s *Service) open(w http.ResponseWriter, r *http.Request, u auth.User) (*job, request, error) {
-	in, err := httpapi.ReadUpTo[request](w, r, maxFile)
+	in, err := httpapi.ReadUpTo[request](w, r, maxBody)
 	if err != nil {
 		return nil, in, err
 	}
@@ -111,6 +117,9 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, u auth.User) (*jo
 	}
 	if slices.Contains([]string{"sys_user_role", "sys_user_has_role", "sys_group_has_role", "sysapproval_approver"}, t.Chain()[0].Name) {
 		return nil, in, httpapi.Invalid(map[string]string{"table": "Files can't give roles or approvals."})
+	}
+	if len(in.Content) > maxFile {
+		return nil, in, httpapi.Fail(http.StatusRequestEntityTooLarge, "The file is larger than 10 MB. Split it.")
 	}
 	f, err := parse(in.Format, in.Content)
 	if err != nil {
@@ -142,13 +151,16 @@ func (s *Service) preview(w http.ResponseWriter, r *http.Request, u auth.User) e
 	for i, name := range j.file.columns {
 		c := column{Name: name, Sample: []string{}, Field: byName[strings.ToLower(name)]}
 		for _, row := range j.file.rows {
-			if value := strings.TrimSpace(row[i]); value != "" && !slices.Contains(c.Sample, short(value)) {
-				if c.Sample = append(c.Sample, short(value)); len(c.Sample) == maxSample {
+			if text := value(row, i); text != "" && !slices.Contains(c.Sample, short(text)) {
+				if c.Sample = append(c.Sample, short(text)); len(c.Sample) == maxSample {
 					break
 				}
 			}
 		}
 		c.Match = isID(name) || slices.Contains([]string{"number", "email", "serial_number", "asset_tag"}, c.Field)
+		if f := j.t.Field(c.Field); f != nil && f.Joins() {
+			c.Match = true
+		}
 		sure = sure || c.Match
 		columns[i] = c
 	}
@@ -214,7 +226,7 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-		for i := in.From; i < min(len(j.file.rows), in.From+maxChecked) && time.Since(start) < patience; i++ {
+		for i := in.From; i < min(len(j.file.rows), in.From+maxChecked) && (i == in.From || time.Since(start) < patience); i++ {
 			if err := row(tx, i); err != nil {
 				return err
 			}
@@ -227,12 +239,23 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 		// Each row by itself, so that one that fails doesn't take others along.
 		if err := records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 			res = before // for another try
+			// Two imports at once would both find nothing and make the record twice.
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2)", lockSpace, j.t.Chain()[0].ID); err != nil {
+				return err
+			}
 			return row(tx, i)
 		}); err != nil {
-			return err
+			if i == in.From {
+				return err
+			}
+			// What is saved is told. The next request meets the problem again.
+			res = before
+			slog.Warn("import stopped", "table", j.t.Name, "row", i+1, "error", err)
+			break
 		}
 	}
 	if res.Created+res.Updated > 0 {
+		ctx := context.WithoutCancel(ctx) // the rows are saved, whoever still listens
 		if err := pgx.BeginFunc(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 			return history.Log(ctx, tx, u.Email, history.Imported, j.t.Name, "", map[string]any{"created": res.Created, "updated": res.Updated, "failed": res.Failed})
 		}); err != nil {
@@ -289,51 +312,27 @@ func (j *job) choose(in request) error {
 // row saves one row, and says whether it became a new record.
 func (j *job) row(ctx context.Context, tx pgx.Tx, row []string) (isNew bool, err error) {
 	top := j.t.Chain()[0]
-	id, keep := "", "" // keep is the ID that a new record gets
-	var keys []string
-	for _, at := range j.match {
-		value := strings.TrimSpace(row[at])
-		if value == "" {
-			continue
-		}
-		var found []string
-		if isID(j.file.columns[at]) && records.IsID(strings.ToLower(value)) {
-			value = strings.ToLower(value)
-			if found, err = records.WithID(ctx, tx, top, value); err != nil {
-				return false, err
-			}
-			if len(found) == 0 && keep == "" {
-				keep = value
-			}
-		}
-		if f := j.to[at]; len(found) == 0 && f != nil {
-			if found, err = j.s.Records.With(ctx, tx, j.c, j.t, f, value, j.p); err != nil {
-				return false, err
-			}
-			if len(found) > 1 {
-				return false, httpapi.Invalid(map[string]string{f.Name: "Several records have this value."})
-			}
-		} else if len(found) == 0 {
-			if found, err = known(ctx, tx, top, value); err != nil {
-				return false, err
-			}
-		}
-		if j.to[at] == nil {
-			keys = append(keys, value)
-		}
-		if id == "" && len(found) > 0 {
-			id = found[0]
-		}
+	id, keep, keys, err := j.find(ctx, tx, top, row)
+	if err != nil {
+		return false, err
 	}
+	isNew = id == ""
 	values := map[string]any{}
 	for at, f := range j.to {
 		// An empty value doesn't say that the record should lose its own.
-		value := row[at]
-		if f == nil || strings.TrimSpace(value) == "" {
+		value := value(row, at)
+		if f == nil || value == "" {
 			continue
 		}
-		if f.Type != tables.Text && f.Type != tables.Journal {
-			value = strings.TrimSpace(value)
+		if f.Type == tables.Journal && !isNew {
+			// The same file a second time doesn't say it twice.
+			var there bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM journal_entries WHERE record_id = $1::uuid AND field_id = $2 AND body = $3)", id, f.ID, value).Scan(&there); err != nil {
+				return false, err
+			}
+			if there {
+				continue
+			}
 		}
 		if f.Type == tables.Reference {
 			if value, err = j.reference(ctx, tx, f, value); err != nil {
@@ -342,7 +341,6 @@ func (j *job) row(ctx context.Context, tx pgx.Tx, row []string) (isNew bool, err
 		}
 		values[f.Name] = value
 	}
-	isNew = id == ""
 	if isNew {
 		id, err = j.s.Records.Import(ctx, tx, j.c, j.t, keep, values, j.p)
 	} else {
@@ -364,17 +362,107 @@ func (j *job) row(ctx context.Context, tx pgx.Tx, row []string) (isNew bool, err
 	return isNew, nil
 }
 
-// known finds the record that an earlier file called key, if it is still there.
-func known(ctx context.Context, tx pgx.Tx, top *tables.Table, key string) ([]string, error) {
+// find looks for the record that a row is. keep is the ID that a new one gets,
+// and keys are what the file calls the record.
+func (j *job) find(ctx context.Context, tx pgx.Tx, top *tables.Table, row []string) (id, keep string, keys []string, err error) {
+	var joined []*tables.Field // these say it only together, such as a group and a person
+	var joinedValues []string
+	complete := true
+	for _, at := range j.match {
+		text, f := value(row, at), j.to[at]
+		if f != nil && f.Joins() {
+			if text == "" {
+				complete = false
+			} else if text, err = j.reference(ctx, tx, f, text); err != nil {
+				return "", "", nil, err
+			}
+			joined, joinedValues = append(joined, f), append(joinedValues, text)
+			continue
+		}
+		if text == "" {
+			continue
+		}
+		if isID(j.file.columns[at]) && records.IsID(strings.ToLower(text)) {
+			text = strings.ToLower(text)
+			there, err := records.WithID(ctx, tx, top, text)
+			if err != nil {
+				return "", "", nil, err
+			}
+			if there && id == "" {
+				id = text
+			} else if keep == "" {
+				keep = text
+			}
+		}
+		if f == nil {
+			if utf8.RuneCountInString(text) > maxKey {
+				return "", "", nil, httpapi.Fail(http.StatusBadRequest, fmt.Sprintf("What says which record it is can have at most %d characters.", maxKey))
+			}
+			keys = append(keys, text)
+			other, err := known(ctx, tx, top, text)
+			switch {
+			case err != nil:
+				return "", "", nil, err
+			case id == "":
+				id = other
+			case other != "" && other != id:
+				return "", "", nil, httpapi.Fail(http.StatusConflict, "The columns that say which record it is belong to different records.")
+			}
+			continue
+		}
+		if id != "" {
+			continue
+		}
+		if f.Type == tables.Reference {
+			if text, err = j.reference(ctx, tx, f, text); err != nil {
+				return "", "", nil, err
+			}
+		}
+		if id, err = j.only(ctx, tx, []*tables.Field{f}, []string{text}); err != nil {
+			return "", "", nil, err
+		}
+	}
+	if id == "" && len(joined) > 0 && complete {
+		if id, err = j.only(ctx, tx, joined, joinedValues); err != nil {
+			return "", "", nil, err
+		}
+	}
+	if id != "" && j.t != top {
+		if there, err := records.WithID(ctx, tx, j.t, id); err != nil {
+			return "", "", nil, err
+		} else if !there {
+			return "", "", nil, httpapi.Fail(http.StatusConflict, "This record is there already, but in another table.")
+		}
+	}
+	return id, keep, keys, nil
+}
+
+// only is the one record with these values, if there is one.
+func (j *job) only(ctx context.Context, tx pgx.Tx, fields []*tables.Field, values []string) (string, error) {
+	found, err := j.s.Records.With(ctx, tx, j.c, j.t, fields, values, j.p)
+	switch {
+	case err != nil || len(found) == 0:
+		return "", err
+	case len(found) > 1:
+		return "", httpapi.Invalid(map[string]string{fields[0].Name: "Several records have this value."})
+	}
+	return found[0], nil
+}
+
+// known is the record that an earlier file called key, if it is still there.
+func known(ctx context.Context, tx pgx.Tx, top *tables.Table, key string) (string, error) {
 	var id string
 	err := tx.QueryRow(ctx, "SELECT replace(record_id::text, '-', '') FROM import_keys WHERE table_id = $1 AND source_key = $2", top.ID, key).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		return "", nil
 	}
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return records.WithID(ctx, tx, top, id)
+	if there, err := records.WithID(ctx, tx, top, id); err != nil || !there {
+		return "", err
+	}
+	return id, nil
 }
 
 // reference finds what a value points to: the record with this ID, the one that
@@ -384,22 +472,20 @@ func (j *job) reference(ctx context.Context, tx pgx.Tx, f *tables.Field, value s
 	target := j.c.Table(f.Table)
 	top := target.Chain()[0]
 	if low := strings.ToLower(value); records.IsID(low) {
-		if found, err := records.WithID(ctx, tx, top, low); err != nil || len(found) > 0 {
+		if there, err := records.WithID(ctx, tx, top, low); err != nil || there {
 			return low, err
 		}
 		value = low
 	}
-	if found, err := known(ctx, tx, top, value); err != nil {
-		return "", err
-	} else if len(found) > 0 {
-		return found[0], nil
+	if id, err := known(ctx, tx, top, value); err != nil || id != "" {
+		return id, err
 	}
 	for _, name := range []string{"email", "number"} {
 		by := target.Field(name)
 		if by == nil {
 			continue
 		}
-		found, err := j.s.Records.With(ctx, tx, j.c, target, by, value, j.p)
+		found, err := j.s.Records.With(ctx, tx, j.c, target, []*tables.Field{by}, []string{value}, j.p)
 		if err != nil {
 			return "", err
 		}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -86,6 +87,39 @@ func TestImports(t *testing.T) {
 	equal(t, "incident again", counts(send("incident", "csv", incidents, mapping, match, false)), "0 1 0 []")
 	equal(t, "closed", ada.want(200, "GET", nowPath+"incident?sysparm_query=number=INC0009001", "").at("result", 0, "active"), "false")
 
+	// A person and a group together say which membership it is. Also with other
+	// memberships there, by email address and by name.
+	mapping, match = map[string]string{"user": "user", "group": "group"}, []string{"user", "group"}
+	members := "user,group\nmei@example.com,Platform\nmei@example.com,Desk\nada@example.com,Desk\n"
+	equal(t, "members", counts(send("sys_user_grmember", "csv", members, mapping, match, false)), "3 0 0 []")
+	equal(t, "members again", counts(send("sys_user_grmember", "csv", members, mapping, match, false)), "0 3 0 []")
+
+	// The first column counts, and what two columns say must fit together.
+	mapping = map[string]string{"title": "short_description", "note": "work_notes"}
+	equal(t, "note", counts(send("task", "csv", "sys_id,title,note\nt1,Changed,Hello\n", mapping, []string{"sys_id"}, false)), "0 1 0 []")
+	equal(t, "note again", counts(send("task", "csv", "sys_id,title,note\nt1,Changed, Hello \n", mapping, []string{"sys_id"}, false)), "0 1 0 []")
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM journal_entries").Scan(&lines); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "one entry", lines, 1)
+	delete(mapping, "note")
+	equal(t, "two records", counts(send("task", "csv", "sys_id,title,other\nt1,Changed,t2\n", mapping, []string{"sys_id", "other"}, false)),
+		"0 0 1 [map[row:1 text:The columns that say which record it is belong to different records.]]")
+	equal(t, "another table", counts(send("incident", "csv", "sys_id,title\nt1,Changed\n", mapping, []string{"sys_id"}, false)),
+		"0 0 1 [map[row:1 text:This record is there already, but in another table.]]")
+	equal(t, "long key", send("task", "csv", "sys_id,title\n"+strings.Repeat("x", 501)+",Long\n", mapping, []string{"sys_id"}, false).at("failed"), 1.0)
+
+	// Two at once make the record once.
+	mapping = map[string]string{"title": "short_description"}
+	var both sync.WaitGroup
+	for range 4 {
+		both.Go(func() {
+			send("task", "csv", "sys_id,title\nsame-1,At once\nsame-2,At once\nsame-3,At once\n", mapping, []string{"sys_id"}, false)
+		})
+	}
+	both.Wait()
+	equal(t, "at once", len(find("At once").at("result").([]any)), 3)
+
 	// What can't be imported.
 	for _, c := range []struct{ body, field string }{
 		{`{"table":"sys_user_has_role","format":"csv","content":"user,role\na,b"}`, "table"},
@@ -94,6 +128,8 @@ func TestImports(t *testing.T) {
 		{`{"table":"task","format":"csv","content":"a\nb,c"}`, "content"},
 		{`{"table":"task","format":"csv","content":"a\n"}`, "content"},
 		{`{"table":"task","format":"json","content":"{}"}`, "content"},
+		{`{"table":"task","format":"json","content":"[null]"}`, "content"},
+		{`{"table":"task","format":"json","content":"[{\"a\":{\"b\":1}}]"}`, "content"},
 		{`{"table":"task","format":"xml","content":"x"}`, "content"},
 		{`{"table":"task","format":"csv","content":"a\nb"}`, "mapping"},
 		{`{"table":"task","format":"csv","content":"a\nb","mapping":{"a":"nothing"}}`, "mapping"},
@@ -109,5 +145,5 @@ func TestImports(t *testing.T) {
 	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM admin_log WHERE action = 'imported'").Scan(&logged); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "log entries", logged, 6)
+	equal(t, "log entries", logged, 14)
 }

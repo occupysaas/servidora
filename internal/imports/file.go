@@ -12,7 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// file is an exported file: its columns, and its rows in the same order.
+// file is an exported file: its columns, and its rows in the same order. A row
+// can be shorter.
 type file struct {
 	columns []string
 	rows    [][]string
@@ -21,7 +22,22 @@ type file struct {
 const (
 	maxRows    = 50_000
 	maxColumns = 300
+	maxCells   = 2_000_000
 )
+
+var (
+	errColumns = fmt.Errorf("Import at most %d columns at once.", maxColumns)
+	errRows    = fmt.Errorf("Import at most %d rows at once.", maxRows)
+	errCells   = errors.New("The file has too many rows and columns. Split it.")
+)
+
+// value is one trimmed value of a row.
+func value(row []string, column int) string {
+	if column >= len(row) {
+		return ""
+	}
+	return strings.TrimSpace(row[column])
+}
 
 // parse reads a file. Its errors are for people.
 func parse(format, content string) (file, error) {
@@ -39,29 +55,17 @@ func parse(format, content string) (file, error) {
 	default:
 		return file{}, errors.New("Choose csv or json.")
 	}
-	switch {
-	case err != nil:
-		return file{}, err
-	case len(f.rows) == 0:
-		return file{}, errors.New("The file has no rows.")
-	case len(f.rows) > maxRows:
-		return file{}, fmt.Errorf("Import at most %d rows at once.", maxRows)
-	case len(f.columns) > maxColumns:
-		return file{}, fmt.Errorf("Import at most %d columns at once.", maxColumns)
+	if err == nil && len(f.rows) == 0 {
+		err = errors.New("The file has no rows.")
 	}
-	return f, nil
+	return f, err
 }
 
 func parseCSV(content string) (file, error) {
-	first, _, _ := strings.Cut(content, "\n")
 	r := csv.NewReader(strings.NewReader(content))
 	r.FieldsPerRecord = -1
 	// Spreadsheets in some languages write semicolons.
-	for _, comma := range []rune{';', '\t'} {
-		if strings.Count(first, string(comma)) > strings.Count(first, string(r.Comma)) {
-			r.Comma = comma
-		}
-	}
+	r.Comma = separator(content)
 	var f file
 	for {
 		row, err := r.Read()
@@ -76,11 +80,14 @@ func parseCSV(content string) (file, error) {
 				line, _ := r.FieldPos(0)
 				return f, fmt.Errorf("Line %d has more values than there are columns.", line)
 			}
-			f.rows = append(f.rows, append(row, make([]string, len(f.columns)-len(row))...))
+			f.rows = append(f.rows, row)
 			if len(f.rows) > maxRows {
-				return f, nil
+				return f, errRows
 			}
 			continue
+		}
+		if len(row) > maxColumns {
+			return f, errColumns
 		}
 		for i, name := range row {
 			if name = strings.TrimSpace(name); name == "" {
@@ -92,6 +99,27 @@ func parseCSV(content string) (file, error) {
 			f.columns = append(f.columns, name)
 		}
 	}
+}
+
+// separator is what stands most often between the names of the columns.
+func separator(content string) rune {
+	counts, quoted := map[rune]int{}, false
+	for _, c := range content {
+		if c == '"' {
+			quoted = !quoted
+		} else if !quoted && c == '\n' {
+			break
+		} else if !quoted {
+			counts[c]++
+		}
+	}
+	best := ','
+	for _, c := range []rune{';', '\t'} {
+		if counts[c] > counts[best] {
+			best = c
+		}
+	}
+	return best
 }
 
 // parseJSON reads a list of records, also as the Table API answers with it.
@@ -123,14 +151,26 @@ func parseJSON(content string) (file, error) {
 	if err := decode(data, &records); err != nil {
 		return f, err
 	}
+	if len(records) > maxRows {
+		return f, errRows
+	}
 	at := map[string]int{}
-	for _, record := range records {
+	for i, record := range records {
+		if record == nil {
+			return f, fmt.Errorf("Record %d is empty.", i+1)
+		}
 		for name := range record {
 			if _, ok := at[name]; !ok {
 				at[name] = 0
 				f.columns = append(f.columns, name)
 			}
 		}
+		if len(f.columns) > maxColumns {
+			return f, errColumns
+		}
+	}
+	if len(records)*len(f.columns) > maxCells {
+		return f, errCells
 	}
 	slices.Sort(f.columns)
 	for i, name := range f.columns {
@@ -141,7 +181,9 @@ func parseJSON(content string) (file, error) {
 		for name, value := range record {
 			// A reference is an object with a value.
 			if object, ok := value.(map[string]any); ok {
-				value = object["value"]
+				if value, ok = object["value"]; !ok {
+					return f, fmt.Errorf("Record %d has an object without a value in %q.", i+1, name)
+				}
 			}
 			switch v := value.(type) {
 			case nil:
