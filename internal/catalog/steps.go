@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/occupysaas/servidora/internal/access"
+	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -174,6 +175,7 @@ type Offer struct {
 	Name      string
 	Questions []Question
 	Steps     []Step
+	Approval  *approvals.Rule // nil if nobody has to approve
 }
 
 // Ask returns the item if the person may ask for it now. Nobody deletes it until
@@ -190,7 +192,10 @@ func Ask(ctx context.Context, tx pgx.Tx, p access.Person, id string) (Offer, err
 	} else if err != nil {
 		return o, err
 	}
-	o.Steps, _, err = readSteps(ctx, tx, id)
+	if o.Steps, _, err = readSteps(ctx, tx, id); err != nil {
+		return o, err
+	}
+	o.Approval, err = readApproval(ctx, tx, id)
 	return o, err
 }
 

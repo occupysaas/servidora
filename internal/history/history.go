@@ -25,8 +25,9 @@ const (
 	FieldChanged     = "field_changed"
 	RulesChanged     = "rules_changed"
 	QuestionsChanged = "questions_changed"
-	StepsChanged     = "steps_changed"  // of an item in the catalog
-	RecordCreated    = "record_created" // these two only where records decide who can do what
+	StepsChanged     = "steps_changed"
+	ApprovalChanged  = "approval_changed" // of an item in the catalog
+	RecordCreated    = "record_created"   // these two only where records decide who can do what
 	RecordChanged    = "record_changed"
 	RecordDeleted    = "record_deleted"
 )

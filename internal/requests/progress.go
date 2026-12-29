@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/occupysaas/servidora/internal/access"
+	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -42,14 +43,15 @@ func openStep(ctx context.Context, tx pgx.Tx, c *tables.Catalog, item string, st
 
 // progress is one change with everything that follows from it.
 type progress struct {
-	tx  pgx.Tx
-	c   *tables.Catalog
-	all access.Person // who changed it, without limits
+	tx        pgx.Tx
+	c         *tables.Catalog
+	all       access.Person // who changed it, without limits
+	approvals *approvals.Service
 }
 
 // Changed goes on with a request after someone changed a record of a table that
 // extends task. It is part of the same change.
-func Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, p access.Person) error {
+func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, p access.Person) error {
 	if !slices.Contains(fields, "state") && !slices.Contains(fields, "active") {
 		return nil
 	}
@@ -66,7 +68,7 @@ func Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, field
 	if kind == "" {
 		return nil
 	}
-	g := progress{tx, c, p.Unlimited()}
+	g := progress{tx, c, p.Unlimited(), s.Approvals}
 	state, err := g.settle(ctx, kind, id, slices.Contains(fields, "state"))
 	if err != nil {
 		return err
@@ -158,6 +160,11 @@ func (g progress) task(ctx context.Context, id, state string) error {
 
 // next opens the next task of an active item, or closes the item after the last.
 func (g progress) next(ctx context.Context, item string) error {
+	if yes, err := g.approved(ctx, item); err != nil {
+		return err
+	} else if !yes {
+		return g.request(ctx, item)
+	}
 	var open, done, all, last int
 	if err := g.tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE a.active), count(*) FILTER (WHERE a.state = $2), count(*), coalesce(max(s.step), 0)::int
 		FROM records.sc_task s JOIN records.task a ON a.id = s.id WHERE s.request_item = $1::uuid`, item, stateDone).Scan(&open, &done, &all, &last); err != nil {
@@ -190,9 +197,14 @@ func (g progress) next(ctx context.Context, item string) error {
 // item goes on after someone closed an item or opened it again by hand.
 func (g progress) item(ctx context.Context, id, state string) error {
 	if closed(state) {
-		if err := g.cancelTasks(ctx, id); err != nil {
+		if err := g.cancelBelow(ctx, id); err != nil {
 			return err
 		}
+		return g.request(ctx, id)
+	}
+	if yes, err := g.approved(ctx, id); err != nil {
+		return err
+	} else if !yes {
 		return g.request(ctx, id)
 	}
 	var waiting bool
@@ -238,7 +250,15 @@ func (g progress) request(ctx context.Context, item string) error {
 }
 
 func (g progress) cancelItems(ctx context.Context, request string) error {
-	return g.cancel(ctx, itemTable, "SELECT replace(a.id::text, '-', '') FROM records.sc_req_item i JOIN records.task a ON a.id = i.id WHERE i.request = $1::uuid AND a.active ORDER BY a.id FOR NO KEY UPDATE OF a", request, g.cancelTasks)
+	return g.cancel(ctx, itemTable, "SELECT replace(a.id::text, '-', '') FROM records.sc_req_item i JOIN records.task a ON a.id = i.id WHERE i.request = $1::uuid AND a.active ORDER BY a.id FOR NO KEY UPDATE OF a", request, g.cancelBelow)
+}
+
+// cancelBelow ends everything that an item waits for.
+func (g progress) cancelBelow(ctx context.Context, item string) error {
+	if err := g.approvals.Cancel(ctx, g.tx, g.c, item, g.all); err != nil {
+		return err
+	}
+	return g.cancelTasks(ctx, item)
 }
 
 func (g progress) cancelTasks(ctx context.Context, item string) error {
