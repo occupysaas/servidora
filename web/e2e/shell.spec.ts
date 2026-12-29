@@ -8,7 +8,7 @@ for (const [locale, theme] of [['en', 'dark'], ['de', 'light'], ['he', 'dark'], 
   for (const path of ['/', '/account', '/no/such/page']) {
     test(`${path} in ${locale}, ${theme}`, async ({ page }) => {
       await open(page, path, locale, theme)
-      await expect(page.locator('main p, main dl').first()).toBeVisible()
+      await expect(page.locator('main p, main dl, main li').first()).toBeVisible()
       await checkPage(page)
     })
   }
