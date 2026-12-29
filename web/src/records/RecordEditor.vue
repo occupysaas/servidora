@@ -7,7 +7,7 @@ import AppDialog from '../ui/AppDialog.vue'
 import FormField from '../ui/FormField.vue'
 import FormRow from '../ui/FormRow.vue'
 import { saveRecord, type Field, type Form, type Row } from './api'
-import { partsOf, toLocal, toUTC } from './fields'
+import { isLong, partsOf, toLocal, toUTC } from './fields'
 import ValueInput from './ValueInput.vue'
 
 // Adds a record, or changes `record`. It sends only what the person changed, so
@@ -19,7 +19,7 @@ const { t } = useI18n()
 // Several of these dialogs can be on a page, and each button names its form.
 const id = useId()
 const parts = computed(() => partsOf(props.form, (f) => !!f.write))
-const fields = computed(() => parts.value.flatMap((p) => [...p.short, ...p.long]))
+const fields = computed(() => parts.value.flatMap((p) => p.fields))
 const before = ref<Record<string, string>>({})
 const values = ref<Record<string, string>>({})
 const problems = ref<Record<string, string>>({})
@@ -79,14 +79,12 @@ async function save() {
     <form :id="id" novalidate @submit.prevent="save">
       <component :is="part.label ? 'fieldset' : 'div'" v-for="(part, i) in parts" :key="i" class="min-w-0">
       <legend v-if="part.label" class="mb-3 w-full border-b border-hair pb-1 text-lg font-bold"><bdi>{{ part.label }}</bdi></legend>
-      <FormRow v-if="part.short.length">
-        <FormField v-for="f in part.short" :key="f.name" :label="f.mandatory ? t('record.required', { field: f.label }) : f.label" :error="problems[f.name]" :hint="numbered(f) ? t('record.numberHint') : undefined">
+      <FormRow>
+        <FormField v-for="f in part.fields" :key="f.name" :class="{ 'col-span-full': isLong(f) }" :label="f.mandatory ? t('record.required', { field: f.label }) : f.label" :error="problems[f.name]"
+          :hint="numbered(f) ? t('record.numberHint') : f.type === 'journal' ? t('record.journalHint') : undefined">
           <ValueInput v-model="values[f.name]" :field="f" :name="record?.[f.name]?.display_value" :optional="!f.mandatory" />
         </FormField>
       </FormRow>
-      <FormField v-for="f in part.long" :key="f.name" :label="f.mandatory ? t('record.required', { field: f.label }) : f.label" :error="problems[f.name]" :hint="f.type === 'journal' ? t('record.journalHint') : undefined">
-        <ValueInput v-model="values[f.name]" :field="f" />
-      </FormField>
       </component>
       <div role="alert"><p v-if="failure" class="font-bold text-accent">{{ failure }}</p></div>
     </form>

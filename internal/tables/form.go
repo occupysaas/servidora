@@ -61,11 +61,17 @@ func (t *Table) Arranged() []Section {
 		sections = []Section{{Fields: []string{}}}
 	}
 	last := &sections[len(sections)-1]
+	var long []string // these look better below the others, unless someone placed them
 	for _, f := range t.All() {
-		if !placed[f.Name] && !f.Hidden {
+		switch {
+		case placed[f.Name] || f.Hidden:
+		case f.Type == Journal || f.Type == Text && f.MaxLength > defaultText:
+			long = append(long, f.Name)
+		default:
 			last.Fields = append(last.Fields, f.Name)
 		}
 	}
+	last.Fields = append(last.Fields, long...)
 	return sections
 }
 

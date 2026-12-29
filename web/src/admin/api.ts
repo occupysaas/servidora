@@ -18,7 +18,7 @@ export interface Table {
 }
 export interface Summary { name: string; label: string; extends?: string; hidden?: boolean; fields: number }
 export type Action = 'read' | 'create' | 'write' | 'delete'
-export interface Rule { action: Action; field?: string; role?: string; condition?: string }
+export interface Rule { action: Action; field?: string; role?: string; roleId?: string; condition?: string }
 
 const at = (table: string, rest = '') => `/tables/${encodeURIComponent(table)}${rest}`
 export const listTables = (search: string, offset: number, limit: number, signal?: AbortSignal) =>
@@ -31,7 +31,8 @@ export const changeField = (table: string, field: string, change: Partial<Pick<O
   call<Table>('PATCH', at(table, `/fields/${encodeURIComponent(field)}`), change)
 export const setForm = (table: string, form: Arrangement) => call<Table>('PUT', at(table, '/form'), form)
 export const getRules = (table: string) => call<{ rules: Rule[] }>('GET', at(table, '/rules'))
-export const setRules = (table: string, rules: Rule[]) => call<{ rules: Rule[] }>('PUT', at(table, '/rules'), { rules })
+/** With `was`, it is refused with 409 if someone else changed them meanwhile. */
+export const setRules = (table: string, rules: Rule[], was?: Rule[]) => call<{ rules: Rule[] }>('PUT', at(table, '/rules'), { rules, was })
 
 export const findTables: Search = async (text, signal) => {
   const { data } = await listTables(text, 0, 20, signal)

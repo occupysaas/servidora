@@ -15,7 +15,7 @@ import { useSave } from './useSave'
 // Adds an access rule to those that the table has.
 const props = defineProps<{ table: Table; rules: Rule[]; /** Those of the tables above too, for conditions. */ fields: readonly Field[] }>()
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ saved: [rules: Rule[]] }>()
+const emit = defineEmits<{ saved: [rules: Rule[]]; stale: [] }>()
 const { t } = useI18n()
 const id = useId()
 const { busy, problems, failure, reset, save } = useSave(id, ['action', 'field', 'role', 'condition'])
@@ -36,7 +36,6 @@ watch(open, (is) => {
   field.value = role.value = condition.value = ''
 }, { immediate: true })
 watch(field, () => {
-  condition.value = ''
   if (!actions.value.includes(action.value)) action.value = 'read'
 })
 
@@ -44,9 +43,10 @@ async function submit() {
   const rule: Rule = { action: action.value }
   if (field.value) rule.field = field.value
   if (everyone.value === 'role') rule.role = role.value
-  if (condition.value) rule.condition = condition.value
+  if (condition.value && !field.value) rule.condition = condition.value
   const done = await save({ role: everyone.value === 'role' && !role.value ? t('record.missing') : '' }, async () => {
-    const reply = await setRules(props.table.name, [...props.rules, rule])
+    const reply = await setRules(props.table.name, [...props.rules, rule], props.rules)
+    if (reply.status === 409) emit('stale')
     // The new rule is the last one, and its messages belong to this form.
     const start = `rules.${props.rules.length}.`
     if (reply.error?.fields) reply.error.fields = Object.fromEntries(Object.entries(reply.error.fields).map(([name, text]) => [name.startsWith(start) ? name.slice(start.length) : name, text]))

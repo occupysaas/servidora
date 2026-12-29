@@ -33,6 +33,7 @@ may do what. A mistake must be easy to put right.
 - A form has sections with an optional heading. Fields move with buttons, which work the same with a
   keyboard, a screen reader and on a phone.
 - Fields that nobody placed come at the end, so a new field is never missing without anyone noticing.
+- Hidden fields keep their place on the form for when they are shown again.
 - A form can leave fields out. Ones that need a value are always there. Lists and filters still have
   the ones that are left out.
 - A table without its own form uses that of the nearest table that it extends.
@@ -42,6 +43,8 @@ may do what. A mistake must be easy to put right.
 
 - One line for each rule: who can do what, with what, and only if. The condition is made with the
   filter dialog of the lists, which has "is me" and "is one of my groups".
+- If someone else changed the rules in the meantime, saving is refused and shows theirs first.
+- The log keeps the IDs of roles, so undoing never means another role that has the name now.
 - A condition that this dialog can't show, for example one with "or", is shown as it is stored.
 
 ## Server

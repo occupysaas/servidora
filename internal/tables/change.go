@@ -221,6 +221,7 @@ func (s *Service) ChangeField(ctx context.Context, by, table, field string, chan
 			switch {
 			case f.Type != Text:
 				wrong["maxLength"] = "Only text has a length."
+			case f.MaxLength == old.MaxLength:
 			case t.storage == "public.users" && old.storage != "":
 				wrong["maxLength"] = "This length can't change."
 			case f.MaxLength < old.MaxLength:
@@ -244,6 +245,7 @@ func (s *Service) ChangeField(ctx context.Context, by, table, field string, chan
 				}
 			}
 		}
+		checkChoosable(wrong, f)
 		if len(wrong) > 0 {
 			return httpapi.Invalid(wrong)
 		}
@@ -445,6 +447,7 @@ func checkField(c *Catalog, t *Table, f *Field) (string, error) {
 		column = "boolean NOT NULL DEFAULT false"
 	case Choice:
 		f.Choices = checkChoices(wrong, f.Choices)
+		checkChoosable(wrong, *f)
 		column = fmt.Sprintf("varchar(%d)", maxValue)
 	case Reference:
 		target := c.Table(f.Table)
@@ -494,6 +497,13 @@ func checkLabel(wrong map[string]string, label string) {
 func checkMandatory(wrong map[string]string, f Field) {
 	if f.Mandatory && f.Type == YesNo {
 		wrong["mandatory"] = "A yes or no field always has a value."
+	}
+}
+
+// checkChoosable keeps a field from needing a value that nobody can choose.
+func checkChoosable(wrong map[string]string, f Field) {
+	if f.Mandatory && f.Type == Choice && wrong["choices"] == "" && !slices.ContainsFunc(f.Choices, func(o Option) bool { return o.Active }) {
+		wrong["choices"] = "A field that needs a value needs an active choice."
 	}
 }
 

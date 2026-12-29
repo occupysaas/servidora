@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -19,6 +20,8 @@ const (
 	Write  = "write"
 	Delete = "delete"
 )
+
+var validID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 const (
 	maxRules     = 200 // for each table
@@ -36,7 +39,9 @@ type Rule struct {
 	// Condition is an encoded query that a record must fit. Fields have none.
 	Condition string `json:"condition,omitempty"`
 
-	RoleID string `json:"-"`
+	// RoleID says which role it is even if roles get other names. If both are
+	// sent, it counts.
+	RoleID string `json:"roleId,omitempty"`
 }
 
 // Protected says whether records of t decide who can do what. Whoever could
@@ -68,8 +73,9 @@ func readRules(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
 	return err
 }
 
-// SetRules replaces the rules of a table.
-func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule) (*Table, error) {
+// SetRules replaces the rules of a table. With was, it only does so if the table
+// still has these, so that nobody undoes the change of someone else unknowingly.
+func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule, was *[]Rule) (*Table, error) {
 	return s.change(ctx, table, func(tx *edit, c *Catalog) error {
 		t := c.Table(table)
 		if t == nil {
@@ -77,6 +83,9 @@ func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule) 
 		}
 		if len(rules) > maxRules {
 			return httpapi.Fail(http.StatusBadRequest, fmt.Sprintf("A table can't have more than %d rules.", maxRules))
+		}
+		if was != nil && !slices.Equal(*was, t.Rules) {
+			return httpapi.Fail(http.StatusConflict, "Someone else has changed the rules meanwhile. Look at them and try again.")
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM access_rules WHERE table_id = $1", t.ID); err != nil {
 			return err
@@ -110,11 +119,15 @@ func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule) 
 					field = &f.ID
 				}
 			}
-			if r.Role != "" {
+			if r.RoleID != "" && !validID.MatchString(r.RoleID) {
+				bad("role", "There is no such role any more.")
+			} else if r.Role != "" || r.RoleID != "" {
 				var id string
-				err := tx.QueryRow(ctx, "SELECT id::text FROM records.sys_user_role WHERE name = $1", r.Role).Scan(&id)
+				err := tx.QueryRow(ctx, "SELECT replace(id::text, '-', ''), name FROM records.sys_user_role WHERE CASE WHEN $2 = '' THEN name = $1 ELSE id = nullif($2, '')::uuid END", r.Role, r.RoleID).
+					Scan(&rules[i].RoleID, &rules[i].Role)
+				id = rules[i].RoleID
 				if errors.Is(err, pgx.ErrNoRows) {
-					bad("role", "There is no role with this name.")
+					bad("role", "There is no such role.")
 				} else if err != nil {
 					return err
 				}
@@ -137,10 +150,9 @@ func (s *Service) SetRules(ctx context.Context, by, table string, rules []Rule) 
 		if len(wrong) > 0 {
 			return httpapi.Invalid(wrong)
 		}
-		old := make([]Rule, len(t.Rules))
-		copy(old, t.Rules)
-		for i := range old {
-			old[i].RoleID = ""
+		old := t.Rules
+		if old == nil {
+			old = []Rule{}
 		}
 		if slices.Equal(old, rules) {
 			return nil

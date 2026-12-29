@@ -70,6 +70,20 @@ func TestForm(t *testing.T) {
 		}
 	}
 
+	// Long text comes last until someone places it.
+	must(t)(s.Create(t.Context(), by, Table{Name: "long", Label: "Long", Fields: append([]Field{{Name: "story", Label: "Story", Type: Text, MaxLength: 5000}}, text("a")...)}))
+	want("long text", shown("long"), "[{ [a story]}]")
+	must(t)(s.SetForm(t.Context(), by, "long", Form{Sections: []Section{{"", []string{"story", "a"}}}}))
+	want("long text that someone placed", shown("long"), "[{ [story a]}]")
+
+	// A field can't need a value that nobody can choose.
+	must(t)(s.AddField(t.Context(), by, "long", Field{Name: "size", Label: "Size", Type: Choice, Mandatory: true, Choices: []Option{{"s", "S", true}}}))
+	if _, err := s.ChangeField(t.Context(), by, "long", "size", FieldChange{Choices: &[]Option{{"s", "S", false}}}); err == nil {
+		t.Error("the last choice of a field that needs a value became inactive")
+	}
+	same := 254
+	must(t)(s.ChangeField(t.Context(), by, "sys_user", "email", FieldChange{MaxLength: &same}))
+
 	label := "Upper"
 	changed := must(t)(s.ChangeTable(t.Context(), by, "top", TableChange{Hidden: &yes}))
 	want("hidden", fmt.Sprint(changed.Hidden, " ", changed.Label), "true Top")

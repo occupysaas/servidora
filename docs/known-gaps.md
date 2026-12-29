@@ -32,5 +32,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T5 | An earlier value or a deleted record can't be brought back. | The history shows earlier values. |
 | T5 | The administration log can't be searched, and doesn't have what `servidora add-user` and `servidora set-password` do, nor who signed in. | `SELECT * FROM admin_log` in the database. |
 | T5 | Deleting a record that very many others point to takes long, because each of them changes: 13 seconds for a person who opened 400,000 tasks. | Make people inactive instead. |
-| T8 | If two administrators change the rules or the form of a table at the same time, the last one wins. | The administration log has both, and can undo. |
+| T8 | If two administrators arrange the form of a table at the same time, the last one wins. | The administration log has both, and can undo. |
 | T8 | There is one form for each table, the same for everyone. | Rules hide fields from people who may not read them. |

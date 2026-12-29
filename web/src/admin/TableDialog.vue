@@ -47,7 +47,8 @@ async function load(quiet = false) {
 const tabs = computed(() => (loaded.value ? [{ key: 'fields', label: t('table.tab.fields') }, { key: 'form', label: t('table.tab.form') }, { key: 'access', label: t('table.tab.access') }] : []))
 const conditionFields = computed(() => [...(loaded.value?.form.fields ?? []), ...standard.value])
 const { describe } = useCondition(() => conditionFields.value)
-const label = (name: string) => loaded.value?.form.fields.find((f) => f.name === name)?.label ?? loaded.value?.table.fields.find((f) => f.name === name)?.label ?? name
+const labels = computed(() => new Map([...(loaded.value?.table.fields ?? []), ...(loaded.value?.form.fields ?? [])].map((f) => [f.name, f.label])))
+const label = (name: string) => labels.value.get(name) ?? name
 function changed() {
   emit('changed')
   void load(true)
@@ -57,12 +58,20 @@ const removing = ref<number>()
 const asking = computed({ get: () => removing.value !== undefined, set: (is) => { if (!is) removing.value = undefined } })
 const busy = ref(false)
 const failure = ref('')
+const stale = ref('')
 watch(removing, () => (failure.value = ''))
+watch(asking, (is) => { if (is) stale.value = '' })
 async function removeRule() {
   if (busy.value || removing.value === undefined) return
   busy.value = true
-  const { data, error } = await setRules(loaded.value!.table.name, loaded.value!.rules.filter((_, i) => i !== removing.value))
+  const { data, error, status } = await setRules(loaded.value!.table.name, loaded.value!.rules.filter((_, i) => i !== removing.value), loaded.value!.rules)
   busy.value = false
+  if (status === 409) {
+    // The line that was chosen may be another one by now.
+    removing.value = undefined
+    stale.value = error?.message ?? ''
+    return void load(true)
+  }
   if (!data) return void (failure.value = [error?.message ?? t('error.connection'), ...Object.values(error?.fields ?? {})].join(' '))
   removing.value = undefined
   loaded.value!.rules = data.rules
@@ -115,6 +124,7 @@ watch(() => props.name, () => {
       <TabPanel tab="access">
         <AppButton class="mb-4" variant="primary" @click="ruling = true">{{ t('rule.add') }}</AppButton>
         <p class="mb-4 text-muted">{{ t(loaded.table.extends ? 'rule.hintAbove' : 'rule.hint') }}</p>
+        <div role="alert"><p v-if="stale" class="mb-4 font-bold text-accent">{{ stale }}</p></div>
         <EmptyState v-if="!loaded.rules.length" :title="t('rule.none')" quiet />
         <div v-else role="region" :aria-label="t('table.tab.access')" tabindex="0" class="overflow-x-auto rounded border border-hair">
           <table class="w-full border-collapse text-start">
@@ -133,8 +143,8 @@ watch(() => props.name, () => {
       </TabPanel>
       <TableEditor v-model:open="editing" :table="loaded.table" @saved="changed" />
       <FieldEditor v-model:open="fieldOpen" :table="loaded.table" :field="chosen?.field" @saved="changed" />
-      <FormDesigner v-model:open="arranging" :form="loaded.form" @saved="changed" />
-      <RuleEditor v-model:open="ruling" :table="loaded.table" :rules="loaded.rules" :fields="conditionFields" @saved="loaded.rules = $event" />
+      <FormDesigner v-model:open="arranging" :form="loaded.form" :table="loaded.table" @saved="changed" />
+      <RuleEditor v-model:open="ruling" :table="loaded.table" :rules="loaded.rules" :fields="conditionFields" @saved="loaded.rules = $event" @stale="load(true)" />
       <AppDialog v-model:open="asking" :busy="busy" :title="t('rule.removeQuestion')">
         <p v-if="removing !== undefined" class="wrap-anywhere"><bdi>{{ words(loaded.rules[removing]!) }}</bdi></p>
         <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
