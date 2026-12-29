@@ -10,7 +10,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | F4 | Nothing sends email yet except `servidora test-email`. | |
 | F4 | Pull requests aren't checked against GitHub's list of vulnerable packages. That needs a public repository. | `security.yml` checks each week and when packages change on `main`. |
 | F4 | If a proxy isn't named in `SERVIDORA_PROXIES`, or someone on your own private network pretends to be one, wrong passwords are only counted for each account, not for each network. Counting them for the proxy would lock everyone out at once. | Name your proxies. The log warns when one isn't named. |
-| T1 | Tables and fields can't be deleted, renamed or hidden. | Change the label, for example to "Old". |
+| T1 | Tables and fields can't be deleted, and their names for programs can't change. | Hide them, or change the label. |
 | T1 | A field can't be unique. | |
 | T3 | Times in "display" values are in UTC, not in the person's time zone. | |
 | T3 | The Table API answers and reads JSON only, not XML. | Programs ask for `application/json`. |
@@ -27,9 +27,10 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T4 | Rules can only allow. There are none that forbid something to someone who another rule allows it. | |
 | T4 | If no two records can have the same value, for example a number, a refused change tells that a record with this value exists, even to someone who can't read it. | |
 | T6 | The filter dialog can't make conditions with "or", or about fields of a referenced record. | Put the query in the address, after `?query=`. |
-| T6 | Every form shows all fields in the order in which they were added. | T8 brings a designer. |
 | T6 | Finding a record by its name reads all names of a table, which can be slow for very large ones. | |
 | T6 | Names of tables, fields and choices are only in the language that someone entered them in. | |
 | T5 | An earlier value or a deleted record can't be brought back. | The history shows earlier values. |
 | T5 | The administration log can't be searched, and doesn't have what `servidora add-user` and `servidora set-password` do, nor who signed in. | `SELECT * FROM admin_log` in the database. |
 | T5 | Deleting a record that very many others point to takes long, because each of them changes: 13 seconds for a person who opened 400,000 tasks. | Make people inactive instead. |
+| T8 | If two administrators change the rules or the form of a table at the same time, the last one wins. | The administration log has both, and can undo. |
+| T8 | There is one form for each table, the same for everyone. | Rules hide fields from people who may not read them. |
