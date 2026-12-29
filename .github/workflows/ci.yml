@@ -101,7 +101,10 @@ jobs:
       - run: npm ci && npm run build
         working-directory: web
       - run: go build -o servidora ./cmd/servidora
-      - run: npx playwright install --with-deps chromium
+      # It has hung before, until the job's time was up.
+      - run: |
+          install() { timeout -k 10 240 npx playwright install --with-deps chromium; }
+          install || install
         working-directory: web
       - run: npm run test:e2e -- --project=${{ matrix.project }}
         working-directory: web

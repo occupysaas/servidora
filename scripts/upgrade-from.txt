@@ -2,3 +2,4 @@
 # leading "v", e.g. "0.1.0"). Blank lines and lines starting with "#" are ignored.
 # Append each stable or preview release here after it is published so CI verifies
 # upgrading from every earlier release.
+0.1.0-rc.1
