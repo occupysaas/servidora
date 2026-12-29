@@ -16,7 +16,7 @@ func TestSophidoraIntegration(t *testing.T) {
 	t.Parallel()
 
 	var mu sync.Mutex
-	var createdTitle, createdSpace, createdHTML string
+	var createdTitle, createdSpace, createdHTML, searched string
 
 	wiki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sophidora_test_token" {
@@ -34,30 +34,38 @@ func TestSophidoraIntegration(t *testing.T) {
 				},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/sophidora/1/search":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"results": []map[string]any{
-					{
-						"type":       "page",
-						"id":         "101",
-						"pageId":     "101",
-						"title":      "VPN reconnect runbook",
-						"spaceId":    "10",
-						"spaceName":  "Knowledge Base",
-						"excerpt":    []map[string]any{{"text": "Reset the ", "match": false}, {"text": "VPN", "match": true}},
-						"modifiedAt": "2026-12-29T00:00:00Z",
-					},
-					{
-						"type":       "page",
-						"id":         "102",
-						"pageId":     "102",
-						"title":      "Split-tunnel DNS fixes",
-						"spaceId":    "10",
-						"spaceName":  "Knowledge Base",
-						"excerpt":    []map[string]any{{"text": "Flush resolver cache", "match": false}},
-						"modifiedAt": "2026-12-28T00:00:00Z",
-					},
+			all := []map[string]any{
+				{
+					"type":       "page",
+					"id":         "102",
+					"pageId":     "102",
+					"title":      "Split-tunnel DNS fixes",
+					"spaceId":    "20",
+					"spaceName":  "Engineering",
+					"excerpt":    []map[string]any{{"text": "Flush resolver cache", "match": false}},
+					"modifiedAt": "2026-12-28T00:00:00Z",
 				},
-			})
+				{
+					"type":       "page",
+					"id":         "101",
+					"pageId":     "101",
+					"title":      "VPN reconnect runbook",
+					"spaceId":    "10",
+					"spaceName":  "Knowledge Base",
+					"excerpt":    []map[string]any{{"text": "Reset the ", "match": false}, {"text": "VPN", "match": true}},
+					"modifiedAt": "2026-12-29T00:00:00Z",
+				},
+			}
+			found := []map[string]any{}
+			for _, page := range all {
+				if in := r.URL.Query().Get("spaceId"); in == "" || in == page["spaceId"] {
+					found = append(found, page)
+				}
+			}
+			mu.Lock()
+			searched = r.URL.Query().Get("query")
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"results": found})
 		case r.Method == http.MethodGet && r.URL.Path == "/wiki/api/v2/pages/101":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":      "101",
@@ -81,12 +89,19 @@ func TestSophidoraIntegration(t *testing.T) {
 			createdTitle = req.Title
 			createdHTML = req.Body.Value
 			mu.Unlock()
-			w.WriteHeader(http.StatusOK)
+			id := "205"
+			switch req.Title {
+			case "Short":
+				id = "206"
+			case "Nothing":
+				_, _ = w.Write([]byte("{}"))
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":      "205",
+				"id":      id,
 				"title":   req.Title,
 				"spaceId": req.SpaceID,
-				"_links":  map[string]any{"webui": "/pages/205"},
+				"_links":  map[string]any{"webui": "/pages/" + id},
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -130,12 +145,12 @@ func TestSophidoraIntegration(t *testing.T) {
 	ada.want(404, "GET", "/api/servidora/1/incidents/"+taskID+"/articles", "")
 	ada.want(404, "GET", "/api/servidora/1/incidents/not-an-id/articles", "")
 
-	// Mei (caller) can read articles & suggestions on her own incident, but cannot write/link/draft/create or list spaces.
+	// Mei (caller) can read the articles of her own incident, but can't search the wiki, link, draft, create or list spaces.
 	meiList := mei.want(200, "GET", "/api/servidora/1/incidents/"+incID+"/articles", "")
 	equal(t, "configured", meiList.at("configured"), true)
 	equal(t, "mei canWrite", meiList.at("canWrite"), false)
 	equal(t, "unresolved", meiList.at("resolved"), false)
-	mei.want(200, "GET", "/api/servidora/1/incidents/"+incID+"/articles/suggestions", "")
+	mei.want(403, "GET", "/api/servidora/1/incidents/"+incID+"/articles/suggestions?q=salaries", "")
 	mei.want(403, "POST", "/api/servidora/1/incidents/"+incID+"/articles", `{"pageId":"101"}`)
 	mei.want(403, "GET", "/api/servidora/1/incidents/"+incID+"/articles/draft", "")
 	mei.want(403, "POST", "/api/servidora/1/incidents/"+incID+"/articles/create", `{"spaceId":"10"}`)
@@ -150,6 +165,9 @@ func TestSophidoraIntegration(t *testing.T) {
 	sugg := bob.want(200, "GET", "/api/servidora/1/incidents/"+incID+"/articles/suggestions", "")
 	equal(t, "suggestion query", sugg.at("query"), "VPN drops on macOS")
 	equal(t, "suggestion count", len(sugg.at("suggestions").([]any)), 2)
+	equal(t, "the default space first", sugg.at("suggestions", 0, "pageId"), "101")
+	bob.want(400, "GET", "/api/servidora/1/incidents/"+incID+"/articles/suggestions?q="+strings.Repeat("x", 201), "")
+	bob.want(400, "POST", "/api/servidora/1/incidents/"+incID+"/articles", `{"title":"Long","url":"https://example.com/`+strings.Repeat("文", 400)+`"}`)
 
 	// Bob links page 101 by pageId alone -> hydrated from Sophidora.
 	linked := bob.want(201, "POST", "/api/servidora/1/incidents/"+incID+"/articles", `{"pageId":"101"}`)
@@ -199,6 +217,46 @@ func TestSophidoraIntegration(t *testing.T) {
 	equal(t, "sent title", createdTitle, "VPN drops on macOS")
 	if !strings.Contains(createdHTML, incNum) || strings.Contains(createdHTML, "SUPER_SECRET_INTERNAL_NOTE") {
 		t.Errorf("unexpected created HTML: %s", createdHTML)
+	}
+	mu.Unlock()
+
+	// What someone empties stays out of the article.
+	bob.want(400, "POST", "/api/servidora/1/incidents/"+incID+"/articles/create", `{"title":" "}`)
+	bob.want(201, "POST", "/api/servidora/1/incidents/"+incID+"/articles/create", `{"title":"Short","summary":"","resolution":""}`)
+	mu.Lock()
+	if strings.Contains(createdHTML, "IPv6") || strings.Contains(createdHTML, "15 minutes") {
+		t.Errorf("emptied texts were published: %s", createdHTML)
+	}
+	mu.Unlock()
+
+	// Sophidora made the article, but linking fails: the answer says where it is.
+	lost := bob.want(500, "POST", "/api/servidora/1/incidents/"+incID+"/articles/create", `{"title":"Twice"}`)
+	if message := lost.at("error", "message").(string); !strings.Contains(message, wiki.URL+"/pages/205") {
+		t.Errorf("the answer doesn't say where the article is: %s", message)
+	}
+	// An answer without a page isn't linked.
+	bob.want(502, "POST", "/api/servidora/1/incidents/"+incID+"/articles/create", `{"title":"Nothing"}`)
+
+	// Fields that Bob can't read are neither searched for nor published.
+	ada.want(201, "POST", nowPath+"sys_user_role", `{"name":"keeper"}`)
+	for table, fields := range map[string][]string{"task": {"short_description", "description"}, "incident": {"close_notes"}} {
+		rules := ada.want(200, "GET", tablesPath+"/"+table+"/rules", "").at("rules").([]any)
+		for _, field := range fields {
+			rules = append(rules, map[string]any{"action": "read", "field": field, "role": "keeper"})
+		}
+		encoded, err := json.Marshal(map[string]any{"rules": rules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ada.want(200, "PUT", tablesPath+"/"+table+"/rules", string(encoded))
+	}
+	hidden := bob.want(200, "GET", "/api/servidora/1/incidents/"+incID+"/articles/draft", "")
+	bob.want(200, "GET", "/api/servidora/1/incidents/"+incID+"/articles/suggestions", "")
+	mu.Lock()
+	for _, text := range []string{hidden.at("title").(string), hidden.at("storageHtml").(string), searched} {
+		if strings.Contains(text, "VPN") || strings.Contains(text, "15 minutes") || strings.Contains(text, "IPv6") {
+			t.Errorf("a field that Bob can't read is in %q", text)
+		}
 	}
 	mu.Unlock()
 

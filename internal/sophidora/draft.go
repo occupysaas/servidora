@@ -176,7 +176,11 @@ func ValidateLinkURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return "", errors.New("Enter a valid http:// or https:// URL.")
 	}
-	return u.String(), nil
+	// Written out, letters outside ASCII take more room.
+	if s = u.String(); len(s) > maxURLLen {
+		return "", errors.New("Enter a shorter URL.")
+	}
+	return s, nil
 }
 
 // ValidateSameOriginURL ensures raw is a safe URL with the exact same scheme

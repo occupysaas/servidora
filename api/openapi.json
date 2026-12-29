@@ -5438,7 +5438,7 @@
             }
           },
           "400": {
-            "description": "Another limit is needed.",
+            "description": "Another limit or a shorter text is needed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5449,6 +5449,16 @@
           },
           "401": {
             "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person can't change this incident.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5684,6 +5694,16 @@
           },
           "409": {
             "description": "The incident is not resolved, or a Sophidora page with that title already exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The article was made in Sophidora, but couldn't be linked. The message has its address.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7873,7 +7893,8 @@
           "resolution": {
             "type": "string"
           }
-        }
+        },
+        "description": "Texts that aren't sent come from the incident. An empty one stays empty."
       }
     }
   }

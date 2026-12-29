@@ -116,20 +116,20 @@ export function filterUnlinkedSuggestions(suggestions: readonly ArticleSuggestio
   return suggestions.filter((s) => !linkedIds.has(s.pageId))
 }
 
-/** Renders an offline plain-text/Markdown article outline from a resolved incident draft. */
-export function formatArticleDraftText(draft: ArticleDraft): string {
+/** Renders an article outline as Markdown, with headings in the language of the page. */
+export function formatArticleDraftText(draft: ArticleDraft, t: (key: string) => string): string {
   const lines = [`# ${draft.title}`, '']
   if (draft.summary.trim()) {
-    lines.push('## Issue', '', draft.summary.trim(), '')
+    lines.push(`## ${t('articles.summary')}`, '', draft.summary.trim(), '')
   }
   if (draft.resolution.trim()) {
-    lines.push('## Resolution', '', draft.resolution.trim(), '')
+    lines.push(`## ${t('articles.resolution')}`, '', draft.resolution.trim(), '')
   }
   const meta: string[] = []
-  if (draft.category.trim()) meta.push(`- Category: ${draft.category.trim()}`)
-  if (draft.number.trim()) meta.push(`- Source incident: ${draft.number.trim()}`)
+  if (draft.category.trim()) meta.push(`- ${t('articles.category')}: ${draft.category.trim()}`)
+  if (draft.number.trim()) meta.push(`- ${t('articles.source')}: ${draft.number.trim()}`)
   if (meta.length) {
-    lines.push('## Details', '', ...meta)
+    lines.push(`## ${t('record.details')}`, '', ...meta)
   }
   return lines.join('\n').trim()
 }

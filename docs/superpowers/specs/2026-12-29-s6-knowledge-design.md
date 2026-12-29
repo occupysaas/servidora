@@ -83,9 +83,13 @@ Access follows the incident's own access rules:
 
 - Anyone who cannot read the incident gets `404` on all incident article
   endpoints (never revealing whether the incident exists).
-- Anyone who can read the incident can see its linked articles and suggestions.
-- Only someone who can edit (`write`) the incident can link, unlink, preview a
+- Anyone who can read the incident can see its linked articles.
+- Only someone who can edit (`write`) the incident can get suggestions, link, unlink, preview a
   draft, or create a Sophidora article from it (`403` otherwise).
+- The search sees all that Servidora's account may read in Sophidora. That's why
+  the person who reported an incident can't use it.
+- An incident can have up to 100 articles.
+- If Sophidora made an article and linking it fails, the answer says where it is.
 - Draft generation reads only incident fields that the caller is permitted to
   read (never leaking restricted fields such as `work_notes`).
 - Starting an article requires the incident to be Resolved (`state = '6'`) or

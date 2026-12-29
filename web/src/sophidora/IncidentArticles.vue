@@ -65,7 +65,7 @@ async function loadArticles() {
     return
   }
   state.value = data
-  if (data.configured) {
+  if (data.configured && data.canWrite) {
     void loadSuggestions('')
   } else {
     suggestions.value = []
@@ -75,11 +75,11 @@ async function loadArticles() {
 
 async function loadSuggestions(query: string) {
   searchController?.abort()
-  searchController = new AbortController()
+  const mine = searchController = new AbortController()
   suggestionsLoading.value = true
   suggestionsProblem.value = ''
-  const { data, error } = await getIncidentSuggestions(props.id, query, searchController.signal)
-  if (searchController.signal.aborted) return
+  const { data, error } = await getIncidentSuggestions(props.id, query, mine.signal)
+  if (mine.signal.aborted) return
   suggestionsLoading.value = false
   if (!data) {
     suggestionsProblem.value = error?.message ?? t('error.connection')
@@ -183,6 +183,8 @@ const createOpen = ref(false)
 const createLoading = ref(false)
 const createBusy = ref(false)
 const createFailure = ref('')
+const createStart = ref('')
+const createNow = computed(() => JSON.stringify([draftTitle.value, draftSummary.value, draftResolution.value]))
 const createProblems = ref<Record<string, string>>({})
 const spaces = ref<SophidoraSpace[]>([])
 const spaceId = ref('')
@@ -194,13 +196,14 @@ const offlineOpen = ref(false)
 const copied = ref(false)
 
 const spaceOptions = computed(() => spaces.value.map((s) => ({ value: s.id, label: `${s.name} (${s.key})` })))
-const offlineOutline = computed(() => (offlineDraft.value ? formatArticleDraftText(offlineDraft.value) : ''))
+const offlineOutline = computed(() => (offlineDraft.value ? formatArticleDraftText(offlineDraft.value, t) : ''))
 
 async function openStartArticle() {
   actionError.value = ''
   createFailure.value = ''
   createProblems.value = {}
   createLoading.value = true
+  createStart.value = createNow.value
   if (state.value?.configured) {
     createOpen.value = true
     const [draftRes, spacesRes] = await Promise.all([getArticleDraft(props.id), listSophidoraSpaces()])
@@ -212,6 +215,7 @@ async function openStartArticle() {
     draftTitle.value = draftRes.data.title
     draftSummary.value = draftRes.data.summary
     draftResolution.value = draftRes.data.resolution
+    createStart.value = createNow.value
     if (!spacesRes.data) {
       createFailure.value = spacesRes.error?.message ?? t('error.connection')
       return
@@ -324,7 +328,7 @@ async function copyOutline() {
       </ul>
     </section>
 
-    <section>
+    <section v-if="state.canWrite">
       <h3 class="mb-3 border-b border-hair pb-2 text-lg font-bold">{{ t('articles.suggested') }}</h3>
       <p v-if="!state.configured" class="text-muted">{{ t('articles.notConfigured') }}</p>
       <template v-else>
@@ -388,7 +392,7 @@ async function copyOutline() {
       </template>
     </AppDialog>
 
-    <AppDialog v-model:open="createOpen" wide :busy="createBusy" :title="t('articles.createTitle')">
+    <AppDialog v-model:open="createOpen" :busy="createBusy" :dirty="!createLoading && createNow !== createStart" :title="t('articles.createTitle')">
       <LoadingSpinner v-if="createLoading" />
       <form v-else :id="createFormId" novalidate @submit.prevent="submitCreate">
         <FormField :label="t('articles.space')" :error="createProblems.spaceId">

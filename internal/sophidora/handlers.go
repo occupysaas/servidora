@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -23,6 +24,9 @@ import (
 
 const incidentTable = "incident"
 
+// maxLinks is how many articles an incident can have. The page shows them all.
+const maxLinks = 100
+
 var (
 	errNoIncident     = httpapi.Fail(http.StatusNotFound, "There is no such incident.")
 	errNoLink         = httpapi.Fail(http.StatusNotFound, "There is no such linked article.")
@@ -30,6 +34,7 @@ var (
 	errNotConfigured  = httpapi.Fail(http.StatusServiceUnavailable, "Sophidora is not configured.")
 	errNotResolved    = httpapi.Fail(http.StatusConflict, "Resolve the incident before starting an article from it.")
 	errAlreadyLinked  = httpapi.Fail(http.StatusConflict, "This article is already linked to the incident.")
+	errFull           = httpapi.Fail(http.StatusConflict, fmt.Sprintf("An incident can have up to %d articles.", maxLinks))
 	errUpstreamFailed = httpapi.Fail(http.StatusBadGateway, "Sophidora couldn't be reached.")
 )
 
@@ -42,6 +47,9 @@ type Service struct {
 	BaseURL      string
 	DefaultSpace string
 	Origin       func(*http.Request) string
+
+	mu           sync.Mutex
+	defaultSpace string // ID of DefaultSpace, once Sophidora said it
 }
 
 // Routes registers the Sophidora integration endpoints under /api/servidora/1.
@@ -110,11 +118,13 @@ type linkRequest struct {
 	SpaceName string `json:"spaceName"`
 }
 
+// createRequest has what goes into the article. Only what isn't sent comes from
+// the incident: a text that someone emptied stays empty.
 type createRequest struct {
-	SpaceID    string `json:"spaceId"`
-	Title      string `json:"title"`
-	Summary    string `json:"summary"`
-	Resolution string `json:"resolution"`
+	SpaceID    string  `json:"spaceId"`
+	Title      *string `json:"title"`
+	Summary    *string `json:"summary"`
+	Resolution *string `json:"resolution"`
 }
 
 func (s *Service) spaces(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -171,13 +181,18 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, p access.Person) 
 
 func (s *Service) suggestions(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	ctx, id := r.Context(), r.PathValue("id")
-	inc, _, err := s.loadIncident(ctx, id, p, false)
+	// The search sees all that Servidora's account may read in Sophidora, so it's
+	// only for those who work on the incident, not for who reported it.
+	inc, _, err := s.loadIncident(ctx, id, p, true)
 	if err != nil {
 		return err
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if q == "" {
 		q = BuildSearchQuery(inc)
+	}
+	if utf8.RuneCountInString(q) > maxSearchLen {
+		return httpapi.Invalid(map[string]string{"q": fmt.Sprintf("Enter at most %d characters.", maxSearchLen)})
 	}
 	limit := defaultLimit
 	if raw := r.URL.Query().Get("limit"); raw != "" {
@@ -205,7 +220,7 @@ func (s *Service) suggestions(w http.ResponseWriter, r *http.Request, p access.P
 			linkedPages[l.PageID] = true
 		}
 	}
-	found, err := s.Client.SearchPages(ctx, q, "", limit+len(linkedPages))
+	found, err := s.search(ctx, q, limit+len(linkedPages))
 	if err != nil {
 		return s.mapUpstreamError(r, err)
 	}
@@ -225,6 +240,56 @@ func (s *Service) suggestions(w http.ResponseWriter, r *http.Request, p access.P
 		Suggestions: filtered,
 	})
 	return nil
+}
+
+// search looks in the default space first, then everywhere.
+func (s *Service) search(ctx context.Context, q string, limit int) ([]Suggestion, error) {
+	var found []Suggestion
+	if space := s.defaultSpaceID(ctx); space != "" {
+		var err error
+		if found, err = s.Client.SearchPages(ctx, q, space, limit); err != nil {
+			return nil, err
+		}
+	}
+	if len(found) >= limit {
+		return found, nil
+	}
+	seen := map[string]bool{}
+	for _, item := range found {
+		seen[item.PageID] = true
+	}
+	all, err := s.Client.SearchPages(ctx, q, "", limit)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range all {
+		if !seen[item.PageID] {
+			found = append(found, item)
+		}
+	}
+	return found, nil
+}
+
+// defaultSpaceID asks Sophidora once. Without an answer, no space comes first.
+func (s *Service) defaultSpaceID(ctx context.Context) string {
+	if s.DefaultSpace == "" {
+		return ""
+	}
+	s.mu.Lock()
+	known := s.defaultSpace
+	s.mu.Unlock()
+	if known != "" {
+		return known
+	}
+	spaces, err := s.Client.ListSpaces(ctx)
+	if err != nil {
+		return ""
+	}
+	known = matchDefaultSpace(spaces, s.DefaultSpace)
+	s.mu.Lock()
+	s.defaultSpace = known
+	s.mu.Unlock()
+	return known
 }
 
 func (s *Service) link(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -390,20 +455,20 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, p access.Person
 	}
 	draft := BuildDraft(inc, s.incidentURL(r, id), true)
 
-	title := strings.TrimSpace(body.Title)
-	if title == "" {
-		title = draft.Title
+	sent := func(value *string, otherwise string) string {
+		if value == nil {
+			return otherwise
+		}
+		return strings.TrimSpace(*value)
 	}
-	summary := strings.TrimSpace(body.Summary)
-	if summary == "" {
-		summary = draft.Summary
-	}
-	resolution := strings.TrimSpace(body.Resolution)
-	if resolution == "" {
-		resolution = draft.Resolution
-	}
+	title := sent(body.Title, draft.Title)
+	summary := sent(body.Summary, draft.Summary)
+	resolution := sent(body.Resolution, draft.Resolution)
 
 	problems := map[string]string{}
+	if title == "" {
+		problems["title"] = "Enter a title."
+	}
 	if utf8.RuneCountInString(title) > maxTitleLen {
 		problems["title"] = fmt.Sprintf("Enter at most %d characters.", maxTitleLen)
 	}
@@ -416,12 +481,14 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, p access.Person
 
 	spaceID := strings.TrimSpace(body.SpaceID)
 	spaceName := ""
-	if spaceID == "" && s.DefaultSpace != "" {
+	if spaceID != "" || s.DefaultSpace != "" {
 		spaces, err := s.Client.ListSpaces(ctx)
 		if err != nil {
 			return s.mapUpstreamError(r, err)
 		}
-		spaceID = matchDefaultSpace(spaces, s.DefaultSpace)
+		if spaceID == "" {
+			spaceID = matchDefaultSpace(spaces, s.DefaultSpace)
+		}
 		for _, sp := range spaces {
 			if sp.ID == spaceID {
 				spaceName = sp.Name
@@ -436,6 +503,18 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, p access.Person
 		return httpapi.Invalid(problems)
 	}
 
+	links, err := s.fetchLinks(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(links) >= maxLinks {
+		return errFull
+	}
+
+	// From here on, an article without a link would be lost. It's finished even if
+	// the person closes the page.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*httpTimeout)
+	defer cancel()
 	storageHTML := RenderStorageHTML(summary, resolution, draft.Category, inc.Number, s.incidentURL(r, id))
 	page, err := s.Client.CreatePage(ctx, CreatePageRequest{
 		SpaceID:     spaceID,
@@ -448,17 +527,6 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, p access.Person
 	if page.SpaceName != "" {
 		spaceName = page.SpaceName
 	}
-	if spaceName == "" {
-		// Best-effort space name resolution without failing the already-created page.
-		if spaces, err := s.Client.ListSpaces(ctx); err == nil {
-			for _, sp := range spaces {
-				if sp.ID == page.SpaceID {
-					spaceName = sp.Name
-					break
-				}
-			}
-		}
-	}
 
 	created, err := s.insertLink(ctx, id, p, ArticleLink{
 		PageID:              page.ID,
@@ -469,7 +537,8 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, p access.Person
 		CreatedFromIncident: true,
 	})
 	if err != nil {
-		return err
+		slog.Error("an article was made but not linked", "incident", id, "page", page.ID, "error", err)
+		return httpapi.Fail(http.StatusInternalServerError, "The article was made in Sophidora, but couldn't be linked. Link it by its URL instead of making it again: "+page.URL)
 	}
 	httpapi.JSON(w, http.StatusCreated, created)
 	return nil
@@ -496,7 +565,13 @@ func (s *Service) insertLink(ctx context.Context, incidentID string, p access.Pe
 		if !writable {
 			return errReadOnly
 		}
-		var linkedBy string
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM incident_articles WHERE incident_id = $1::uuid`, incidentID).Scan(&count); err != nil {
+			return err
+		}
+		if count >= maxLinks {
+			return errFull
+		}
 		err = tx.QueryRow(ctx, `INSERT INTO incident_articles (incident_id, page_id, title, url, space_id, space_name, created_from_incident, linked_by)
 			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8::uuid)
 			RETURNING replace(id::text, '-', ''), page_id, title, url, space_id, space_name, created_from_incident, linked_at`,
@@ -509,8 +584,7 @@ func (s *Service) insertLink(ctx context.Context, incidentID string, p access.Pe
 			}
 			return err
 		}
-		linkedBy = p.Name
-		out.LinkedBy = linkedBy
+		out.LinkedBy = p.Name
 		return nil
 	})
 	return out, err
@@ -675,7 +749,12 @@ func (s *Service) mapUpstreamError(r *http.Request, err error) error {
 			return httpapi.Fail(http.StatusBadGateway, "Sophidora rejected the configured credentials.")
 		}
 	}
-	if r.Context().Err() == nil {
+	// What Sophidora says can repeat texts of the incident, so only the status is logged.
+	switch {
+	case r.Context().Err() != nil:
+	case upstream != nil:
+		slog.Warn("sophidora request failed", "path", r.URL.Path, "status", upstream.Status)
+	default:
 		slog.Warn("sophidora request failed", "path", r.URL.Path, "error", err)
 	}
 	return errUpstreamFailed

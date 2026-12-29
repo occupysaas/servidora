@@ -316,12 +316,7 @@ func (c *HTTPClient) GetPage(ctx context.Context, pageID string) (Page, error) {
 	if err := c.doJSON(ctx, http.MethodGet, "/wiki/api/v2/pages/"+url.PathEscape(id), nil, &p); err != nil {
 		return Page{}, err
 	}
-	return Page{
-		ID:      p.ID,
-		Title:   p.Title,
-		SpaceID: p.SpaceID,
-		URL:     resolvePageURL(c.baseURL, p.ID, p.Links.Webui),
-	}, nil
+	return c.page(p)
 }
 
 // ListSpaces lists active Sophidora spaces via /wiki/api/v2/spaces.
@@ -351,6 +346,14 @@ func (c *HTTPClient) CreatePage(ctx context.Context, req CreatePageRequest) (Pag
 	var p sophidoraPage
 	if err := c.doJSON(ctx, http.MethodPost, "/wiki/api/v2/pages", payload, &p); err != nil {
 		return Page{}, err
+	}
+	return c.page(p)
+}
+
+// page refuses an answer that doesn't say which page it is.
+func (c *HTTPClient) page(p sophidoraPage) (Page, error) {
+	if _, err := cleanPageID(p.ID); err != nil || strings.TrimSpace(p.Title) == "" {
+		return Page{}, errors.New("sophidora answered without a page")
 	}
 	return Page{
 		ID:      p.ID,
@@ -384,6 +387,11 @@ func (c *HTTPClient) doJSON(ctx context.Context, method, pathAndQuery string, bo
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		// The address has the text that was searched for, and errors are logged.
+		var u *url.Error
+		if errors.As(err, &u) {
+			err = u.Err
+		}
 		return fmt.Errorf("request sophidora: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()

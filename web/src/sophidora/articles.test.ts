@@ -41,13 +41,13 @@ describe('formatArticleDraftText', () => {
       storageHtml: '<h2>Issue</h2><p>VPN disconnects every 15 minutes.</p>',
       configured: false,
     }
-    const text = formatArticleDraftText(draft)
+    const text = formatArticleDraftText(draft, (key) => `<${key}>`)
     expect(text).toContain('# VPN drops on macOS')
-    expect(text).toContain('## Issue')
+    expect(text).toContain('## <articles.summary>')
     expect(text).toContain('VPN disconnects every 15 minutes.')
-    expect(text).toContain('## Resolution')
+    expect(text).toContain('## <articles.resolution>')
     expect(text).toContain('Disabled IPv6 fallback.')
-    expect(text).toContain('- Category: Network / VPN')
-    expect(text).toContain('- Source incident: INC0000042')
+    expect(text).toContain('- <articles.category>: Network / VPN')
+    expect(text).toContain('- <articles.source>: INC0000042')
   })
 })
