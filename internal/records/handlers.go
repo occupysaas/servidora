@@ -94,6 +94,10 @@ func (s *Service) handle(h func(http.ResponseWriter, *http.Request, auth.User) e
 			if a := r.Header.Get("Accept"); a != "" && !strings.Contains(a, "application/json") && !strings.Contains(a, "*/*") && !strings.Contains(a, "application/*") {
 				return httpapi.Fail(http.StatusNotAcceptable, "Servidora answers with application/json only.")
 			}
+			if _, err := url.ParseQuery(r.URL.RawQuery); err != nil {
+				// Go would leave out the wrong part, and maybe a condition with it.
+				return httpapi.Fail(http.StatusBadRequest, "The parameters in the address are not valid.")
+			}
 			return h(w, r, user)
 		}()
 		if err == nil {
@@ -184,8 +188,14 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) erro
 	if !params.Has("sysparm_query") {
 		// Conditions can also be parameters of their own.
 		for _, name := range slices.Sorted(maps.Keys(params)) {
-			if !strings.HasPrefix(name, "sysparm_") && len(q.groups[0]) < maxConditions {
-				q.groups[0] = append(q.groups[0], []condition{{field: name, operator: "=", value: params.Get(name), loose: true}})
+			if strings.HasPrefix(name, "sysparm_") {
+				continue
+			}
+			if len(q.groups[0]) >= maxConditions {
+				return httpapi.Fail(http.StatusBadRequest, "The query has too many conditions.")
+			}
+			for _, value := range params[name] {
+				q.groups[0] = append(q.groups[0], []condition{{field: name, operator: "=", value: value, loose: true}})
 			}
 		}
 	}
@@ -387,15 +397,16 @@ func (s *Service) change(w http.ResponseWriter, r *http.Request, u auth.User) er
 // save adds a record if id is empty, and changes that one otherwise.
 func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id string) error {
 	ctx := r.Context()
-	c, t, err := s.table(r)
-	if err != nil {
-		return err
-	}
 	v, err := s.view(r)
 	if err != nil {
 		return err
 	}
 	sent, err := fields(w, r)
+	if err != nil {
+		return err
+	}
+	// After the body, which can take a while to arrive: the fields may change.
+	c, t, err := s.table(r)
 	if err != nil {
 		return err
 	}
@@ -435,8 +446,8 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id s
 	return nil
 }
 
-func (s *Service) delete(w http.ResponseWriter, r *http.Request, _ auth.User) error {
-	_, t, err := s.table(r)
+func (s *Service) delete(w http.ResponseWriter, r *http.Request, u auth.User) error {
+	c, t, err := s.table(r)
 	if err != nil {
 		return err
 	}
@@ -444,7 +455,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, _ auth.User) er
 	if !ok {
 		return errNoRecord
 	}
-	if err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, t, id) }); err != nil {
+	if err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, u.Email) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

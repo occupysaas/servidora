@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -166,7 +165,10 @@ func one(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id 
 	}
 	defer rows.Close()
 	if !rows.Next() {
-		return errors.Join(rows.Err(), errNoRecord)
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		return errNoRecord
 	}
 	_, _ = out.WriteString(`{"result":`)
 	if err := writeRecord(out, rows, all, v); err != nil {

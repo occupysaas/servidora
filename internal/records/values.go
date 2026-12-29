@@ -3,6 +3,7 @@ package records
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -56,11 +57,7 @@ func text(v any, shown bool) (string, bool) {
 	case json.Number:
 		s := v.String()
 		if strings.ContainsAny(s, "eE") {
-			f, err := v.Float64()
-			if err != nil {
-				return "", false
-			}
-			s = strconv.FormatFloat(f, 'f', -1, 64)
+			return plain(s)
 		}
 		return s, true
 	case map[string]any:
@@ -75,6 +72,24 @@ func text(v any, shown bool) (string, bool) {
 		return text(inner, shown)
 	}
 	return "", false
+}
+
+// plain writes a number without its exponent, and keeps every digit that a field
+// can have.
+func plain(s string) (string, bool) {
+	at := strings.IndexAny(s, "eE")
+	if exponent, err := strconv.Atoi(s[at+1:]); err != nil || exponent < -1000 || exponent > 100 || at > 1000 {
+		return "", false // also keeps the server from writing out a million digits
+	}
+	n, ok := new(big.Rat).SetString(s)
+	if !ok {
+		return "", false
+	}
+	s = strings.TrimRight(strings.TrimRight(n.FloatString(30), "0"), ".")
+	if s == "-0" {
+		s = "0"
+	}
+	return s, true
 }
 
 func hasChoice(f *tables.Field, value string) bool {

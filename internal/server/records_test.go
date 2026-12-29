@@ -203,7 +203,7 @@ func TestQueries(t *testing.T) {
 		answer := ada.want(400, "GET", nowPath+"task?sysparm_query="+url.QueryEscape(query), "")
 		equal(t, query, answer.at("status"), "failure")
 	}
-	for _, params := range []string{"sysparm_limit=-1", "sysparm_limit=10001", "sysparm_offset=x", "sysparm_display_value=yes"} {
+	for _, params := range []string{"sysparm_limit=-1", "sysparm_limit=10001", "sysparm_offset=x", "sysparm_display_value=yes", "number=%zz", "a=1;number=B"} {
 		ada.want(400, "GET", nowPath+"task?"+params, "")
 	}
 
@@ -301,6 +301,38 @@ func TestWrongRecords(t *testing.T) {
 	sneaky.want(200, "GET", nowPath+"task/"+id, "")
 	token := ada.want(201, "POST", tokensPath, `{"name":"Program"}`).at("token").(string)
 	s.withToken("ada@example.com", token).want(200, "GET", nowPath+"task/"+id, "")
+}
+
+// Deleting a record changes those that point to it, and programs can see that.
+func TestDeleteReferenced(t *testing.T) {
+	t.Parallel()
+	s, ada := desk(t)
+	mei := ada.add("person", `{"name":"Mei"}`)
+	id := ada.add("task", `{"number":"A","caller":"`+mei+`"}`)
+	other := ada.add("task", `{"number":"B"}`)
+	s.addUser("kai@example.com", "Kai", true)
+	s.signIn("kai@example.com").want(204, "DELETE", nowPath+"person/"+mei, "")
+	now := ada.want(200, "GET", nowPath+"task/"+id, "")
+	equal(t, "caller", now.at("result", "caller"), "")
+	equal(t, "changes", now.at("result", "sys_mod_count"), "1")
+	equal(t, "changed by", now.at("result", "sys_updated_by"), "kai@example.com")
+	equal(t, "the other task", ada.want(200, "GET", nowPath+"task/"+other, "").at("result", "sys_mod_count"), "0")
+}
+
+// A journal can be endless, but an answer isn't.
+func TestLongJournal(t *testing.T) {
+	t.Parallel()
+	s, ada := desk(t)
+	id := ada.add("task", `{"number":"A","notes":"First"}`)
+	s.exec("INSERT INTO journal_entries (record_id, field_id, body, created_at, created_by) SELECT record_id, field_id, 'Entry ' || n, created_at, created_by FROM journal_entries, generate_series(1, 150) n")
+	notes := func() string {
+		return ada.want(200, "GET", nowPath+"task/"+id+"?sysparm_display_value=true", "").at("result", "notes").(string)
+	}
+	equal(t, "entries", strings.Count(notes(), "Entry "), 100)
+	s.exec("UPDATE journal_entries SET body = repeat('é', 5000)")
+	if got := []rune(notes()); len(got) != 200_002 || got[len(got)-1] != '…' {
+		t.Errorf("the journal has %d characters", len(got))
+	}
 }
 
 // Programs change one record at the same moment. No change gets lost.

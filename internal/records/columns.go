@@ -43,6 +43,10 @@ var standard = []struct {
 const (
 	maxSteps = 5  // references to follow in one name
 	maxJoins = 50 // for all names of a request
+
+	// What an answer shows of a journal: its newest entries.
+	maxEntries = 100
+	maxJournal = 200_000 // characters
 )
 
 // builder makes one SELECT. It joins the tables that names lead to.
@@ -143,8 +147,10 @@ func (c column) display() string {
 	case c.kind == tables.Reference:
 		return fmt.Sprintf("(SELECT %s FROM %s d WHERE d.id = %s)", title(c.target, "d"), c.target.SQL(), c.sql)
 	case c.kind == tables.Journal:
-		return fmt.Sprintf(`(SELECT string_agg(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' - ' || created_by || E'\n' || body, E'\n\n' ORDER BY id DESC)
-			FROM journal_entries WHERE record_id = %s AND field_id = %d)`, c.record, c.field.ID)
+		return fmt.Sprintf(`(SELECT CASE WHEN length(s) > %d THEN left(s, %d) || E'\n…' ELSE s END FROM (
+			SELECT string_agg(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' - ' || created_by || E'\n' || body, E'\n\n' ORDER BY id DESC)
+			FROM (SELECT * FROM journal_entries WHERE record_id = %s AND field_id = %d ORDER BY id DESC LIMIT %d) e) j (s))`,
+			maxJournal, maxJournal, c.record, c.field.ID, maxEntries)
 	}
 	return c.value()
 }
