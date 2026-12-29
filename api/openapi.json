@@ -4217,6 +4217,179 @@
           }
         }
       }
+    },
+    "/api/servidora/1/changes/{id}": {
+      "get": {
+        "operationId": "getChange",
+        "summary": "Read what goes with a change",
+        "description": "The change itself is a record of the table change_request.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such item, or the person can't see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/servidora/1/change-settings": {
+      "get": {
+        "operationId": "getChangeSettings",
+        "summary": "Read who authorizes changes",
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person isn't an administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setChangeSettings",
+        "summary": "Choose who authorizes changes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Done.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangeSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Something is wrong.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The person isn't an administrator.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5884,6 +6057,149 @@
             ],
             "format": "date",
             "description": "The last day."
+          }
+        }
+      },
+      "Change": {
+        "type": "object",
+        "required": [
+          "state",
+          "next",
+          "approvals",
+          "tasks",
+          "moreTasks",
+          "clashes",
+          "more"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "The label of the state."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "state",
+                "label"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The states that the person can choose now. Change the record to choose one."
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestApproval"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "number",
+                "name",
+                "state",
+                "active"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "active": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "description": "At most 100, the open ones first."
+          },
+          "moreTasks": {
+            "type": "boolean",
+            "description": "Whether there are more tasks than these."
+          },
+          "clashes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "number",
+                "name",
+                "state",
+                "start",
+                "end",
+                "same"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "start": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "end": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "same": {
+                  "type": "boolean",
+                  "description": "Whether the same group or person would do both."
+                }
+              }
+            },
+            "description": "Other changes that are planned for the same time, up to 50."
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether there are more clashes."
+          }
+        }
+      },
+      "ChangeSettings": {
+        "type": "object",
+        "required": [
+          "authorize"
+        ],
+        "properties": {
+          "authorize": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovalRule"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who authorizes changes. null for administrators."
           }
         }
       }

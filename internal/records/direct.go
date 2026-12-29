@@ -39,6 +39,16 @@ func Readable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id strin
 	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Read)
 }
 
+// Visible is a query for the IDs of the records of a table that the person may
+// read, to use inside another one. Its arguments come after those in args.
+func Visible(c *tables.Catalog, table string, p access.Person, args ...any) (string, []any, error) {
+	t := c.Table(table)
+	b := newBuilder(c, t, p)
+	b.args = args
+	sql := "SELECT a.id" + b.from() + " WHERE " + b.permit(t, "a", tables.Read)
+	return sql, b.args, b.err
+}
+
 // Check looks at a value for f as if someone saved it, and returns how it is
 // stored and what people see. If it is wrong, it says why.
 func Check(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f tables.Field, s string, p access.Person) (value, shown, wrong string, err error) {
@@ -81,4 +91,9 @@ func Check(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f tables.Field, s 
 // it because two changes waited for each other.
 func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error {
 	return writing(ctx, db, do)
+}
+
+// Writable says whether the person may change a record.
+func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, p access.Person) (bool, error) {
+	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
 }

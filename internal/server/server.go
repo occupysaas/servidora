@@ -16,6 +16,7 @@ import (
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
 	items "github.com/occupysaas/servidora/internal/catalog"
+	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
@@ -82,15 +83,35 @@ func routes(c Config) (*http.ServeMux, error) {
 	catalog.Routes(mux, accounts)
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
-	answers.Settled, answers.Describe = asked.Settled, asked.Describe
+	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
+		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
+			return err
+		}
+		return planned.Settled(ctx, tx, c, task, approved, p)
+	}
+	answers.Describe = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (approvals.Subject, error) {
+		about, err := asked.Describe(ctx, tx, task)
+		if err != nil {
+			return about, err
+		}
+		return about, changes.Describe(ctx, tx, c, task, &about)
+	}
 	data := &records.Service{Tables: catalog, Auth: accounts, Changed: map[string]func(context.Context, pgx.Tx, *tables.Catalog, string, []string, bool, access.Person) error{
-		"task": asked.Changed, "sysapproval_approver": answers.Changed,
+		"task": func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error {
+			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
+				return err
+			}
+			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
+		},
+		"sysapproval_approver": answers.Changed,
 	}}
 	data.Routes(mux)
 	data.AppRoutes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
 	asked.Routes(mux)
 	answers.Routes(mux)
+	planned.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.

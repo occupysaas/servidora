@@ -51,7 +51,7 @@ type Service struct {
 	// same transaction.
 	Settled func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error
 	// Describe returns what someone has to know about a task to answer.
-	Describe func(ctx context.Context, tx pgx.Tx, task string) (Subject, error)
+	Describe func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (Subject, error)
 }
 
 // Rule says who approves.
@@ -356,4 +356,28 @@ func (s *Service) Changed(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id 
 		return errOwn
 	}
 	return s.answered(ctx, tx, c, id, *round, map[string]any{}, false, p)
+}
+
+// Answer is what someone who was asked said.
+type Answer struct {
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// Answers are those of everyone who was ever asked about a task, in order,
+// without those who needn't answer any more.
+func Answers(ctx context.Context, tx pgx.Tx, task string) ([]Answer, error) {
+	rows, err := tx.Query(ctx, `SELECT coalesce(d.name, u.name, ''), coalesce(a.state, ''), coalesce(a.comments, '')
+		FROM records.sysapproval_approver a LEFT JOIN users u ON u.id = a.approver LEFT JOIN users d ON d.id = a.decided_by
+		WHERE a.sysapproval = $1::uuid AND a.state <> 'cancelled' ORDER BY a.id DESC LIMIT 200`, task)
+	if err != nil {
+		return nil, err
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Answer])
+	if all == nil {
+		all = []Answer{}
+	}
+	slices.Reverse(all)
+	return all, err
 }

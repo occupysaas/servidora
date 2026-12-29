@@ -19,6 +19,7 @@ import RecordList from './RecordList.vue'
 // the tab and what is chosen there, so that going back leads to the same place.
 const props = defineProps<{ record?: { table: string; id: string } }>()
 const RequestDetails = defineAsyncComponent(() => import('../requests/RequestDetails.vue'))
+const ChangeDetails = defineAsyncComponent(() => import('../changes/ChangeDetails.vue'))
 const emit = defineEmits<{ close: []; open: [table: string, id: string]; changed: [] }>()
 const { t } = useI18n()
 const { show, standard } = useFields()
@@ -119,6 +120,7 @@ async function remove() {
           <AppButton v-if="loaded.can.write" variant="primary" @click="editing = true">{{ t('action.edit') }}</AppButton>
           <AppButton v-if="loaded.can.delete" variant="danger" @click="deleting = true">{{ t('action.delete') }}</AppButton>
         </div>
+        <ChangeDetails v-if="loaded.can.table === 'change_request'" :id="record!.id" :form="loaded.form" @moved="saved" @open="(table, id) => emit('open', table, id)" />
         <section v-for="(part, i) in parts" :key="i">
         <h3 v-if="part.label" class="mb-3 border-b border-hair pb-1 text-lg font-bold"><bdi>{{ part.label }}</bdi></h3>
         <dl class="mb-6 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">

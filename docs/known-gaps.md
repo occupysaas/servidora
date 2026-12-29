@@ -46,3 +46,10 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | Q3 | If someone becomes inactive after they were asked, nobody else is asked. | An administrator answers for them. |
 | Q3 | Someone who becomes a deputy gets no email about what was asked before. | It is on their "Approvals" page. |
 | Q3 | An email can arrive twice if the mail server's answer got lost. | One answer counts. |
+| H1 | Changes at the same time are found by their times, groups and people, not by what they change. That needs H3. There are no times in which changes are forbidden. | The calendar shows what else is planned. |
+| H1 | Everyone in the assignment group is asked to assess a change, and the first answer counts. | |
+| H1 | The same people authorize all changes, whatever their risk. | Choose a group in which all must approve. |
+| H1 | A change that repeats has to be made each time. | Standard changes take their plan from a template. |
+| H1 | The states of changes can't be edited in the administration. Neither can choices that a table has of its own for a field that it inherits. | |
+| H1 | Programs that count on ServiceNow's values for risk, type and result may need other ones. | The labels are the usual ones. X3 checks the values. |
+| H1 | If a group is deleted, it disappears from changes that were approved with it. | They can't start without a group. Make groups inactive, or set the change back to New. |

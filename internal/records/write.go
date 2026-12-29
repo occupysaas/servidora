@@ -215,6 +215,26 @@ func nextNumber(ctx context.Context, tx pgx.Tx, t *tables.Table) (string, error)
 	return "", nil
 }
 
+// fits checks choices once it is known to which table the record belongs. A
+// table can have others than the one that it extends.
+func fits(t *tables.Table, ch change) error {
+	wrong := map[string]string{}
+	for _, s := range ch.sets {
+		if s.value == nil || s.field.Type != tables.Choice {
+			continue
+		}
+		if f := t.Field(s.field.Name); !hasChoice(f, *s.value) {
+			wrong[f.Name] = "This isn't one of the choices."
+		} else if s.field.Varies() && inactive(f, *s.value) {
+			wrong[f.Name] = "This choice is no longer offered."
+		}
+	}
+	if len(wrong) > 0 {
+		return httpapi.Invalid(wrong)
+	}
+	return nil
+}
+
 func inactive(f *tables.Field, value string) bool {
 	return f.Type == tables.Choice && slices.ContainsFunc(f.Choices, func(o tables.Option) bool { return o.Value == value && !o.Active })
 }
@@ -258,6 +278,9 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 
 // insert adds a record and returns its ID.
 func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
+	if err := fits(t, ch); err != nil {
+		return "", err
+	}
 	if err := reachable(ctx, tx, c, ch, p); err != nil {
 		return "", err
 	}
@@ -364,6 +387,19 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	}
 	if len(changed.sets) == 0 && len(ch.entries) == 0 {
 		return nil, nil
+	}
+	own := t
+	if slices.ContainsFunc(changed.sets, func(s set) bool { return s.field.Varies() }) {
+		var class int
+		if err := tx.QueryRow(ctx, "SELECT class FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
+			return nil, err
+		}
+		if own = c.OfID(class); own == nil {
+			return nil, fmt.Errorf("no table has the number %d", class)
+		}
+	}
+	if err := fits(own, changed); err != nil {
+		return nil, err
 	}
 	if err := reachable(ctx, tx, c, changed, p); err != nil {
 		return nil, err
