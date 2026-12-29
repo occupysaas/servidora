@@ -125,7 +125,7 @@ async function confirmDelete() {
 
 <template>
   <section v-if="visible" class="mt-6" :aria-label="t('files.title')">
-    <h3 class="mb-3 border-b border-hair pb-1 text-lg font-bold">{{ t('files.title') }}</h3>
+    <p class="mb-3 border-b border-hair pb-1 text-lg font-bold">{{ t('files.title') }}</p>
 
     <EmptyState v-if="failed && !list" :title="t('error.title')" :text="t('error.text')">
       <AppButton @click="load">{{ t('error.retry') }}</AppButton>

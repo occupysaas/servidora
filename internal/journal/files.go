@@ -141,7 +141,7 @@ func validateFileName(raw string) (string, error) {
 		return "", httpapi.Invalid(map[string]string{"file": "The file name can't contain path segments."})
 	}
 	for _, r := range name {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f {
 			return "", httpapi.Invalid(map[string]string{"file": "The file name contains invalid characters."})
 		}
 	}

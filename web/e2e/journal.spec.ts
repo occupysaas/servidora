@@ -27,16 +27,17 @@ test('staff distinguish work notes from comments, attach files, and notes never 
     await open(page, `/records/incident?open=incident/${incId}`)
     const d = dialog(page)
 
-    await expect(d.locator('[data-journal-mode="internal"]')).toBeVisible()
-    await d.getByLabel('Work notes').fill('STAFF_ONLY_INTERNAL_NOTE')
+    const composer = d.locator('[data-journal-mode]')
+    await expect(composer).toHaveAttribute('data-journal-mode', 'internal')
+    await composer.getByLabel('Work notes').fill('STAFF_ONLY_INTERNAL_NOTE')
     await button(page, 'Add work note').click()
     const noteCard = d.locator('[data-journal-entry="internal"]').filter({ hasText: 'STAFF_ONLY_INTERNAL_NOTE' })
     await expect(noteCard).toBeVisible()
     await expect(noteCard).toContainText('Staff only')
 
-    await d.getByRole('button', { name: /Comments/ }).click()
-    await expect(d.locator('[data-journal-mode="public"]')).toBeVisible()
-    await d.getByLabel('Comments').fill('Hello, we are investigating your VPN issue.')
+    await composer.getByRole('button', { name: /Comments/ }).click()
+    await expect(composer).toHaveAttribute('data-journal-mode', 'public')
+    await composer.getByLabel('Comments').fill('Hello, we are investigating your VPN issue.')
     await button(page, 'Post comment').click()
     const commentCard = d.locator('[data-journal-entry="public"]').filter({ hasText: 'Hello, we are investigating your VPN issue.' })
     await expect(commentCard).toBeVisible()
@@ -72,7 +73,7 @@ test('staff distinguish work notes from comments, attach files, and notes never 
     await expect(md.getByText('Staff only')).toHaveCount(0)
 
     // Requester posts a reply comment and attaches a file without record write access.
-    await md.getByLabel('Comments').fill('Thanks, still dropping every 10 minutes.')
+    await md.locator('[data-journal-mode="public"]').getByLabel('Comments').fill('Thanks, still dropping every 10 minutes.')
     await button(meiPage, 'Post comment').click()
     await expect(md.getByText('Thanks, still dropping every 10 minutes.')).toBeVisible()
 
@@ -96,3 +97,29 @@ test('staff distinguish work notes from comments, attach files, and notes never 
     await reqCtx.close()
   }
 })
+
+for (const [locale, theme] of [['en', 'dark'], ['he', 'light']] as const) {
+  test(`comments, work notes and files in ${locale}, ${theme}`, async ({ page }) => {
+    const created = await page.request.post('/api/now/table/incident', { data: { short_description: `Look ${unique()}` } })
+    expect(created.status()).toBe(201)
+    const { sys_id: incId } = (await created.json()).result as { sys_id: string }
+    expect((await page.request.post(`/api/servidora/1/records/incident/${incId}/journal`, {
+      data: { field: 'work_notes', body: 'Internal triage note' },
+    })).status()).toBe(201)
+    expect((await page.request.post(`/api/servidora/1/records/incident/${incId}/journal`, {
+      data: { field: 'comments', body: 'Customer visible update' },
+    })).status()).toBe(201)
+    expect((await page.request.post(`/api/servidora/1/records/incident/${incId}/files`, {
+      multipart: {
+        file: { name: 'trace.txt', mimeType: 'text/plain', buffer: Buffer.from('trace\n') },
+      },
+    })).status()).toBe(201)
+
+    await open(page, `/records/incident?open=incident/${incId}`, locale, theme)
+    const d = dialog(page)
+    await expect(d.locator('[data-journal-entry="internal"]')).toBeVisible()
+    await expect(d.locator('[data-journal-entry="public"]')).toBeVisible()
+    await expect(d.locator('[data-file-entry="public"]')).toBeVisible()
+    await checkPage(page)
+  })
+}

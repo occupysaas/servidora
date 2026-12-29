@@ -46,6 +46,8 @@ func TestValidateFileName(t *testing.T) {
 		"line\nbreak.txt",
 		"tab\tname.txt",
 		"del\x7fname.txt",
+		"invoice_\u202egnp.exe",
+		"bidi\u2066spoof.txt",
 		string([]byte{0xff, 0xfe, '.', 't', 'x', 't'}),
 		strings.Repeat("a", 256) + ".txt",
 	}
