@@ -533,6 +533,10 @@ func empty(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, i
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
+	if f.Owner().Name == "sc_cat_item" && f.Name == "role" {
+		// Without the role, everyone could ask for them.
+		return nil, httpapi.Fail(http.StatusConflict, "Catalog items are only for this role. Change them first.")
+	}
 	// erase counts all fields that it empties in a record as one change.
 	if _, err := tx.Exec(ctx, "INSERT INTO record_history (record_id, version, field_id, old_value, at, by) SELECT a.id, a.version + 1, $2, replace("+
 		fieldSQL(f, "a")+"::text, '-', ''), date_trunc('second', clock_timestamp()), $3"+where, ids, f.ID, who); err != nil {
