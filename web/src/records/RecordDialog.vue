@@ -21,6 +21,7 @@ const props = defineProps<{ record?: { table: string; id: string } }>()
 const RequestDetails = defineAsyncComponent(() => import('../requests/RequestDetails.vue'))
 const ChangeDetails = defineAsyncComponent(() => import('../changes/ChangeDetails.vue'))
 const ItemMap = defineAsyncComponent(() => import('../cmdb/ItemMap.vue'))
+const TaskSlas = defineAsyncComponent(() => import('../sla/TaskSlas.vue'))
 const emit = defineEmits<{ close: []; open: [table: string, id: string]; changed: [] }>()
 const { t } = useI18n()
 const { show, standard } = useFields()
@@ -57,8 +58,11 @@ watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
 const title = computed(() => (loaded.value ? `${loaded.value.form.label}: ${loaded.value.can.title}` : t('record.title')))
 /** Only items have relationships. */
 const mapped = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'cmdb_rel_ci' && r.field === 'parent'))
+/** Tasks and tables that extend task can carry service level targets. */
+const hasSlas = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'task_sla' && r.field === 'task'))
 const tabs = computed(() => (loaded.value ? [
   { key: 'details', label: t('record.details') },
+  ...(hasSlas.value ? [{ key: 'slas', label: t('sla.title') }] : []),
   ...(mapped.value ? [{ key: 'map', label: t('map.title') }] : []),
   ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
   { key: 'history', label: t('history.title') },
@@ -136,6 +140,7 @@ async function remove() {
         </section>
         <RequestDetails v-if="['sc_request', 'sc_req_item', 'sc_task'].includes(loaded.can.table)" :id="record!.id" inside @open="(table, id) => emit('open', table, id)" />
       </TabPanel>
+      <TabPanel v-if="hasSlas" tab="slas"><TaskSlas v-if="tab === 'slas'" :id="record!.id" /></TabPanel>
       <TabPanel v-if="mapped" tab="map"><ItemMap v-if="tab === 'map'" :id="record!.id" @open="(table, id) => emit('open', table, id)" /></TabPanel>
       <TabPanel v-if="loaded.form.related.length" tab="related">
         <FormField class="max-w-md" :label="t('record.relatedFrom')"><SelectInput v-model="source" :options="sources" /></FormField>

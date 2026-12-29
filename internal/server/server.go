@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -23,6 +24,7 @@ import (
 	"github.com/occupysaas/servidora/internal/imports"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
+	"github.com/occupysaas/servidora/internal/sla"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -39,6 +41,8 @@ type Config struct {
 	OIDC auth.OIDCConfig
 	// Proxies are the networks of proxies whose X-Forwarded-For is true.
 	Proxies []netip.Prefix
+	// Now overrides the clock for service level target calculations in tests.
+	Now func() time.Time
 }
 
 // New returns the handler for the whole site.
@@ -86,11 +90,15 @@ func routes(c Config) (*http.ServeMux, error) {
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	targets := &sla.Service{DB: c.DB, Tables: catalog, Auth: accounts, Now: c.Now}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
 		if err := asked.Settled(ctx, tx, c, task, approved, p); err != nil {
 			return err
 		}
-		return planned.Settled(ctx, tx, c, task, approved, p)
+		if err := planned.Settled(ctx, tx, c, task, approved, p); err != nil {
+			return err
+		}
+		return targets.Evaluate(ctx, tx, c, task, p)
 	}
 	answers.Describe = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string) (approvals.Subject, error) {
 		about, err := asked.Describe(ctx, tx, task)
@@ -104,9 +112,13 @@ func routes(c Config) (*http.ServeMux, error) {
 			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
 				return err
 			}
-			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
+			if err := planned.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
+				return err
+			}
+			return targets.Changed(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
+		"task_sla":             targets.TaskSLAChanged,
 	}}
 	data.Routes(mux)
 	data.AppRoutes(mux)
@@ -114,6 +126,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	asked.Routes(mux)
 	answers.Routes(mux)
 	planned.Routes(mux)
+	targets.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)

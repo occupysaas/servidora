@@ -486,6 +486,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person
 	if t.Chain()[0].Name == "sysapproval_approver" {
 		return httpapi.Fail(http.StatusConflict, "Approvals can't be deleted. They go with what they are for.")
 	}
+	if t.Chain()[0].Name == "task_sla" {
+		return httpapi.Fail(http.StatusConflict, "Service level targets can't be deleted. They go with their task.")
+	}
 	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err
 	}

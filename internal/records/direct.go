@@ -181,3 +181,21 @@ func Writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error
 func Writable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string, p access.Person) (bool, error) {
 	return allowed(ctx, tx, c, c.Table(table), id, p, tables.Write)
 }
+
+// MatchesCondition says whether record id of t fits an encoded-query condition.
+// An empty condition always matches. Conditions are evaluated with Servidora's
+// rights while keeping p for scripts such as javascript:gs.getUserID().
+func MatchesCondition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, condition string, p access.Person) (yes bool, err error) {
+	if condition == "" {
+		return true, nil
+	}
+	b := newBuilder(c, t, access.System)
+	b.me, b.strict = p, true
+	where, err := b.condition1(condition)
+	if err != nil {
+		return false, err
+	}
+	sql := "SELECT EXISTS (SELECT" + b.from() + " WHERE a.id = " + b.arg(id) + "::uuid AND (" + where + "))"
+	err = tx.QueryRow(ctx, sql, b.args...).Scan(&yes)
+	return yes, err
+}
