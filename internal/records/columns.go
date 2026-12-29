@@ -63,13 +63,39 @@ func newBuilder(c *tables.Catalog, t *tables.Table) *builder {
 	return &builder{catalog: c, table: t, joined: map[string]place{}}
 }
 
+// source reads the records of t under the name alias, with the tables that t
+// extends. The topmost table has what every record has, and is called alias.
+func source(t *tables.Table, alias, join string) string {
+	sql := ""
+	for i, level := range t.Chain() {
+		if i == 0 {
+			sql = level.SQL() + " " + alias
+			continue
+		}
+		name := levelName(level, alias)
+		sql += join + level.SQL() + " " + name + " ON " + name + ".id = " + alias + ".id"
+	}
+	return sql
+}
+
+func levelName(t *tables.Table, alias string) string {
+	if depth := len(t.Chain()) - 1; depth > 0 {
+		return fmt.Sprintf("%s_%d", alias, depth)
+	}
+	return alias
+}
+
+func fieldSQL(f *tables.Field, alias string) string {
+	return levelName(f.Owner(), alias) + "." + f.Column()
+}
+
 func (b *builder) arg(v any) string {
 	b.args = append(b.args, v)
 	return fmt.Sprintf("$%d", len(b.args))
 }
 
 func (b *builder) from() string {
-	return " FROM " + b.table.SQL() + " a" + strings.Join(b.joins, "")
+	return " FROM " + source(b.table, "a", " JOIN ") + strings.Join(b.joins, "")
 }
 
 // column finds what a name leads to. It answers false if there is no such field.
@@ -91,7 +117,7 @@ func (b *builder) column(name string) (column, bool, error) {
 				return column{}, false, httpapi.Fail(http.StatusBadRequest, "The request follows too many references: "+name)
 			}
 			next = place{fmt.Sprintf("j%d", len(b.joins)), col.target}
-			b.joins = append(b.joins, fmt.Sprintf(" LEFT JOIN %s %s ON %s.id = %s", col.target.SQL(), next.alias, next.alias, col.sql))
+			b.joins = append(b.joins, " LEFT JOIN ("+source(col.target, next.alias, " JOIN ")+") ON "+next.alias+".id = "+col.sql)
 			b.joined[path] = next
 		}
 		at = next
@@ -113,7 +139,7 @@ func (b *builder) in(at place, name string) (column, bool) {
 	if f == nil {
 		return column{}, false
 	}
-	return column{sql: at.alias + "." + f.Column(), kind: f.Type, field: f, target: b.catalog.Table(f.Table), record: at.alias + ".id"}, true
+	return column{sql: fieldSQL(f, at.alias), kind: f.Type, field: f, target: b.catalog.Table(f.Table), record: at.alias + ".id"}, true
 }
 
 // value is the stored value as text, or NULL if there is none.
@@ -141,7 +167,7 @@ func (c column) display() string {
 	case c.kind == tables.Choice:
 		return fmt.Sprintf("coalesce((SELECT label FROM field_choices WHERE field_id = %d AND value = %s), %s)", c.field.ID, c.sql, c.sql)
 	case c.kind == tables.Reference:
-		return fmt.Sprintf("(SELECT %s FROM %s d WHERE d.id = %s)", title(c.target, "d"), c.target.SQL(), c.sql)
+		return fmt.Sprintf("(SELECT %s FROM %s WHERE d.id = %s)", title(c.target, "d"), source(c.target, "d", " JOIN "), c.sql)
 	case c.kind == tables.Journal:
 		return fmt.Sprintf(`(SELECT string_agg(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' - ' || created_by || E'\n' || body, E'\n\n' ORDER BY id DESC)
 			FROM journal_entries WHERE record_id = %s AND field_id = %d)`, c.record, c.field.ID)
@@ -154,8 +180,7 @@ func (c column) display() string {
 func title(t *tables.Table, alias string) string {
 	id := "replace(" + alias + ".id::text, '-', '')"
 	var best *tables.Field
-	for i := range t.Fields {
-		f := &t.Fields[i]
+	for _, f := range t.All() {
 		if f.Type != tables.Text {
 			continue
 		}
@@ -170,5 +195,5 @@ func title(t *tables.Table, alias string) string {
 	if best == nil {
 		return id
 	}
-	return "coalesce(" + alias + "." + best.Column() + ", " + id + ")"
+	return "coalesce(" + fieldSQL(best, alias) + ", " + id + ")"
 }

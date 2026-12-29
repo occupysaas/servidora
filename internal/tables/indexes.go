@@ -3,7 +3,6 @@ package tables
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -57,16 +56,19 @@ func unlock(ctx context.Context, conn *pgxpool.Conn) {
 }
 
 type index struct {
-	Field, Table int
-	Broken       bool // half built
+	Name, Schema  string
+	Table, Column string
+	Broken        bool // half built
 }
 
 // missing finds the reference fields without a usable index.
 func missing(ctx context.Context, db interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }) ([]index, error) {
-	rows, err := db.Query(ctx, `SELECT f.id, f.table_id, i.indexrelid IS NOT NULL FROM fields f
-		LEFT JOIN pg_index i ON i.indexrelid = to_regclass(format('records.i%s', f.id))
+	rows, err := db.Query(ctx, `SELECT 'i' || f.id, s.schema, coalesce(t.storage, 'records.t' || t.id), coalesce(f.storage, 'f' || f.id), i.indexrelid IS NOT NULL
+		FROM fields f JOIN tables t ON t.id = f.table_id
+		CROSS JOIN LATERAL (SELECT split_part(coalesce(t.storage, 'records.'), '.', 1)) s (schema)
+		LEFT JOIN pg_index i ON i.indexrelid = to_regclass(format('%s.i%s', s.schema, f.id))
 		WHERE f.type = 'reference' AND i.indisvalid IS NOT TRUE ORDER BY f.id`)
 	if err != nil {
 		return nil, err
@@ -102,12 +104,12 @@ func addIndexes(ctx context.Context, conn *pgxpool.Conn) error {
 	var failed []error // one busy table doesn't stop the others
 	for _, i := range todo {
 		if i.Broken {
-			if _, err := conn.Exec(ctx, fmt.Sprintf("DROP INDEX CONCURRENTLY records.i%d", i.Field)); err != nil {
+			if _, err := conn.Exec(ctx, "DROP INDEX CONCURRENTLY "+i.Schema+"."+i.Name); err != nil {
 				failed = append(failed, err)
 				continue
 			}
 		}
-		if _, err := conn.Exec(ctx, fmt.Sprintf("CREATE INDEX CONCURRENTLY i%d ON records.t%d (f%d)", i.Field, i.Table, i.Field)); err != nil {
+		if _, err := conn.Exec(ctx, "CREATE INDEX CONCURRENTLY "+i.Name+" ON "+i.Table+" ("+i.Column+")"); err != nil {
 			failed = append(failed, err)
 		}
 	}

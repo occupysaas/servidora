@@ -29,10 +29,20 @@ const (
 
 // Table is a table with its fields, in the order they were added.
 type Table struct {
-	ID     int     `json:"-"`
-	Name   string  `json:"name"`
-	Label  string  `json:"label"`
+	ID    int    `json:"-"`
+	Name  string `json:"name"`
+	Label string `json:"label"`
+	// Extends is the name of the table that this one adds fields to. Its records
+	// are records of that table too.
+	Extends string `json:"extends,omitempty"`
+	// Prefix is what the numbers of new records start with. Without one, a table
+	// uses that of the table it extends.
+	Prefix string `json:"numberPrefix,omitempty"`
+	// Fields are the table's own. All has the others too.
 	Fields []Field `json:"fields"`
+
+	parent  *Table
+	storage string
 }
 
 // Field is one field of a table.
@@ -49,7 +59,18 @@ type Field struct {
 	// Table is the name of the table that a reference points to.
 	Table   string   `json:"table,omitempty"`
 	Choices []Option `json:"choices,omitempty"`
+	// Default is the value of a new record that comes without one. Only fields
+	// that Servidora brings along have it. DefaultNow and DefaultMe are special.
+	Default string `json:"default,omitempty"`
+
+	owner   *Table
+	storage string
 }
+
+const (
+	DefaultNow = "now" // the current time
+	DefaultMe  = "me"  // the person who creates the record
+)
 
 // Option is one choice. An inactive one stays on records that have it, but
 // can't be chosen any more.
@@ -61,16 +82,54 @@ type Option struct {
 
 // SQL is the table's name in the database. Like Column, it comes from a number
 // and never from what a person typed.
-func (t *Table) SQL() string { return fmt.Sprintf("records.t%d", t.ID) }
+func (t *Table) SQL() string {
+	if t.storage != "" {
+		return t.storage
+	}
+	return fmt.Sprintf("records.t%d", t.ID)
+}
+
+// Sequence counts the numbers of a table that has a prefix.
+func (t *Table) Sequence() string { return fmt.Sprintf("records.n%d", t.ID) }
+
+// Chain is the table and those that it extends, the topmost first.
+func (t *Table) Chain() []*Table {
+	if t.parent == nil {
+		return []*Table{t}
+	}
+	return append(t.parent.Chain(), t)
+}
+
+// All is every field of the table's records, those of the topmost table first.
+func (t *Table) All() []*Field {
+	var all []*Field
+	for _, level := range t.Chain() {
+		for i := range level.Fields {
+			all = append(all, &level.Fields[i])
+		}
+	}
+	return all
+}
+
+// Owner is the table that has the field's column.
+func (f *Field) Owner() *Table { return f.owner }
 
 // Column is the field's column in its table. A journal has none.
-func (f *Field) Column() string { return fmt.Sprintf("f%d", f.ID) }
+func (f *Field) Column() string {
+	if f.storage != "" {
+		return f.storage
+	}
+	return fmt.Sprintf("f%d", f.ID)
+}
 
-// Field finds a field by name. It is nil if there is none.
+// Field finds a field by name, also one of a table that t extends. It is nil if
+// there is none.
 func (t *Table) Field(name string) *Field {
-	for i := range t.Fields {
-		if t.Fields[i].Name == name {
-			return &t.Fields[i]
+	for ; t != nil; t = t.parent {
+		for i := range t.Fields {
+			if t.Fields[i].Name == name {
+				return &t.Fields[i]
+			}
 		}
 	}
 	return nil
@@ -153,13 +212,17 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err := tx.QueryRow(ctx, "SELECT revision FROM tables_revision").Scan(&c.revision); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id, name, label FROM tables ORDER BY name COLLATE "C"`)
+	rows, err := tx.Query(ctx, `SELECT id, name, label, coalesce(prefix, ''), coalesce(storage, ''), coalesce(parent, 0) FROM tables ORDER BY name COLLATE "C"`)
 	if err != nil {
 		return nil, err
 	}
+	parents := map[*Table]int{}
 	c.Tables, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Table, error) {
 		t := &Table{Fields: []Field{}}
-		return t, row.Scan(&t.ID, &t.Name, &t.Label)
+		var parent int
+		err := row.Scan(&t.ID, &t.Name, &t.Label, &t.Prefix, &t.storage, &parent)
+		parents[t] = parent
+		return t, err
 	})
 	if err != nil {
 		return nil, err
@@ -167,6 +230,11 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	byID := map[int]*Table{}
 	for _, t := range c.Tables {
 		c.byName[t.Name], byID[t.ID] = t, t
+	}
+	for t, parent := range parents {
+		if t.parent = byID[parent]; t.parent != nil {
+			t.Extends = t.parent.Name
+		}
 	}
 
 	choices := map[int][]Option{}
@@ -183,15 +251,15 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 		return nil, err
 	}
 
-	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, '')
+	rows, err = tx.Query(ctx, `SELECT f.id, table_id, f.name, f.label, type, mandatory, coalesce(max_length, 0), coalesce(decimals, 0), coalesce(t.name, ''), coalesce(preset, ''), coalesce(f.storage, '')
 		FROM fields f LEFT JOIN tables t ON t.id = f.target ORDER BY f.id`)
 	if err != nil {
 		return nil, err
 	}
 	var f Field
 	var table int
-	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table}, func() error {
-		f.Choices = choices[f.ID]
+	_, err = pgx.ForEachRow(rows, []any{&f.ID, &table, &f.Name, &f.Label, &f.Type, &f.Mandatory, &f.MaxLength, &f.Decimals, &f.Table, &f.Default, &f.storage}, func() error {
+		f.Choices, f.owner = choices[f.ID], byID[table]
 		byID[table].Fields = append(byID[table].Fields, f)
 		return nil
 	})

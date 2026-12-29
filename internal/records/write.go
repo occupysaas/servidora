@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -40,19 +43,30 @@ func (s set) sql(placeholder string) string {
 // read checks the fields that a request sends. As documented for reading, it
 // leaves out what isn't a field. Programs also send standard fields back, and
 // those only the server changes.
-func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool) (change, error) {
+func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool, u auth.User) (change, error) {
 	var ch change
 	wrong := map[string]string{}
-	for i := range t.Fields {
-		f := &t.Fields[i]
+	for _, f := range t.All() {
 		sent, ok := body[f.Name]
 		if !ok && !isNew {
 			continue
 		}
-		s, ok := text(sent, shown)
-		if !ok {
+		s, fine := text(sent, shown)
+		if !fine {
 			wrong[f.Name] = "Send text, a number, true or false."
 			continue
+		}
+		if !ok && f.Default != "" && !inactive(f, f.Default) {
+			value := preset(f, u)
+			ch.sets = append(ch.sets, set{f, &value})
+			continue
+		}
+		if s == "" && isNew && f.Name == "number" {
+			number, err := nextNumber(ctx, tx, t)
+			if err != nil {
+				return ch, err
+			}
+			s = number
 		}
 		if s == "" {
 			switch {
@@ -79,6 +93,14 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 				continue
 			}
 		}
+		if f.Name == "email" && f.Owner().Name == "sys_user" {
+			// People sign in with it.
+			s = strings.ToLower(s)
+			if a, err := mail.ParseAddress(s); err != nil || a.Address != s {
+				wrong[f.Name] = "Enter an email address."
+				continue
+			}
+		}
 		value, message := check(f, s)
 		if message == "" && isNew && inactive(f, value) {
 			message = "This choice is no longer offered."
@@ -99,6 +121,31 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 	return ch, nil
 }
 
+func preset(f *tables.Field, u auth.User) string {
+	switch {
+	case f.Default == tables.DefaultNow && f.Type == tables.DateTime:
+		return time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
+	case f.Default == tables.DefaultMe && f.Type == tables.Reference:
+		return u.ID
+	}
+	return f.Default
+}
+
+// nextNumber counts on for the nearest table that has numbers. It is empty if
+// none has. A number isn't used again if saving the record fails.
+func nextNumber(ctx context.Context, tx pgx.Tx, t *tables.Table) (string, error) {
+	chain := t.Chain()
+	for i := len(chain) - 1; i >= 0; i-- {
+		if chain[i].Prefix == "" {
+			continue
+		}
+		var n int64
+		err := tx.QueryRow(ctx, "SELECT nextval('"+chain[i].Sequence()+"')").Scan(&n)
+		return fmt.Sprintf("%s%07d", chain[i].Prefix, n), err
+	}
+	return "", nil
+}
+
 func inactive(f *tables.Field, value string) bool {
 	return f.Type == tables.Choice && slices.ContainsFunc(f.Choices, func(o tables.Option) bool { return o.Value == value && !o.Active })
 }
@@ -117,7 +164,7 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 			return s, "", nil
 		}
 		target := c.Table(f.Table)
-		rows, err := tx.Query(ctx, "SELECT replace(d.id::text, '-', '') FROM "+target.SQL()+" d WHERE "+title(target, "d")+" = $1 LIMIT 2", s)
+		rows, err := tx.Query(ctx, "SELECT replace(d.id::text, '-', '') FROM "+source(target, "d", " JOIN ")+" WHERE "+title(target, "d")+" = $1 LIMIT 2", s)
 		if err != nil {
 			return "", "", err
 		}
@@ -137,55 +184,97 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 
 // insert adds a record and returns its ID.
 func insert(ctx context.Context, tx pgx.Tx, t *tables.Table, ch change, who string) (string, error) {
-	columns := []string{"class", "created_at", "updated_at", "created_by", "updated_by"}
-	values := []string{"$1", "date_trunc('second', now())", "date_trunc('second', now())", "$2", "$2"}
-	args := []any{t.ID, who}
-	for _, s := range ch.sets {
-		args = append(args, s.value)
-		columns = append(columns, s.field.Column())
-		values = append(values, s.sql(fmt.Sprintf("$%d", len(args))))
-	}
 	var id string
-	err := tx.QueryRow(ctx, "INSERT INTO "+t.SQL()+" ("+strings.Join(columns, ", ")+") VALUES ("+
-		strings.Join(values, ", ")+") RETURNING replace(id::text, '-', '')", args...).Scan(&id)
-	if err != nil {
-		return "", explain(err, t)
+	for i, level := range t.Chain() {
+		columns := []string{"class", "created_at", "updated_at", "created_by", "updated_by"}
+		values := []string{"$1", "date_trunc('second', now())", "date_trunc('second', now())", "$2", "$2"}
+		args := []any{t.ID, who}
+		if i > 0 {
+			columns, values, args = []string{"id"}, []string{"$1::uuid"}, []any{id}
+		}
+		for _, s := range ch.of(level) {
+			args = append(args, s.value)
+			columns = append(columns, s.field.Column())
+			values = append(values, s.sql(fmt.Sprintf("$%d", len(args))))
+		}
+		err := tx.QueryRow(ctx, "INSERT INTO "+level.SQL()+" ("+strings.Join(columns, ", ")+") VALUES ("+
+			strings.Join(values, ", ")+") RETURNING replace(id::text, '-', '')", args...).Scan(&id)
+		if err != nil {
+			return "", explain(err, level)
+		}
 	}
 	return id, write(ctx, tx, id, ch.entries, who)
+}
+
+// of is what the change writes to the columns of one table.
+func (ch change) of(t *tables.Table) []set {
+	var own []set
+	for _, s := range ch.sets {
+		if s.field.Owner() == t {
+			own = append(own, s)
+		}
+	}
+	return own
+}
+
+// lock keeps others from changing the record until the end of the transaction.
+func lock(ctx context.Context, tx pgx.Tx, t *tables.Table, id, how string) error {
+	var there bool
+	err := tx.QueryRow(ctx, "SELECT TRUE FROM "+source(t, "a", " JOIN ")+" WHERE a.id = $1::uuid FOR "+how+" OF a", id).Scan(&there)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNoRecord
+	}
+	return err
 }
 
 // update changes a record. If nothing is different, the record stays as it is,
 // with the same person and time of its last change.
 func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch change, who string) error {
-	var there bool
-	err := tx.QueryRow(ctx, "SELECT TRUE FROM "+t.SQL()+" WHERE id = $1::uuid FOR NO KEY UPDATE", id).Scan(&there)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return errNoRecord
-	}
-	if err != nil {
+	if err := lock(ctx, tx, t, id, "NO KEY UPDATE"); err != nil {
 		return err
 	}
-	args := []any{id, who, len(ch.entries) > 0}
-	sets, different := "", "$3::boolean"
+	// Only now, because someone else may have changed the record until then.
+	args, compare := []any{id}, []string{}
 	for _, s := range ch.sets {
-		if s.value != nil && inactive(s.field, *s.value) {
-			var same bool
-			if err := tx.QueryRow(ctx, "SELECT "+s.field.Column()+" IS NOT DISTINCT FROM $2::text FROM "+t.SQL()+" WHERE id = $1::uuid", id, s.value).Scan(&same); err != nil {
-				return err
-			}
-			if !same {
-				return httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
-			}
-		}
 		args = append(args, s.value)
-		value := s.sql(fmt.Sprintf("$%d", len(args)))
-		sets += ", " + s.field.Column() + " = " + value
-		different += " OR " + s.field.Column() + " IS DISTINCT FROM " + value
+		compare = append(compare, fieldSQL(s.field, "a")+" IS DISTINCT FROM "+s.sql(fmt.Sprintf("$%d", len(args))))
 	}
-	_, err = tx.Exec(ctx, "UPDATE "+t.SQL()+" SET version = version + 1, updated_by = $2, updated_at = date_trunc('second', now())"+
-		sets+" WHERE id = $1::uuid AND ("+different+")", args...)
-	if err != nil {
-		return explain(err, t)
+	different := make([]bool, len(compare))
+	if len(compare) > 0 {
+		err := tx.QueryRow(ctx, "SELECT ARRAY["+strings.Join(compare, ", ")+"] FROM "+source(t, "a", " JOIN ")+" WHERE a.id = $1::uuid", args...).Scan(&different)
+		if err != nil {
+			return explain(err, t)
+		}
+	}
+	var changed change
+	for i, s := range ch.sets {
+		if !different[i] {
+			continue
+		}
+		if s.value != nil && inactive(s.field, *s.value) {
+			return httpapi.Invalid(map[string]string{s.field.Name: "This choice is no longer offered."})
+		}
+		changed.sets = append(changed.sets, s)
+	}
+	if len(changed.sets) == 0 && len(ch.entries) == 0 {
+		return nil
+	}
+	for i, level := range t.Chain() {
+		args, sets := []any{id}, []string{}
+		if i == 0 {
+			args = append(args, who)
+			sets = append(sets, "version = version + 1", "updated_by = $2", "updated_at = date_trunc('second', now())")
+		}
+		for _, s := range changed.of(level) {
+			args = append(args, s.value)
+			sets = append(sets, s.field.Column()+" = "+s.sql(fmt.Sprintf("$%d", len(args))))
+		}
+		if len(sets) == 0 {
+			continue
+		}
+		if _, err := tx.Exec(ctx, "UPDATE "+level.SQL()+" SET "+strings.Join(sets, ", ")+" WHERE id = $1::uuid", args...); err != nil {
+			return explain(err, level)
+		}
 	}
 	return write(ctx, tx, id, ch.entries, who)
 }
@@ -201,14 +290,14 @@ func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string)
 }
 
 func remove(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) error {
-	tag, err := tx.Exec(ctx, "DELETE FROM "+t.SQL()+" WHERE id = $1::uuid", id)
-	if err != nil {
+	if err := lock(ctx, tx, t, id, "UPDATE"); err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return errNoRecord
+	// The tables that extend the topmost one follow by themselves.
+	if _, err := tx.Exec(ctx, "DELETE FROM "+t.Chain()[0].SQL()+" WHERE id = $1::uuid", id); err != nil {
+		return err
 	}
-	_, err = tx.Exec(ctx, "DELETE FROM journal_entries WHERE record_id = $1::uuid", id)
+	_, err := tx.Exec(ctx, "DELETE FROM journal_entries WHERE record_id = $1::uuid", id)
 	return err
 }
 
@@ -218,13 +307,19 @@ func explain(err error, t *tables.Table) error {
 	if !errors.As(err, &pg) {
 		return err
 	}
-	switch pg.Code {
-	case "23503": // points to nothing
-		for i := range t.Fields {
-			if f := &t.Fields[i]; pg.ConstraintName == fmt.Sprintf("t%d_%s_fkey", t.ID, f.Column()) {
-				return httpapi.Invalid(map[string]string{f.Name: "There is no such record."})
-			}
+	_, name, _ := strings.Cut(t.SQL(), ".")
+	for i := range t.Fields {
+		f := &t.Fields[i]
+		switch {
+		case pg.Code == "23503" && pg.ConstraintName == name+"_"+f.Column()+"_fkey":
+			return httpapi.Invalid(map[string]string{f.Name: "There is no such record."})
+		case pg.Code == "23505" && pg.ConstraintName == name+"_"+f.Column()+"_key":
+			return httpapi.Invalid(map[string]string{f.Name: "Another record has this value."})
+		case pg.Code == "23502" && pg.ColumnName == f.Column():
+			return httpapi.Invalid(map[string]string{f.Name: "Enter a value."})
 		}
+	}
+	switch pg.Code {
 	case "22003": // only after rounding up
 		return httpapi.Fail(http.StatusBadRequest, "A number has too many digits.")
 	}

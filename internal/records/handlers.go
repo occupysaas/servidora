@@ -403,7 +403,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id s
 	quiet := r.Header.Get("X-No-Response-Body") == "true"
 	var body bytes.Buffer
 	err = pgx.BeginFunc(ctx, s.Tables.DB, func(tx pgx.Tx) error {
-		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew)
+		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew, u)
 		if err != nil {
 			return err
 		}
