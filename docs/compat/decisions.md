@@ -42,4 +42,4 @@ What we chose where the sources leave it open, or where the choice shapes the pr
 | 36 | 2026-12-28 | Q2 | In `sc_request`, `sc_req_item` and `sc_task`, the state decides about `active`, `closed_at` and `closed_by`. | Programs send one or the other. Contradictions would stop a request halfway. |
 | 37 | 2026-12-28 | Q3 | If a manager is unknown or inactive, a group chosen with the item is asked, else administrators. Someone who is away chooses a deputy. | A request never waits for nobody. [Design](../superpowers/specs/2026-12-28-q3-approvals-design.md) |
 | 38 | 2026-12-28 | Q3 | Nobody approves their own request, unless they are the only administrator. | That is what an approval is for. |
-| 39 | 2026-12-28 | Q3 | Approvals are records in `sysapproval_approver`, with the documented fields and states. One refusal refuses. | Programs look for these names. |
+| 39 | 2026-12-28 | Q3 | Approvals are records in `sysapproval_approver`, with the documented fields. The states `requested` and `cancelled` are documented, `approved` and `rejected` are assumed. One refusal refuses. | Programs look for these names. To check with X3. |

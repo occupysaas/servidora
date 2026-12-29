@@ -72,4 +72,6 @@ like an answer. `internal/approvals` works for every table that extends `task`.
 
 ServiceNow's public documentation (`ServiceNow/ServiceNowDocs`, commit
 `cdde164fcb10e84de911fd1c1d9d598efd6a30f3`): the pages `c_GlideElementScopedAPI` and `c_GlideSystemAPI`
-name the table, its fields and states. Nothing was copied.
+name the table, its fields and the states `requested` and
+`cancelled`. Other pages call the results Approved and Rejected. That they are stored as `approved` and
+`rejected` is our assumption, to check with X3. Nothing was copied.
