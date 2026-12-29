@@ -14,3 +14,12 @@ What we chose where the sources leave it open, or where the choice shapes the pr
 | 8 | 2026-12-28 | T1 | Names of tables and fields have up to 80 small letters, digits and `_`. Names that start with `sys_` are kept for Servidora. | T3 gives every record standard fields with such names. |
 | 9 | 2026-12-28 | T1 | A field's name and type never change, text can only get longer, and a choice can become inactive but not go away. | Records and programs rely on them, and no change has to read or rewrite the records. |
 | 10 | 2026-12-28 | T1 | Deleting a record empties the fields that point to it. | Otherwise one old reference would stop a deletion, or point to nothing. |
+| 11 | 2026-12-28 | T3 | Record ids are 32 hexadecimal digits, which confirms decision 4. The server chooses them, and leaves out a `sys_id` that a program sends. | Ids that grow with time keep records in the order they were made. X2 keeps ids of imported records. |
+| 12 | 2026-12-28 | T3 | A condition on a field that doesn't exist is left out. What the documentation has and Servidora doesn't is refused with 400. | The first is documented. Leaving out the second quietly would find more records than the program asked for. |
+| 13 | 2026-12-28 | T3 | `!=`, `NOT IN` and `NOT LIKE` don't find records where the field is empty. | The documentation's examples say "populated by any value except". To check with X3. |
+| 14 | 2026-12-28 | T3 | Text in queries is case-sensitive, also with `LIKE`. | The Table API's page says that values are. To check with X3. |
+| 15 | 2026-12-28 | T3 | A limit above 10,000 is refused, not lowered. | A program that counts on its limit would skip records without knowing. |
+| 16 | 2026-12-28 | T3 | Values that don't fit a field are refused with 400 and the field's name. Names that aren't fields are left out. | Shortened text would be lost without anyone knowing. Programs send fields that a table here doesn't have. |
+| 17 | 2026-12-28 | T3 | A record is called by its field `name`, else `number`, else its first text. | The documentation has a setting for it, which T1 doesn't. |
+| 18 | 2026-12-28 | T3 | A change that changes nothing leaves `sys_mod_count` and `sys_updated_on` as they are. | Programs that copy changes would otherwise see records change all the time. |
+| 19 | 2026-12-28 | T3 | Errors are `{"error": {"message", "detail"}, "status": "failure"}`. | The documentation leaves the form open. ServiceNow's own client PySNC (MIT) names these three parts. |

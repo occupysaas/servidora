@@ -3,7 +3,7 @@
   "info": {
     "title": "Servidora",
     "version": "1",
-    "description": "Servidora's own API. The paths under /api/now, which follow ServiceNow's public documentation, come with roadmap item T3."
+    "description": "Servidora's own API is under /api/servidora/1. The paths under /api/now follow ServiceNow's public documentation, so that programs written for its Table API can use Servidora. Each of them names its source. They also work with a version, as /api/now/v1 and /api/now/v2."
   },
   "security": [
     {
@@ -1001,6 +1001,977 @@
           }
         }
       }
+    },
+    "/api/now/table/{table}": {
+      "get": {
+        "operationId": "listRecords",
+        "summary": "Records of a table",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Table API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "The table's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_query",
+            "in": "query",
+            "description": "An encoded query, such as active=true^ORDERBYDESCnumber. docs/compat/table-api.md lists what it can have.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_limit",
+            "in": "query",
+            "description": "The most records to answer.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 10000
+            }
+          },
+          {
+            "name": "sysparm_offset",
+            "in": "query",
+            "description": "How many records to skip.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "sysparm_no_count",
+            "in": "query",
+            "description": "Doesn't count the records, which saves time.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_suppress_pagination_header",
+            "in": "query",
+            "description": "Leaves out the Link header.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_display_value",
+            "in": "query",
+            "description": "false for stored values, true for what people see, all for both.",
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "sysparm_exclude_reference_link",
+            "in": "query",
+            "description": "Leaves out the addresses of records that references point to.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_fields",
+            "in": "query",
+            "description": "Names of fields with commas between them. A name can follow references, as in caller.department.name. Names that aren't fields are left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "field",
+            "in": "query",
+            "description": "Without sysparm_query, any other parameter is a field and the value it must have. The label of a choice or the name of a record works too.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The records. Version 1 answers 404 if there are none.",
+            "headers": {
+              "X-Total-Count": {
+                "description": "How many records the query finds in all.",
+                "schema": {
+                  "type": "integer"
+                }
+              },
+              "Link": {
+                "description": "Addresses of the first, prev, next and last page.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordsAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The query took too long.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRecord",
+        "summary": "Create a record",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Table API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "The table's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_display_value",
+            "in": "query",
+            "description": "false for stored values, true for what people see, all for both.",
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "sysparm_exclude_reference_link",
+            "in": "query",
+            "description": "Leaves out the addresses of records that references point to.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_fields",
+            "in": "query",
+            "description": "Names of fields with commas between them. A name can follow references, as in caller.department.name. Names that aren't fields are left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_input_display_value",
+            "in": "query",
+            "description": "The request has what people see, such as the label of a choice, instead of stored values.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "X-No-Response-Body",
+            "in": "header",
+            "description": "true leaves out the record from the answer.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The record.",
+            "headers": {
+              "Location": {
+                "description": "The record's address.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the record at the same moment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body isn't JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/now/table/{table}/{id}": {
+      "get": {
+        "operationId": "getRecord",
+        "summary": "One record",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Table API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "The table's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The record's ID, 32 hexadecimal digits.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_display_value",
+            "in": "query",
+            "description": "false for stored values, true for what people see, all for both.",
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "sysparm_exclude_reference_link",
+            "in": "query",
+            "description": "Leaves out the addresses of records that references point to.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_fields",
+            "in": "query",
+            "description": "Names of fields with commas between them. A name can follow references, as in caller.department.name. Names that aren't fields are left out.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "replaceRecord",
+        "summary": "Change the fields that the request has. The others stay",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Table API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "The table's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The record's ID, 32 hexadecimal digits.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_display_value",
+            "in": "query",
+            "description": "false for stored values, true for what people see, all for both.",
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "sysparm_exclude_reference_link",
+            "in": "query",
+            "description": "Leaves out the addresses of records that references point to.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_fields",
+            "in": "query",
+            "description": "Names of fields with commas between them. A name can follow references, as in caller.department.name. Names that aren't fields are left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_input_display_value",
+            "in": "query",
+            "description": "The request has what people see, such as the label of a choice, instead of stored values.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "X-No-Response-Body",
+            "in": "header",
+            "description": "true leaves out the record from the answer.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordAnswer"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Changed. The request asked for no body."
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the record at the same moment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body isn't JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "changeRecord",
+        "summary": "Change the fields that the request has",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Table API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "The table's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The record's ID, 32 hexadecimal digits.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_display_value",
+            "in": "query",
+            "description": "false for stored values, true for what people see, all for both.",
+            "schema": {
+              "enum": [
+                "false",
+                "true",
+                "all"
+              ],
+              "default": "false"
+            }
+          },
+          {
+            "name": "sysparm_exclude_reference_link",
+            "in": "query",
+            "description": "Leaves out the addresses of records that references point to.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "sysparm_fields",
+            "in": "query",
+            "description": "Names of fields with commas between them. A name can follow references, as in caller.department.name. Names that aren't fields are left out.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sysparm_input_display_value",
+            "in": "query",
+            "description": "The request has what people see, such as the label of a choice, instead of stored values.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "X-No-Response-Body",
+            "in": "header",
+            "description": "true leaves out the record from the answer.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordAnswer"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Changed. The request asked for no body."
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the record at the same moment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The body isn't JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRecord",
+        "summary": "Delete a record",
+        "externalDocs": {
+          "description": "Source: ServiceNow's public documentation of the Table API",
+          "url": "https://www.servicenow.com/docs/r/api-reference/rest-apis/c_TableAPI.html"
+        },
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "description": "The table's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The record's ID, 32 hexadecimal digits.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The program accepts no JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the record at the same moment.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1436,6 +2407,107 @@
           },
           "total": {
             "type": "integer"
+          }
+        }
+      },
+      "Record": {
+        "type": "object",
+        "description": "The fields of a record by name, and those that every record has: sys_id, sys_class_name, sys_created_on, sys_created_by, sys_updated_on, sys_updated_by and sys_mod_count. Values are text. An empty field is an empty text.",
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/components/schemas/RecordValue"
+            }
+          ]
+        }
+      },
+      "RecordValue": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "display_value": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string",
+            "description": "For references: the address of the record."
+          }
+        }
+      },
+      "RecordInput": {
+        "type": "object",
+        "description": "Fields to write, by name. Names that aren't fields, and the fields that start with sys_, are left out. An empty text or null empties a field. A journal gets a new entry.",
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/RecordValue"
+            }
+          ]
+        }
+      },
+      "RecordAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "$ref": "#/components/schemas/Record"
+          }
+        }
+      },
+      "RecordsAnswer": {
+        "type": "object",
+        "required": [
+          "result"
+        ],
+        "properties": {
+          "result": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Record"
+            }
+          }
+        }
+      },
+      "RecordError": {
+        "type": "object",
+        "required": [
+          "error",
+          "status"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "message",
+              "detail"
+            ],
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string",
+                "description": "What is wrong with each field. It can be empty."
+              }
+            }
+          },
+          "status": {
+            "const": "failure"
           }
         }
       }

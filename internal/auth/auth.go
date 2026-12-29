@@ -53,18 +53,24 @@ var errSignIn = httpapi.Fail(http.StatusUnauthorized, "Sign in, or send an API t
 // Require passes the signed-in user to h, and answers 401 if there is none.
 func (s *Service) Require(h func(http.ResponseWriter, *http.Request, User) error) http.HandlerFunc {
 	return httpapi.Handle(func(w http.ResponseWriter, r *http.Request) error {
-		user, ok, err := s.user(r)
+		user, err := s.Identify(w, r)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			if r.Header.Get("Authorization") != "" {
-				return s.wrongSecret(w, r, errSignIn)
-			}
-			return errSignIn
-		}
 		return h(w, r, user)
 	})
+}
+
+// Identify returns the signed-in user, or a 401 if there is none.
+func (s *Service) Identify(w http.ResponseWriter, r *http.Request) (User, error) {
+	user, ok, err := s.user(r)
+	if err != nil || ok {
+		return user, err
+	}
+	if r.Header.Get("Authorization") != "" {
+		return user, s.wrongSecret(w, r, errSignIn)
+	}
+	return user, errSignIn
 }
 
 // RequireAdministrator is Require for administrators only.
