@@ -29,14 +29,13 @@ attach it to the private report rather than opening a public pull request.
 
 ## Supported versions
 
-Servidora has not published a release yet. Until it does, security fixes land on
-`main`.
+Security fixes land on `main` and come with the next release.
 
 | Version | Security fixes |
 |---|---|
-| `main`, until the first release | Yes |
-| The latest release, once there is one | Yes |
-| Earlier releases, pre-releases and old commits | No |
+| The latest stable release | Yes |
+| The latest preview, such as `0.1.0-rc.1`, until its stable release | Yes, in the next preview |
+| Earlier releases and previews, and old commits | No |
 
 ## What to expect
 
@@ -48,7 +47,7 @@ Servidora has not published a release yet. Until it does, security fixes land on
 - We publish a GitHub security advisory with the fix and credit you, unless you
   prefer otherwise. Please keep the issue confidential until then.
 
-This is a volunteer-maintained project before its first release, so these are
+This is a volunteer-maintained project before its first stable release, so these are
 targets, not contractual guarantees.
 
 ## Scope

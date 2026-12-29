@@ -47,13 +47,13 @@ var (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: release <notes|archives|smoke-upgrade|check-tag> [flags]")
+		fmt.Fprintln(os.Stderr, "usage: release <check|notes|archives|smoke-upgrade> [flags]")
 		os.Exit(2)
 	}
 	var err error
 	switch os.Args[1] {
-	case "check-tag":
-		err = cmdCheckTag(os.Args[2:])
+	case "check":
+		err = cmdCheck(os.Args[2:])
 	case "notes":
 		err = cmdNotes(os.Args[2:])
 	case "archives":
@@ -67,18 +67,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "release %s: %v\n", os.Args[1], err)
 		os.Exit(1)
 	}
-}
-
-func cmdCheckTag(args []string) error {
-	fs := flag.NewFlagSet("check-tag", flag.ContinueOnError)
-	tag := fs.String("tag", "", "tag name such as v0.1.0 or v0.1.0-rc.1")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if !ValidateTag(*tag) {
-		return fmt.Errorf("tag %q must match vX.Y.Z or vX.Y.Z-rc.N", *tag)
-	}
-	return nil
 }
 
 // ValidateTag reports whether tag is a valid Servidora release or preview tag.
@@ -119,30 +107,13 @@ func cmdNotes(args []string) error {
 	return err
 }
 
-// RenderReleaseNotes extracts the "## <version>" section of changelog, rewrites
+// RenderReleaseNotes extracts the "## [<version>]" section of changelog, rewrites
 // relative Markdown links to GitHub blob links for v<version>, and appends the
 // rendered footer template.
 func RenderReleaseNotes(version, repo, digest, changelog, footer string) (string, error) {
-	heading := "## " + version
-	var section []string
-	inSection := false
-	sc := bufio.NewScanner(strings.NewReader(changelog))
-	for sc.Scan() {
-		line := sc.Text()
-		if line == heading {
-			inSection = true
-			continue
-		}
-		if strings.HasPrefix(line, "## ") {
-			inSection = false
-		}
-		if inSection {
-			section = append(section, line)
-		}
-	}
-	body := strings.TrimSpace(strings.Join(section, "\n"))
+	body := section(changelog, version)
 	if body == "" {
-		return "", fmt.Errorf("CHANGELOG.md has no section %q", heading)
+		return "", fmt.Errorf("CHANGELOG.md has no text below %q", "## ["+version+"]")
 	}
 	body = relLinkRe.ReplaceAllString(body, fmt.Sprintf("](https://github.com/%s/blob/v%s/$1)", repo, version))
 	renderedFooter := strings.NewReplacer(
