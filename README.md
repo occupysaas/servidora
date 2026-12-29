@@ -9,6 +9,32 @@ server and PostgreSQL.
   <img src="docs/pics/dashboard-light.png" alt="A Servidora dashboard: the number of open tasks, the share of service level targets met, and bar charts of open work by priority and by age">
 </picture>
 
+<details>
+<summary>More screenshots</summary>
+
+The list of incidents:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pics/incidents-dark.png">
+  <img src="docs/pics/incidents-light.png" alt="A table of incidents with their number, short description, state, priority and assignment group, and controls to find and filter them">
+</picture>
+
+An incident:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pics/incident-dark.png">
+  <img src="docs/pics/incident-light.png" alt="An open incident about Wi-Fi in meeting rooms, with its details and tabs for service levels, articles, related records and history">
+</picture>
+
+The portal, as everyone else in the company sees it:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pics/portal-dark.png">
+  <img src="docs/pics/portal-light.png" alt="The self-service portal, with buttons to report a problem or request something, and a list of the person's own tickets">
+</picture>
+
+</details>
+
 Servidora is an early `0.x` preview. Read [what doesn't work yet](docs/known-gaps.md)
 before you rely on it.
 
