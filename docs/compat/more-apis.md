@@ -2,7 +2,7 @@
 
 Alongside the [Table API](table-api.md), Servidora implements four additional
 ServiceNow-compatible REST API families in `internal/compat`. `api/openapi.json`
-describes every operation and schema. [Decisions](decisions.md) 55 to 59 record
+describes every operation and schema. [Decisions](decisions.md) 66 to 70 record
 the choices made where public sources leave behavior open.
 
 All `/api/now/*` paths also work with a version prefix (`/api/now/v1/...` and
@@ -62,7 +62,7 @@ Rows run through Servidora's Table API validation, save rules, ACLs, and record
 history without transform scripts. `sysparm_input_display_value` defaults to
 `true`. Optional `sysparm_coalesce=<field1,field2>` or a payload `sys_id`
 matches existing records and reports `inserted`, `updated`, `ignored`, or
-`error` per row.
+`error` per row. A row with an error changes nothing and the others go on.
 
 ## 4. Service Catalog API (`/api/sn_sc/servicecatalog/...`)
 
@@ -75,7 +75,7 @@ matches existing records and reports `inserted`, `updated`, `ignored`, or
 | `GET /api/sn_sc/servicecatalog/items` | List visible catalog items (`sysparm_text`, `sysparm_category`, `sysparm_catalog`, `sysparm_limit`, `sysparm_offset`, `X-Total-Count`). |
 | `GET /api/sn_sc/servicecatalog/items/{sys_id}` | Get one visible item and its `variables`. |
 | `POST /api/sn_sc/servicecatalog/items/{sys_id}/order_now` | Submit an immediate request (`sysparm_quantity`, `sysparm_requested_for`, `variables`). |
-| `POST /api/sn_sc/servicecatalog/items/{sys_id}/add_to_cart` | Stage an item and validated answers in the caller's cart. |
+| `POST /api/sn_sc/servicecatalog/items/{sys_id}/add_to_cart` | Stage an item and validated answers in the caller's cart. `sysparm_requested_for` applies to the whole cart. |
 | `GET /api/sn_sc/servicecatalog/cart` | View the caller's cart. |
 | `POST /api/sn_sc/servicecatalog/cart/submit_order` | Submit all items in the caller's cart as one request and clear the cart. |
 | `DELETE /api/sn_sc/servicecatalog/cart/{cart_id}/empty` | Empty the caller's cart. |

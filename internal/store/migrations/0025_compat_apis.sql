@@ -23,6 +23,9 @@ CREATE TABLE compat_catalog_cart (
     item_id    uuid NOT NULL REFERENCES records.sc_cat_item ON DELETE CASCADE,
     quantity   integer NOT NULL CHECK (quantity BETWEEN 1 AND 50),
     answers    jsonb NOT NULL,
+    -- For whom the whole cart is, or empty for the person who ordered it. It is
+    -- checked when the order is sent.
+    requested_for uuid,
     created_at timestamptz NOT NULL DEFAULT date_trunc('second', now())
 );
 CREATE INDEX compat_catalog_cart_user ON compat_catalog_cart (user_id, created_at, id);

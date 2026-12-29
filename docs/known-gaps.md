@@ -73,6 +73,21 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S7 | If two people take a task within the same moment, the later one gets it. | The page shows who has it, and the history who had it. |
 | S7 | The work queue doesn't update by itself while someone looks at it. | Use Refresh, or come back to the tab. |
 | S7 | The buttons to take a task and pass it on are there even if the person may not do that, for example for the group of a change that is planned already. | The server refuses it and says why. |
+| S6 | Linked article titles and space names are cached when linked and are not automatically refreshed when a Sophidora page is renamed or deleted. | Open the link in Sophidora, or unlink and re-link the page. |
+| S6 | Before Sophidora adds full-text search (`/api/sophidora/1/search`), suggestions fall back to matching titles among the 50 most recently modified current pages. | Type a title keyword in the suggestion search box, or link by URL. |
+| S6 | An agent can find every page that Servidora's account may read in Sophidora, also ones that they couldn't open there themselves. | Give that account only the spaces that all agents may read. |
+| S6 | An article that is started from an incident has English headings. | Change them in Sophidora. |
+| G1 | Comments are not copied between Servidora and Gidora. | Open the linked Gidora issue from the incident or problem. |
+| G1 | Existing Gidora issues cannot be linked manually by key from Servidora; only issues created from an incident or problem are tracked. | Create the bug from the incident or problem in Servidora. |
+| G1 | When Gidora moves to another address, the issues that were linked before keep their last status. | Open them in Gidora. |
+| S3 | Service level targets don't send emails or run flows when warning or breach is reached. | Check the "At warning" and "Breached targets" lists on `task_sla`, or wire flows in W1. |
+| S3 | Contracts are out of scope; targets match tasks by encoded-query conditions on the task table family. | Filter on task fields such as priority, category, or assignment group. |
+| W1 | Flows have no scripting, and approval steps only work on tables that extend `task`. | Combine conditions, approvals, tasks, waits, and record updates, or extend `task` for tables that need approvals. |
+| W1 | Duration waits resume on the server's 5-second background tick rather than sub-second timers. | Use minute-granularity waits. |
+| H2 | Trend detection and automatic grouping of similar incidents into a problem are not built. | Agents link incidents to a problem by hand. |
+| H2 | Only agents see the known-error list by default. | Administrators can add a read rule on `problem` with `known_error=true`. |
+| Q4 | The portal doesn't search articles, not even with Sophidora connected. | Set `SERVIDORA_KNOWLEDGE_URL` to link to the articles from the portal home. |
+| Q4 | Portal branding (name, same-origin logo, colour) is set through environment variables rather than an administration page. | Set `SERVIDORA_PORTAL_NAME`, `SERVIDORA_PORTAL_LOGO`, and `SERVIDORA_PORTAL_COLOR`. |
 | X1 | The Attachment API has no encryption contexts, and files are capped at 10 MiB and 100 per record. | |
 | X1 | The Import Set API runs synchronously directly into a table without staging transform maps or scripts, and `insertMultiple` accepts at most 1,000 rows per request. | Split larger feeds into chunks, or use file imports (X2) for custom column mapping. |
 | X1 | The Service Catalog API exposes one default catalog without pricing, delivery times, or scripted record producers. | |

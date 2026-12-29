@@ -92,7 +92,7 @@ alongside the Table API:
   matching to produce `inserted`, `updated`, `ignored` (when no field changed),
   or `error`.
 - Records each import run in `compat_import_rows` with a sequential
-  `import_set` number (`ISET0000001`, …) via migration `0019_compat_apis.sql`,
+  `import_set` number (`ISET0000001`, …) via migration `0025_compat_apis.sql`,
   backing `GET /api/now/import/{table}/{sys_id}` (enforcing `records.Readable`
   on the target record).
 
@@ -107,13 +107,13 @@ alongside the Table API:
 - `POST /api/sn_sc/servicecatalog/items/{sys_id}/order_now` and the cart flow
   (`POST .../add_to_cart`, `GET .../cart`, `POST .../cart/submit_order`,
   `DELETE .../cart/{cart_id}/empty`, backed by `compat_catalog_cart` in
-  `0019_compat_apis.sql`) call the exact same `requests.Service.Place` transaction
+  `0025_compat_apis.sql`) call the exact same `requests.Service.Place` transaction
   as `POST /api/servidora/1/requests`, so Q2 tasks and Q3 approvals trigger
   identically.
 
 ## Code areas
 
-- `internal/store/migrations/0019_compat_apis.sql`: `compat_import_set_seq`,
+- `internal/store/migrations/0025_compat_apis.sql`: `compat_import_set_seq`,
   `compat_import_rows`, `compat_catalog_cart`.
 - `internal/journal`: export S5 attachment validation and access helpers.
 - `internal/records`: share `/api/now/` sub-mux, export `Refuse`, `PermitSQL`,

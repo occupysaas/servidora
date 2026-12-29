@@ -117,7 +117,9 @@ def test_pysnow_stats_import_and_attachments(tmp_path):
             user_imp.create(payload={"tag": "PYSNOW-IMP-DENY", "retired": False}).one()
         if isinstance(exc_info.value, HTTPError):
             assert exc_info.value.response.status_code == 403
+        assert list(devs.get(query={"tag": "PYSNOW-IMP-DENY"}).all()) == []
 
         devs.attachments.delete(sys_id=att_id)
+        assert list(devs.attachments.get(sys_id=dev_id)) == []
     finally:
         admin.resource(api_path="/table/x_device").delete(query={"sys_id": dev_id})

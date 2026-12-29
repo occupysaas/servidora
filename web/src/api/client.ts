@@ -6,6 +6,7 @@ export interface User {
   email: string
   name: string
   administrator: boolean
+  staff: boolean
 }
 
 export interface Problem {

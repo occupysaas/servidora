@@ -1,6 +1,6 @@
 # X1: More compatible APIs — Implementation Plan
 
-1. [x] Add migration `internal/store/migrations/0019_compat_apis.sql` defining `compat_import_set_seq`, `compat_import_rows`, and `compat_catalog_cart`.
+1. [x] Add migration `internal/store/migrations/0025_compat_apis.sql` defining `compat_import_set_seq`, `compat_import_rows`, and `compat_catalog_cart`.
 2. [x] Export reusable S5 attachment validation/permission helpers from `internal/journal` without changing S5 behavior.
 3. [x] Extend `internal/records` to share the `/api/now/` version-stripping sub-mux with `internal/compat`, export `Refuse`, `RequestedPath`, `PermitSQL`, `Summary`, and implement `Aggregate` in `internal/records/aggregate.go`.
 4. [x] Extract `Place` and `ValidateItemAnswers` in `internal/requests` so Q2/Q3 request creation is shared between `/api/servidora/1/requests` and `/api/sn_sc/servicecatalog/*`.

@@ -176,10 +176,8 @@ func Aggregate(ctx context.Context, db *pgxpool.Pool, c *tables.Catalog, t *tabl
 		}
 		g := groupCol{name: name}
 		switch disp {
-		case "true":
-			g.dispAlias = fmt.Sprintf("gd%d", i)
-			baseCols = append(baseCols, b.display(col)+" AS "+g.dispAlias)
-		case "all":
+		// Two people with the same name are two groups, whatever is shown.
+		case "true", "all":
 			g.valAlias = fmt.Sprintf("gv%d", i)
 			g.dispAlias = fmt.Sprintf("gd%d", i)
 			baseCols = append(baseCols, col.value()+" AS "+g.valAlias)
@@ -196,7 +194,9 @@ func Aggregate(ctx context.Context, db *pgxpool.Pool, c *tables.Catalog, t *tabl
 	var orderExprs []string
 	for _, g := range groups {
 		if g.valAlias != "" {
-			outerCols = append(outerCols, g.valAlias)
+			if disp != "true" {
+				outerCols = append(outerCols, g.valAlias)
+			}
 			groupExprs = append(groupExprs, g.valAlias)
 			orderExprs = append(orderExprs, g.valAlias+" NULLS FIRST")
 		}

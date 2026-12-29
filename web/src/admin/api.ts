@@ -21,8 +21,9 @@ export type Action = 'read' | 'create' | 'write' | 'delete'
 export interface Rule { action: Action; field?: string; role?: string; roleId?: string; condition?: string }
 
 const at = (table: string, rest = '') => `/tables/${encodeURIComponent(table)}${rest}`
-export const listTables = (search: string, offset: number, limit: number, signal?: AbortSignal) =>
-  call<{ tables: Summary[]; total: number }>('GET', `/tables?${new URLSearchParams({ search, offset: String(offset), limit: String(limit) })}`, undefined, signal)
+/** With `family`, only that table and those that extend it. */
+export const listTables = (search: string, offset: number, limit: number, signal?: AbortSignal, family = '') =>
+  call<{ tables: Summary[]; total: number }>('GET', `/tables?${new URLSearchParams({ search, offset: String(offset), limit: String(limit), ...(family && { extends: family }) })}`, undefined, signal)
 export const getTable = (name: string) => call<Table>('GET', at(name))
 export const createTable = (table: { name: string; label: string; extends?: string; numberPrefix?: string; fields: Partial<Field>[] }) => call<Table>('POST', '/tables', table)
 export const changeTable = (name: string, change: { label?: string; hidden?: boolean }) => call<Table>('PATCH', at(name), change)
@@ -44,11 +45,13 @@ export interface AssignmentRules { rules: AssignmentRule[]; names: Record<string
 export const getAssignmentRules = (table: string) => call<AssignmentRules>('GET', at(table, '/assignment-rules'))
 export const setAssignmentRules = (table: string, rules: AssignmentRule[], was?: AssignmentRule[]) => call<AssignmentRules>('PUT', at(table, '/assignment-rules'), { rules, was })
 
-export const findTables: Search = async (text, signal) => {
-  const { data } = await listTables(text, 0, 20, signal)
+const findIn = (family: string): Search => async (text, signal) => {
+  const { data } = await listTables(text, 0, 20, signal, family)
   if (!data) throw new Error()
   return { options: data.tables.map(({ name, label }): Choice => ({ value: name, label: `${label} (${name})` })), more: data.total > 20 }
 }
+export const findTables = findIn('')
+export const findTaskTables = findIn('task')
 /** Finds roles. Rules name them, so the value is the name. */
 export const findRoles: Search = async (text, signal) => {
   const { options, more } = await findRecords('sys_user_role')(text, signal)

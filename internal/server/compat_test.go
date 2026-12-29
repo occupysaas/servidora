@@ -177,6 +177,13 @@ func TestCompatAttachments(t *testing.T) {
 	ada.wantRaw(415, "POST", fmt.Sprintf("/api/now/attachment/file?table_name=incident&table_sys_id=%s&file_name=fake.png", incID), strings.NewReader("not really a png"), "image/png")
 	ada.wantRaw(400, "POST", fmt.Sprintf("/api/now/attachment/file?table_name=incident&table_sys_id=%s&file_name=../escape.txt", incID), strings.NewReader("hi"), "text/plain")
 	ada.wantRaw(400, "POST", fmt.Sprintf("/api/now/attachment/file?table_name=incident&table_sys_id=%s&file_name=ok.txt&encryption_context=ctx1", incID), strings.NewReader("hi"), "text/plain")
+	var form bytes.Buffer
+	parts := multipart.NewWriter(&form)
+	_ = parts.WriteField("encryption_context", "")
+	file, _ := parts.CreateFormFile("uploadFile", "ok.txt")
+	_, _ = file.Write([]byte("hi"))
+	_ = parts.Close()
+	ada.wantRaw(400, "POST", fmt.Sprintf("/api/now/attachment/upload?table_name=incident&table_sys_id=%s&encryption_context=ctx1", incID), &form, parts.FormDataContentType())
 	ada.wantRaw(400, "POST", fmt.Sprintf("/api/now/attachment/file?table_name=incident&table_sys_id=%s&file_name=empty.txt", incID), strings.NewReader(""), "text/plain")
 
 	// 8. Delete rules: Mei cannot delete Ada's upload (403), CAN delete her own upload (204).
@@ -246,6 +253,7 @@ func TestCompatAggregate(t *testing.T) {
 
 	// 3. Field-level ACL: Mei cannot probe secret_note via min/max/group_by/query/having.
 	mei.want(403, "GET", "/api/now/stats/x_budget?sysparm_min_fields=secret_note", "")
+	mei.want(403, "GET", "/api/now/stats/x_budget?sysparm_max_fields=secret_note", "")
 	mei.want(403, "GET", "/api/now/stats/x_budget?sysparm_count=true&sysparm_group_by=secret_note", "")
 	mei.want(403, "GET", "/api/now/stats/x_budget?sysparm_count=true&sysparm_query=secret_note=s1", "")
 	mei.want(403, "GET", "/api/now/stats/x_budget?sysparm_count=true&sysparm_group_by=tier&sysparm_having="+url.QueryEscape("min^secret_note^=^s1"), "")
@@ -340,11 +348,14 @@ func TestCompatImportSet(t *testing.T) {
 		"records": [
 			{"sys_id": %q, "tag": "AST-002", "location": "Rack C"},
 			{"location": "Missing mandatory tag"},
-			{"tag": "AST-001", "location": "Rack D"}
+			{"tag": "AST-001", "location": "Rack D"},
+			null
 		]
 	}`, customID))
 	rows := batch.at("result").([]any)
-	equal(t, "batch len", len(rows), 3)
+	equal(t, "batch len", len(rows), 4)
+	equal(t, "what isn't a record doesn't stop the others", batch.at("result", 3, "status"), "error")
+	equal(t, "batch updated", ada.want(200, "GET", "/api/now/table/x_asset/"+targetID, "").at("result", "location"), "Rack D")
 	equal(t, "batch[0] status", batch.at("result", 0, "status"), "inserted")
 	equal(t, "batch[0] preserved sys_id", batch.at("result", 0, "sys_id"), customID)
 	equal(t, "batch[1] status", batch.at("result", 1, "status"), "error")
@@ -469,7 +480,19 @@ func TestCompatServiceCatalog(t *testing.T) {
 	// Ada cannot empty Mei's cart.
 	ada.want(404, "DELETE", "/api/sn_sc/servicecatalog/cart/"+s.mei+"/empty", "")
 
+	// The whole cart is for the person that was named last, with the answers of each item.
+	bo := s.addUser("bo@example.com", "Bo", false)
+	mei.want(400, "POST", "/api/sn_sc/servicecatalog/items/"+laptopID+"/add_to_cart", `{"sysparm_requested_for":"11111111111111111111111111111111","variables":{"size":"16"}}`)
+	mei.want(200, "POST", "/api/sn_sc/servicecatalog/items/"+laptopID+"/add_to_cart", fmt.Sprintf(`{"sysparm_requested_for":%q,"variables":{"size":"16"}}`, bo))
+
+	// The name of an item that she can't see any more isn't shown.
+	ada.want(200, "PATCH", "/api/now/table/sc_cat_item/"+laptopID, `{"active":false}`)
+	equal(t, "retired item", mei.want(200, "GET", "/api/sn_sc/servicecatalog/cart", "").at("result", "items", 0, "item_name"), "")
+	ada.want(200, "PATCH", "/api/now/table/sc_cat_item/"+laptopID, `{"active":true}`)
+
 	cartOrder := mei.want(200, "POST", "/api/sn_sc/servicecatalog/cart/submit_order", `{}`)
+	placed := ada.want(200, "GET", "/api/now/table/sc_request/"+cartOrder.at("result", "sys_id").(string), "")
+	equal(t, "for whom", placed.at("result", "requested_for", "value"), bo)
 	if !strings.HasPrefix(cartOrder.at("result", "request_number").(string), "REQ") {
 		t.Fatalf("unexpected cart order response: %v", cartOrder.body)
 	}
@@ -481,4 +504,33 @@ func TestCompatServiceCatalog(t *testing.T) {
 	mei.want(200, "POST", "/api/sn_sc/servicecatalog/items/"+laptopID+"/add_to_cart", `{"variables":{"size":"14"}}`)
 	mei.want(200, "DELETE", "/api/sn_sc/servicecatalog/cart/default/empty", "")
 	equal(t, "mei cart emptied", len(mei.want(200, "GET", "/api/sn_sc/servicecatalog/cart", "").at("result", "items").([]any)), 0)
+}
+
+// Two people with the same name stay two groups, and an import says no more to
+// someone else than the record itself.
+func TestCompatNamesAndHiddenFields(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	one, two := s.addUser("alex1@example.com", "Alex Smith", false), s.addUser("alex2@example.com", "Alex Smith", false)
+	for _, who := range []string{one, one, two} {
+		ada.want(201, "POST", nowPath+"incident", fmt.Sprintf(`{"short_description":"For Alex","caller_id":%q}`, who))
+	}
+	groups := ada.want(200, "GET", "/api/now/stats/incident?sysparm_count=true&sysparm_group_by=caller_id&sysparm_display_value=true&sysparm_query=short_description=For%20Alex", "")
+	equal(t, "groups", len(groups.at("result").([]any)), 2)
+	equal(t, "shown", groups.at("result", 0, "groupby_fields", 0, "value"), "Alex Smith")
+
+	ada.want(201, "POST", tablesPath, `{"name":"x_badge","label":"Badge","fields":[{"name":"name","label":"Name","type":"text","maxLength":50}]}`)
+	ada.rules("x_badge", `{"action":"read"},{"action":"read","field":"name","role":"agent"}`)
+	made := ada.want(201, "POST", "/api/now/import/x_badge", `{"name":"Top secret"}`).at("result", 0, "sys_id").(string)
+	seen, _ := json.Marshal(mei.want(200, "GET", "/api/now/import/x_badge/"+made, "").body)
+	if strings.Contains(string(seen), "Top secret") {
+		t.Errorf("the import shows a hidden field: %s", seen)
+	}
+	mei.want(403, "POST", "/api/now/import/x_badge", `{"name":"No"}`)
+
+	// A row leaves nothing behind if it is refused after it was written.
+	refused := ada.want(201, "POST", "/api/now/import/change_request?sysparm_input_display_value=false", `{"short_description":"Halfway","state":"-2"}`)
+	equal(t, "refused", refused.at("result", 0, "status"), "error")
+	equal(t, "left behind", len(ada.want(200, "GET", nowPath+"change_request?sysparm_query=short_description=Halfway", "").at("result").([]any)), 0)
 }

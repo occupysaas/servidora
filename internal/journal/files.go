@@ -252,7 +252,7 @@ func (s *Service) listFiles(w http.ResponseWriter, r *http.Request, p access.Per
 		if err != nil {
 			return err
 		}
-		readInternal := canReadInternal(own, writable, p)
+		readInternal := canReadInternal(own, p)
 		writeInternal := canWriteInternal(own, writable, p)
 		allowUpload = canUploadFiles(own, writable, p)
 		allowInternalUpload = writeInternal
@@ -261,13 +261,13 @@ func (s *Service) listFiles(w http.ResponseWriter, r *http.Request, p access.Per
 				a.internal, a.created_at, a.created_by, coalesce(u.name, a.created_by), coalesce(replace(a.uploader_id::text, '-', ''), '')
 			FROM record_attachments a
 			LEFT JOIN users u ON u.id = a.uploader_id
-			WHERE a.record_id = $1::uuid`
+			WHERE a.record_id = $1::uuid AND a.table_id = $2`
 		if !readInternal {
 			sql += " AND NOT a.internal"
 		}
 		sql += " ORDER BY a.created_at DESC, a.id DESC"
 
-		rows, err := tx.Query(ctx, sql, id)
+		rows, err := tx.Query(ctx, sql, id, own.ID)
 		if err != nil {
 			return err
 		}
@@ -430,7 +430,7 @@ func (s *Service) uploadFile(w http.ResponseWriter, r *http.Request, p access.Pe
 			return err
 		}
 		var count int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid", id).Scan(&count); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid AND table_id = $2", id, own.ID).Scan(&count); err != nil {
 			return err
 		}
 		if count >= MaxFilesPerRecord {
@@ -486,27 +486,15 @@ func (s *Service) downloadFile(w http.ResponseWriter, r *http.Request, p access.
 		if err != nil {
 			return err
 		}
-		writable, err := records.Writable(ctx, tx, c, t.Name, id, p)
-		if err != nil {
-			return err
-		}
-		readInternal := canReadInternal(own, writable, p)
-
-		var internal bool
-		err = tx.QueryRow(ctx, `SELECT a.file_name, a.content_type, a.internal, d.content
+		// The bytes stay in the database if the person can't have them.
+		err = tx.QueryRow(ctx, `SELECT a.file_name, a.content_type, d.content
 			FROM record_attachments a
 			JOIN record_attachment_data d ON d.attachment_id = a.id
-			WHERE a.id = $1::uuid AND a.record_id = $2::uuid`, fileID, id).Scan(&fileName, &contentType, &internal, &content)
+			WHERE a.id = $1::uuid AND a.record_id = $2::uuid AND (NOT a.internal OR $3) AND a.table_id = $4`, fileID, id, canReadInternal(own, p), own.ID).Scan(&fileName, &contentType, &content)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNoFile
 		}
-		if err != nil {
-			return err
-		}
-		if internal && !readInternal {
-			return errNoFile
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return err
@@ -548,7 +536,7 @@ func (s *Service) deleteFile(w http.ResponseWriter, r *http.Request, p access.Pe
 		if err != nil {
 			return err
 		}
-		readInternal := canReadInternal(own, writable, p)
+		readInternal := canReadInternal(own, p)
 		writeInternal := canWriteInternal(own, writable, p)
 		allowUpload := canUploadFiles(own, writable, p)
 
@@ -556,8 +544,8 @@ func (s *Service) deleteFile(w http.ResponseWriter, r *http.Request, p access.Pe
 		var uploaderID string
 		err = tx.QueryRow(ctx, `SELECT internal, coalesce(replace(uploader_id::text, '-', ''), '')
 			FROM record_attachments
-			WHERE id = $1::uuid AND record_id = $2::uuid
-			FOR UPDATE`, fileID, id).Scan(&internal, &uploaderID)
+			WHERE id = $1::uuid AND record_id = $2::uuid AND table_id = $3
+			FOR UPDATE`, fileID, id, own.ID).Scan(&internal, &uploaderID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNoFile
 		}
@@ -579,7 +567,7 @@ func (s *Service) deleteFile(w http.ResponseWriter, r *http.Request, p access.Pe
 		if !canDelete {
 			return httpapi.Fail(http.StatusForbidden, "You can't delete this file.")
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM record_attachments WHERE id = $1::uuid AND record_id = $2::uuid", fileID, id); err != nil {
+		if _, err := tx.Exec(ctx, "DELETE FROM record_attachments WHERE id = $1::uuid", fileID); err != nil {
 			return err
 		}
 		return bumpRecord(ctx, tx, own, id, p.Email)

@@ -73,10 +73,11 @@ func TestUnencrypted(t *testing.T) {
 
 func TestRunRefusesIncompleteSettings(t *testing.T) {
 	for name, tt := range map[string]struct{ variable, value, want string }{
-		"provider": {"SERVIDORA_OIDC_CLIENT_SECRET", "hidden", "SERVIDORA_OIDC_CLIENT_ID"},
-		"sign out": {"SERVIDORA_OIDC_SIGN_OUT", "perhaps", "SERVIDORA_OIDC_SIGN_OUT"},
-		"mail":     {"SERVIDORA_SMTP_PASSWORD", "hidden", "SERVIDORA_SMTP_ADDR"},
-		"a proxy":  {"SERVIDORA_PROXIES", "10.0.0.1", "SERVIDORA_PROXIES"},
+		"provider":  {"SERVIDORA_OIDC_CLIENT_SECRET", "hidden", "SERVIDORA_OIDC_CLIENT_ID"},
+		"sign out":  {"SERVIDORA_OIDC_SIGN_OUT", "perhaps", "SERVIDORA_OIDC_SIGN_OUT"},
+		"mail":      {"SERVIDORA_SMTP_PASSWORD", "hidden", "SERVIDORA_SMTP_ADDR"},
+		"a proxy":   {"SERVIDORA_PROXIES", "10.0.0.1", "SERVIDORA_PROXIES"},
+		"sophidora": {"SERVIDORA_SOPHIDORA_TOKEN", "hidden", "SERVIDORA_SOPHIDORA_URL"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("SERVIDORA_ADDR", "127.0.0.1:0")

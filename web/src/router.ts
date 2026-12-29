@@ -11,6 +11,8 @@ declare module 'vue-router' {
     public?: boolean
     /** Only administrators see it in the navigation. The server checks it itself. */
     administrator?: boolean
+    /** Self-service portal surface without the staff navigation sidebar. */
+    portal?: boolean
   }
 }
 
@@ -21,9 +23,13 @@ export const navigation = [
   { path: '/catalog', meta: { title: 'catalog.title' }, component: () => import('./catalog/CatalogPage.vue') },
   { path: '/requests', meta: { title: 'request.mine' }, component: () => import('./requests/RequestsPage.vue') },
   { path: '/approvals', meta: { title: 'approval.title' }, component: () => import('./approvals/ApprovalsPage.vue') },
+  { path: '/portal', meta: { title: 'portal.nav', portal: true }, component: () => import('./portal/PortalPage.vue') },
   { path: '/changes', meta: { title: 'change.title' }, component: () => import('./changes/ChangesPage.vue') },
   { path: '/tables', meta: { title: 'tables.title', administrator: true }, component: () => import('./admin/TablesPage.vue') },
+  { path: '/slas', meta: { title: 'sla.title', administrator: true }, component: () => import('./sla/SlasPage.vue') },
+  { path: '/flows', meta: { title: 'flows.title', administrator: true }, component: () => import('./flows/FlowsPage.vue') },
   { path: '/imports', meta: { title: 'imports.title', administrator: true }, component: () => import('./imports/ImportPage.vue') },
+  { path: '/gidora', meta: { title: 'gidora.title', administrator: true }, component: () => import('./gidora/GidoraSettingsPage.vue') },
   { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]
 
@@ -41,11 +47,12 @@ export const router = createRouter({
 })
 
 /** The page to open after signing in: the `to` in the address, if it is one of ours. */
-export const afterSignIn = (to: unknown) => (typeof to === 'string' && /^\/(?![/\\])/.test(to) ? to : '/')
+export const afterSignIn = (to: unknown, staff = true) => (typeof to === 'string' && /^\/(?![/\\])/.test(to) ? to : staff ? '/' : '/portal')
 
 router.beforeEach(async (to) => {
   const session = useSessionStore()
   if (session.status === 'unknown') await session.load()
   if (session.status === 'signedOut' && !to.meta.public) return { path: '/sign-in', query: to.fullPath === '/' ? {} : { to: to.fullPath } }
-  if (session.status === 'signedIn' && to.path === '/sign-in') return afterSignIn(to.query.to)
+  if (session.status === 'signedIn' && to.path === '/sign-in') return afterSignIn(to.query.to, session.user?.staff)
+  if (session.status === 'signedIn' && to.path === '/' && !session.user?.staff) return '/portal'
 })

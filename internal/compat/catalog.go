@@ -440,7 +440,7 @@ func (s *Service) orderNow(w http.ResponseWriter, r *http.Request, p access.Pers
 	}
 
 	var placed requests.Placed
-	err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error {
+	err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
 		// Verify the item exists and is visible first so an invisible item
 		// returns 404 (matching ServiceNow Service Catalog API).
 		if _, err := catalog.Ask(ctx, tx, p, itemID); err != nil {
@@ -482,9 +482,12 @@ func (s *Service) addToCart(w http.ResponseWriter, r *http.Request, p access.Per
 	if !records.IsID(itemID) {
 		return httpapi.Fail(http.StatusNotFound, "This item doesn't exist, or you can't see it.")
 	}
-	qty, _, vars, err := decodeOrderPayload(w, r)
+	qty, reqFor, vars, err := decodeOrderPayload(w, r)
 	if err != nil {
 		return err
+	}
+	if reqFor != "" && !records.IsID(reqFor) {
+		return httpapi.Invalid(map[string]string{"sysparm_requested_for": "Send a user sys_id."})
 	}
 	c, err := s.Tables.Load(ctx)
 	if err != nil {
@@ -497,6 +500,16 @@ func (s *Service) addToCart(w http.ResponseWriter, r *http.Request, p access.Per
 		if _, err := requests.ValidateItemAnswers(ctx, tx, c, p, itemID, vars); err != nil {
 			return err
 		}
+		if reqFor != "" {
+			if yes, err := records.Readable(ctx, tx, c, "sys_user", reqFor, p); err != nil {
+				return err
+			} else if !yes {
+				return httpapi.Invalid(map[string]string{"sysparm_requested_for": "There is no such person."})
+			}
+		}
+		if err := lockCart(ctx, tx, p.ID); err != nil {
+			return err
+		}
 		var existingQty int
 		if err := tx.QueryRow(ctx, "SELECT coalesce(sum(quantity), 0) FROM compat_catalog_cart WHERE user_id = $1::uuid", p.ID).Scan(&existingQty); err != nil {
 			return err
@@ -504,12 +517,18 @@ func (s *Service) addToCart(w http.ResponseWriter, r *http.Request, p access.Per
 		if existingQty+qty > maxOrderQuantity {
 			return httpapi.Fail(http.StatusBadRequest, fmt.Sprintf("Your cart can hold at most %d items.", maxOrderQuantity))
 		}
-		if err := tx.QueryRow(ctx, `INSERT INTO compat_catalog_cart (user_id, item_id, quantity, answers)
-			VALUES ($1::uuid, $2::uuid, $3, $4) RETURNING replace(id::text, '-', '')`,
+		if err := tx.QueryRow(ctx, `INSERT INTO compat_catalog_cart (user_id, item_id, quantity, answers, requested_for)
+			VALUES ($1::uuid, $2::uuid, $3, $4, (SELECT requested_for FROM compat_catalog_cart WHERE user_id = $1::uuid LIMIT 1)) RETURNING replace(id::text, '-', '')`,
 			p.ID, itemID, qty, vars).Scan(&cartItemID); err != nil {
 			return err
 		}
-		items, err = readCartItems(ctx, tx, p.ID)
+		if reqFor != "" {
+			// A cart becomes one request, so it is for one person.
+			if _, err := tx.Exec(ctx, "UPDATE compat_catalog_cart SET requested_for = $2::uuid WHERE user_id = $1::uuid", p.ID, reqFor); err != nil {
+				return err
+			}
+		}
+		items, err = readCartItems(ctx, tx, p)
 		return err
 	})
 	if err != nil {
@@ -525,13 +544,20 @@ func (s *Service) addToCart(w http.ResponseWriter, r *http.Request, p access.Per
 	return nil
 }
 
-func readCartItems(ctx context.Context, tx pgx.Tx, userID string) ([]cartItemView, error) {
-	rows, err := tx.Query(ctx, `SELECT replace(c.id::text, '-', ''), replace(c.item_id::text, '-', ''),
-		coalesce(i.name, ''), c.quantity, c.answers
-		FROM compat_catalog_cart c
-		JOIN records.sc_cat_item i ON i.id = c.item_id
-		WHERE c.user_id = $1::uuid
-		ORDER BY c.created_at, c.id`, userID)
+// lockCart keeps two requests from changing the same cart at once: one could
+// otherwise empty it with something in it that the other just added.
+func lockCart(ctx context.Context, tx pgx.Tx, userID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('compat_catalog_cart' || $1, 0))", userID)
+	return err
+}
+
+// readCartItems leaves out the names of items that the person can't see any more.
+func readCartItems(ctx context.Context, tx pgx.Tx, p access.Person) ([]cartItemView, error) {
+	rows, err := tx.Query(ctx, `SELECT replace(e.id::text, '-', ''), replace(e.item_id::text, '-', ''),
+		coalesce((SELECT i.name`+visibleItemSQL+` AND i.id = e.item_id), ''), e.quantity, e.answers
+		FROM compat_catalog_cart e
+		WHERE e.user_id = $3::uuid
+		ORDER BY e.created_at, e.id`, p.Roles(), p.Everything(), p.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -551,7 +577,7 @@ func (s *Service) getCart(w http.ResponseWriter, r *http.Request, p access.Perso
 	var items []cartItemView
 	err := pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		items, err = readCartItems(r.Context(), tx, p.ID)
+		items, err = readCartItems(r.Context(), tx, p)
 		return err
 	})
 	if err != nil {
@@ -579,8 +605,11 @@ func (s *Service) submitCartOrder(w http.ResponseWriter, r *http.Request, p acce
 
 	var placed requests.Placed
 	err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT replace(item_id::text, '-', ''), quantity, answers
-			FROM compat_catalog_cart WHERE user_id = $1::uuid ORDER BY created_at, id FOR UPDATE`, p.ID)
+		if err := lockCart(ctx, tx, p.ID); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT replace(item_id::text, '-', ''), quantity, answers, coalesce(replace(requested_for::text, '-', ''), '')
+			FROM compat_catalog_cart WHERE user_id = $1::uuid ORDER BY created_at, id`, p.ID)
 		if err != nil {
 			return err
 		}
@@ -588,7 +617,8 @@ func (s *Service) submitCartOrder(w http.ResponseWriter, r *http.Request, p acce
 		var itemID string
 		var qty int
 		var answers map[string]string
-		_, err = pgx.ForEachRow(rows, []any{&itemID, &qty, &answers}, func() error {
+		var cartFor string
+		_, err = pgx.ForEachRow(rows, []any{&itemID, &qty, &answers, &cartFor}, func() error {
 			for range qty {
 				orderItems = append(orderItems, requests.OrderItem{Item: itemID, Answers: answers})
 			}
@@ -600,7 +630,10 @@ func (s *Service) submitCartOrder(w http.ResponseWriter, r *http.Request, p acce
 		if len(orderItems) == 0 {
 			return httpapi.Fail(http.StatusBadRequest, "Your cart is empty.")
 		}
-		placed, err = s.Requests.Place(ctx, tx, c, p, reqFor, orderItems)
+		if reqFor != "" {
+			cartFor = reqFor
+		}
+		placed, err = s.Requests.Place(ctx, tx, c, p, cartFor, orderItems)
 		if err != nil {
 			return err
 		}

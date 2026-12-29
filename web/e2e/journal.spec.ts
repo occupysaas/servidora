@@ -35,8 +35,18 @@ test('staff distinguish work notes from comments, attach files, and notes never 
     await expect(noteCard).toBeVisible()
     await expect(noteCard).toContainText('Staff only')
 
+    // A note that isn't posted yet never turns into a comment, and it stays.
+    await composer.getByLabel('Work notes').fill('NOT_FOR_REQUESTERS')
     await composer.getByRole('button', { name: /Comments/ }).click()
     await expect(composer).toHaveAttribute('data-journal-mode', 'public')
+    await expect(composer.getByLabel('Comments')).toHaveValue('')
+    await composer.getByRole('button', { name: /Work notes/ }).click()
+    await expect(composer.getByLabel('Work notes')).toHaveValue('NOT_FOR_REQUESTERS')
+    const [note, comment] = [composer, d.locator('[data-journal-entry="internal"]').first()].map((part) => part.evaluate((el) => getComputedStyle(el).borderTopStyle))
+    expect([await note, await comment]).toEqual(['dashed', 'dashed'])
+    await composer.getByLabel('Work notes').fill('')
+    await composer.getByRole('button', { name: /Comments/ }).click()
+    await composer.evaluate((el) => getComputedStyle(el).borderTopStyle).then((style) => expect(style).toBe('solid'))
     await composer.getByLabel('Comments').fill('Hello, we are investigating your VPN issue.')
     await button(page, 'Post comment').click()
     const commentCard = d.locator('[data-journal-entry="public"]').filter({ hasText: 'Hello, we are investigating your VPN issue.' })
@@ -72,6 +82,10 @@ test('staff distinguish work notes from comments, attach files, and notes never 
     await expect(md.getByText('secret-diag.txt')).toHaveCount(0)
     await expect(md.getByText('Staff only')).toHaveCount(0)
 
+    const download = meiPage.waitForEvent('download')
+    await md.locator('[data-file-entry="public"]').filter({ hasText: 'steps.txt' }).getByRole('link', { name: 'Download' }).click()
+    expect((await download).suggestedFilename()).toBe('steps.txt')
+
     // Requester posts a reply comment and attaches a file without record write access.
     await md.locator('[data-journal-mode="public"]').getByLabel('Comments').fill('Thanks, still dropping every 10 minutes.')
     await button(meiPage, 'Post comment').click()
@@ -96,6 +110,32 @@ test('staff distinguish work notes from comments, attach files, and notes never 
   } finally {
     await reqCtx.close()
   }
+})
+
+test('the list of comments starts again with another filter', async ({ page }) => {
+  const created = await page.request.post('/api/now/table/incident', { data: { short_description: `Long ${unique()}` } })
+  const { sys_id: id } = (await created.json()).result as { sys_id: string }
+  for (let i = 1; i <= 52; i++) {
+    const reply = await page.request.post(`/api/servidora/1/records/incident/${id}/journal`, { data: { field: i % 26 ? 'work_notes' : 'comments', body: `Entry ${i}.` } })
+    expect(reply.status()).toBe(201)
+  }
+  await open(page, `/records/incident?open=incident/${id}`)
+  await expect(dialog(page).getByText('Entry 52.')).toBeVisible()
+  await button(page, 'Older').click()
+  await expect(dialog(page).getByText('Entry 1.')).toBeVisible()
+  await dialog(page).getByRole('group', { name: 'Filter activity' }).getByRole('button', { name: 'Comments' }).click()
+  await expect(dialog(page).getByText('Entry 52.')).toBeVisible()
+  await expect(button(page, 'Newer')).toHaveCount(0)
+
+  // An unsent comment outlives a change of the record, and closing asks first.
+  const composer = dialog(page).locator('[data-journal-mode]')
+  await composer.getByLabel('Work notes').fill('Half a thought')
+  await button(page, 'Edit').click()
+  await dialog(page).getByLabel('Short description').fill('Longer')
+  await button(page, 'Save').click()
+  await expect(composer.getByLabel('Work notes')).toHaveValue('Half a thought')
+  await page.keyboard.press('Escape')
+  await expect(composer).toBeVisible()
 })
 
 for (const [locale, theme] of [['en', 'dark'], ['he', 'light']] as const) {

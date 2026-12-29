@@ -355,9 +355,12 @@ func (s *Service) listAttachments(w http.ResponseWriter, r *http.Request, p acce
 		if _, err := tx.Exec(ctx, "SET LOCAL statement_timeout = '60s'"); err != nil {
 			return err
 		}
-		// Find the distinct tables that currently have attachments so we only
-		// build ACL predicates for populated tables.
-		tRows, err := tx.Query(ctx, "SELECT DISTINCT table_id FROM record_attachments ORDER BY table_id")
+		// Only the rules of tables that the query finds something in matter.
+		found, _, foundArgs, err := buildAttachmentFilter(q, nil)
+		if err != nil {
+			return err
+		}
+		tRows, err := tx.Query(ctx, "SELECT DISTINCT att.table_id FROM record_attachments att JOIN tables tbl ON tbl.id = att.table_id WHERE "+found+" ORDER BY 1", foundArgs...)
 		if err != nil {
 			return err
 		}
@@ -385,25 +388,9 @@ func (s *Service) listAttachments(w http.ResponseWriter, r *http.Request, p acce
 			}
 			args = nextArgs
 
-			// Internal attachments follow S5's exact visibility rule:
-			// admin -> allowed; table with work_notes -> work_notes read ACL;
-			// otherwise -> record write ACL.
 			internalCond := "NOT att.internal"
-			if p.Everything() {
+			if journal.CanReadInternal(own, p) {
 				internalCond = "TRUE"
-			} else if wn := own.Field("work_notes"); wn != nil && wn.Type == tables.Journal {
-				if p.Field(wn, tables.Read) {
-					internalCond = "TRUE"
-				}
-			} else {
-				writePred, wArgs, err := records.PermitSQL(c, own, p, tables.Write, "att.record_id", args)
-				if err != nil {
-					return err
-				}
-				if writePred != "FALSE" {
-					args = wArgs
-					internalCond = "(NOT att.internal OR " + writePred + ")"
-				}
 			}
 
 			args = append(args, tid)
@@ -513,7 +500,7 @@ func (s *Service) saveAttachment(ctx context.Context, r *http.Request, c *tables
 			return err
 		}
 		var count int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid", recordID).Scan(&count); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid AND table_id = $2", recordID, own.ID).Scan(&count); err != nil {
 			return err
 		}
 		if count >= journal.MaxFilesPerRecord {
@@ -654,7 +641,8 @@ func (s *Service) uploadAttachmentMultipart(w http.ResponseWriter, r *http.Reque
 			if err != nil {
 				return httpapi.Fail(http.StatusBadRequest, "The uploaded form couldn't be read.")
 			}
-			encCtx = strings.TrimSpace(string(v))
+			// An empty one here doesn't take back what the address asks for.
+			encCtx += strings.TrimSpace(string(v))
 		case "uploadFile", "file":
 			if gotFile {
 				_ = part.Close()
@@ -721,6 +709,15 @@ func (s *Service) uploadAttachmentMultipart(w http.ResponseWriter, r *http.Reque
 	return nil
 }
 
+// noFile says nothing about a record that the person can't see.
+func noFile(err error) error {
+	var known *httpapi.Error
+	if errors.As(err, &known) {
+		return journal.ErrNoFile
+	}
+	return err
+}
+
 func (s *Service) getAttachment(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	ctx := r.Context()
 	attID := strings.ToLower(r.PathValue("sys_id"))
@@ -755,13 +752,9 @@ func (s *Service) getAttachment(w http.ResponseWriter, r *http.Request, p access
 		}
 		resolved, err := journal.ResolveRecord(ctx, tx, c, own, recordID, p, false)
 		if err != nil {
-			return journal.ErrNoFile
+			return noFile(err)
 		}
-		writable, err := records.Writable(ctx, tx, c, resolved.Name, recordID, p)
-		if err != nil {
-			return err
-		}
-		if internal && !journal.CanReadInternal(resolved, writable, p) {
+		if internal && !journal.CanReadInternal(resolved, p) {
 			return journal.ErrNoFile
 		}
 		meta = s.makeAttachmentMeta(r, attID, fileName, resolved.Name, recordID, contentType, size, hash, createdAt, createdBy)
@@ -808,13 +801,9 @@ func (s *Service) downloadAttachment(w http.ResponseWriter, r *http.Request, p a
 		}
 		resolved, err := journal.ResolveRecord(ctx, tx, c, own, recordID, p, false)
 		if err != nil {
-			return journal.ErrNoFile
+			return noFile(err)
 		}
-		writable, err := records.Writable(ctx, tx, c, resolved.Name, recordID, p)
-		if err != nil {
-			return err
-		}
-		if internal && !journal.CanReadInternal(resolved, writable, p) {
+		if internal && !journal.CanReadInternal(resolved, p) {
 			return journal.ErrNoFile
 		}
 		return nil
@@ -855,7 +844,7 @@ func (s *Service) deleteAttachment(w http.ResponseWriter, r *http.Request, p acc
 		var tableID int
 		var internal bool
 		err := tx.QueryRow(ctx, `SELECT replace(record_id::text, '-', ''), table_id, internal, coalesce(replace(uploader_id::text, '-', ''), '')
-			FROM record_attachments WHERE id = $1::uuid FOR UPDATE`, attID).
+			FROM record_attachments WHERE id = $1::uuid`, attID).
 			Scan(&recordID, &tableID, &internal, &uploaderID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return journal.ErrNoFile
@@ -869,13 +858,13 @@ func (s *Service) deleteAttachment(w http.ResponseWriter, r *http.Request, p acc
 		}
 		resolved, err := journal.ResolveRecord(ctx, tx, c, own, recordID, p, true)
 		if err != nil {
-			return journal.ErrNoFile
+			return noFile(err)
 		}
 		writable, err := records.Writable(ctx, tx, c, resolved.Name, recordID, p)
 		if err != nil {
 			return err
 		}
-		if internal && !journal.CanReadInternal(resolved, writable, p) {
+		if internal && !journal.CanReadInternal(resolved, p) {
 			return journal.ErrNoFile
 		}
 		if resolved.Protected() && !p.Everything() {
@@ -890,8 +879,11 @@ func (s *Service) deleteAttachment(w http.ResponseWriter, r *http.Request, p acc
 		if !canDelete {
 			return httpapi.Fail(http.StatusForbidden, "You can't delete this file.")
 		}
-		if _, err := tx.Exec(ctx, "DELETE FROM record_attachments WHERE id = $1::uuid", attID); err != nil {
+		// The record is locked, like for every change of its files.
+		if gone, err := tx.Exec(ctx, "DELETE FROM record_attachments WHERE id = $1::uuid", attID); err != nil {
 			return err
+		} else if gone.RowsAffected() == 0 {
+			return journal.ErrNoFile
 		}
 		return journal.BumpRecord(ctx, tx, resolved, recordID, p.Email)
 	})

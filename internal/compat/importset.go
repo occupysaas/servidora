@@ -110,6 +110,9 @@ func (s *Service) nextImportSet(ctx context.Context) (string, error) {
 	return fmt.Sprintf("ISET%07d", seq), nil
 }
 
+// refusedRow undoes everything that a row did before it was refused.
+type refusedRow struct{ error }
+
 func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tables.Catalog, t *tables.Table, p access.Person, importSet string, row map[string]any, shown bool, coalesce []*tables.Field) (importRowResult, error) {
 	var res importRowResult
 	res.TransformMap = "direct"
@@ -119,15 +122,16 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 	var rowErr error
 
 	err := records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
-		rowErr = nil
+		if row == nil {
+			return refusedRow{httpapi.Fail(http.StatusBadRequest, "The record must be a JSON object.")}
+		}
 		var existingID, keepID string
 
 		if rawID, ok := row["sys_id"]; ok && rawID != nil && rawID != "" {
 			strID, isStr := rawID.(string)
 			low := strings.ToLower(strings.TrimSpace(strID))
 			if !isStr || !records.IsID(low) {
-				rowErr = httpapi.Fail(http.StatusBadRequest, "sys_id must be 32 hexadecimal characters.")
-				return nil
+				return refusedRow{httpapi.Fail(http.StatusBadRequest, "sys_id must be 32 hexadecimal characters.")}
 			}
 			existsTop, err := records.WithID(ctx, tx, top, low)
 			if err != nil {
@@ -140,8 +144,7 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 						return err
 					}
 					if !existsSub {
-						rowErr = httpapi.Fail(http.StatusConflict, "This record exists in another table.")
-						return nil
+						return refusedRow{httpapi.Fail(http.StatusConflict, "This record exists in another table.")}
 					}
 				}
 				readable, err := records.Readable(ctx, tx, c, t.Name, low, p)
@@ -149,8 +152,7 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 					return err
 				}
 				if !readable {
-					rowErr = httpapi.Fail(http.StatusForbidden, "You can't update this record.")
-					return nil
+					return refusedRow{httpapi.Fail(http.StatusForbidden, "You can't update this record.")}
 				}
 				existingID = low
 			} else {
@@ -180,8 +182,7 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 					return err
 				}
 				if len(found) > 1 {
-					rowErr = httpapi.Fail(http.StatusConflict, "Several records match the coalesce fields.")
-					return nil
+					return refusedRow{httpapi.Fail(http.StatusConflict, "Several records match the coalesce fields.")}
 				}
 				if len(found) == 1 {
 					existingID = found[0]
@@ -193,8 +194,7 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 		var saveErr error
 		if existingID == "" {
 			if all, some, _ := p.Records(t, tables.Create); !all && len(some) == 0 {
-				rowErr = httpapi.Fail(http.StatusForbidden, "You can't create records in this table.")
-				return nil
+				return refusedRow{httpapi.Fail(http.StatusForbidden, "You can't create records in this table.")}
 			}
 			if keepID != "" {
 				targetID, saveErr = s.Records.ImportValues(ctx, tx, c, t, keepID, row, shown, p)
@@ -226,8 +226,7 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 			if known.Status == http.StatusInternalServerError {
 				return saveErr
 			}
-			rowErr = saveErr
-			return nil
+			return refusedRow{saveErr}
 		}
 
 		summary, err := records.Summary(ctx, tx, c, t, targetID, p)
@@ -249,7 +248,10 @@ func (s *Service) processImportRow(ctx context.Context, r *http.Request, c *tabl
 		res.RecordLink = s.Auth.Origin(r) + records.TablePath + t.Name + "/" + targetID
 		return nil
 	})
-	if err != nil {
+	var refused refusedRow
+	if errors.As(err, &refused) {
+		rowErr = refused.error
+	} else if err != nil {
 		return res, err
 	}
 
@@ -351,10 +353,9 @@ func (s *Service) importMultiple(w http.ResponseWriter, r *http.Request, p acces
 	rows := make([]map[string]any, len(rawRows))
 	for i, item := range rawRows {
 		obj, ok := item.(map[string]any)
-		if !ok {
-			return httpapi.Fail(http.StatusBadRequest, fmt.Sprintf("Record at index %d must be a JSON object.", i))
+		if ok && obj != nil {
+			rows[i] = obj
 		}
-		rows[i] = obj
 	}
 
 	c, err := s.Tables.Load(ctx)
@@ -435,6 +436,12 @@ func (s *Service) getImportRow(w http.ResponseWriter, r *http.Request, p access.
 			if !readable {
 				return httpapi.Fail(http.StatusNotFound, "There is no such import record.")
 			}
+			// What the person who asks may see, and not the one who imported it.
+			now, err := records.Summary(ctx, tx, c, t, *targetID, p)
+			if err != nil {
+				return err
+			}
+			displayName, displayValue = now.DisplayName, now.DisplayValue
 		} else if !p.Everything() && !strings.EqualFold(createdBy, p.Email) {
 			return httpapi.Fail(http.StatusNotFound, "There is no such import record.")
 		}
