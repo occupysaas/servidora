@@ -2,8 +2,8 @@
 import { computed, provide, useId } from 'vue'
 import { fieldKey } from './field'
 
-// A label, one control such as TextInput and its messages. The three
-// lines are always there, so that fields side by side stay level.
+// A label, one control such as TextInput and its messages. Works on
+// its own or inside a FormRow.
 const props = defineProps<{ label: string; hint?: string; error?: string }>()
 const id = useId()
 // A label does this by itself for inputs, but not for the text editor.
@@ -29,19 +29,3 @@ provide(fieldKey, {
     </div>
   </div>
 </template>
-
-<style>
-.form-item {
-  display: grid;
-  min-width: 0;
-  grid-template-rows: auto auto auto;
-  align-content: start;
-  padding-block-end: 1rem;
-}
-.form-item > .form-label {
-  padding-block-end: 0.25rem;
-}
-.form-item > .form-message {
-  padding-block-start: 0.25rem;
-}
-</style>

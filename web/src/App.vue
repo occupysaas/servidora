@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import NavLinks from './app/NavLinks.vue'
+import { pageTitle } from './app/title'
 import { hasUnsaved } from './app/unsaved'
 import { collator, languages, type Locale } from './i18n'
 import { useLocaleStore } from './stores/locale'
@@ -30,8 +31,8 @@ const themeOptions = computed(() => themes.map((value) => ({ value, label: t(the
 const menuOpen = ref(false)
 const skip = () => document.getElementById('main')?.focus()
 
-watch([() => route.meta.title, language], ([title]) => {
-  document.title = title ? `${t(title)} · Servidora` : 'Servidora'
+watch([() => route.meta.title, language, pageTitle], ([title, , own]) => {
+  document.title = own || title ? `${own || t(title)} · Servidora` : 'Servidora'
 }, { immediate: true, flush: 'post' })
 
 // When the session ends, ask to sign in and then come back here.
@@ -61,6 +62,7 @@ onBeforeUnmount(() => removeEventListener('beforeunload', onUnload))
 // After moving to another page, start keyboards and screen readers at its heading.
 router.afterEach(async (to, from, failure) => {
   menuOpen.value = false
+  if (!failure && to.path !== from.path) pageTitle.value = ''
   if (failure || from.matched.length === 0 || to.path === from.path) return
   await nextTick()
   requestAnimationFrame(() => document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true }))

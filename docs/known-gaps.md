@@ -26,3 +26,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T4 | A role can't contain another, and a group can't be in another. | Give a group several roles. |
 | T4 | Rules can only allow. There are none that forbid something to someone who another rule allows it. | |
 | T4 | If no two records can have the same value, for example a number, a refused change tells that a record with this value exists, even to someone who can't read it. | |
+| T6 | The filter dialog can't make conditions with "or", or about fields of a referenced record. | Put the query in the address, after `?query=`. |
+| T6 | Every form shows all fields in the order in which they were added. | T8 brings a designer. |
+| T6 | Finding a record by its name reads all names of a table, which can be slow for very large ones. | |
+| T6 | Names of tables, fields and choices are only in the language that someone entered them in. | |

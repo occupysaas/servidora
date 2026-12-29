@@ -30,6 +30,8 @@ func TestForms(t *testing.T) {
 
 	form := ada.want(200, "GET", appPath+"/person", "")
 	equal(t, "title", form.at("title"), "name")
+	equal(t, "numbers", form.at("numbers"), false)
+	equal(t, "numbers of tasks", ada.want(200, "GET", appPath+"/task", "").at("numbers"), true)
 	equal(t, "create", form.at("create"), true)
 	equal(t, "fields", names(form.at("fields"), "name"), "name city")
 	equal(t, "name of a city", form.at("fields", 1, "targetTitle"), "name")
@@ -58,6 +60,20 @@ func TestForms(t *testing.T) {
 	mei.want(404, "GET", appPath+"/job/"+hidden, "")
 	mei.want(404, "GET", appPath+"/job/x", "")
 	equal(t, "Ada", fmt.Sprint(ada.want(200, "GET", appPath+"/job/"+hidden, "").body), "map[delete:true table:job title:C write:true]")
+
+	// Finding one by its name, without the ones that Mei can't read.
+	find := func(c *client, table, text string) string {
+		t.Helper()
+		return names(c.want(200, "GET", appPath+"/"+table+"/search?text="+text, "").at("records"), "title")
+	}
+	ada.add("person", `{"name":"Émile Zola"}`)
+	ada.add("person", `{"name":"Ann"}`)
+	equal(t, "all", find(mei, "person", ""), "Ann Émile Zola")
+	equal(t, "part of a name", find(mei, "person", "%C3%A9MILE"), "Émile Zola")
+	equal(t, "Ada's jobs", find(ada, "job", ""), "A B C")
+	equal(t, "Mei's jobs", find(mei, "job", ""), "A B")
+	equal(t, "nothing", find(mei, "job", "c"), "")
+	mei.want(403, "GET", appPath+"/place/search", "")
 
 	// Forms show errors at their fields.
 	equal(t, "error", ada.want(400, "POST", nowPath+"job", `{}`).at("error", "fields", "number"), "Enter a value.")

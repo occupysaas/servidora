@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/httpapi"
@@ -21,6 +23,8 @@ const (
 	maxListName    = 100
 	maxListQuery   = 8000
 	maxListColumns = 50
+	maxFound       = 20  // records in one answer to a search
+	maxSearch      = 200 // bytes
 )
 
 var errNoList = httpapi.Fail(http.StatusNotFound, "There is no such list.")
@@ -31,6 +35,7 @@ func (s *Service) AppRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.Path+"/records", s.app(s.readable))
 	mux.HandleFunc("GET "+auth.Path+"/records/{table}", s.app(s.describe))
 	mux.HandleFunc("GET "+auth.Path+"/records/{table}/{id}", s.app(s.actions))
+	mux.HandleFunc("GET "+auth.Path+"/records/{table}/search", s.app(s.search))
 	mux.HandleFunc("POST "+auth.Path+"/records/{table}/lists", s.app(s.addList))
 	mux.HandleFunc("PUT "+auth.Path+"/records/{table}/lists/{id}", s.app(s.changeList))
 	mux.HandleFunc("DELETE "+auth.Path+"/records/{table}/lists/{id}", s.app(s.deleteList))
@@ -117,6 +122,7 @@ type form struct {
 	Label   string      `json:"label"`
 	Title   string      `json:"title,omitempty"` // the field that names a record
 	Create  bool        `json:"create"`
+	Numbers bool        `json:"numbers"` // new records get a number by themselves
 	Fields  []formField `json:"fields"`
 	Related []related   `json:"related"`
 	Lists   []savedList `json:"lists"`
@@ -129,6 +135,7 @@ func (s *Service) describe(w http.ResponseWriter, r *http.Request, p access.Pers
 	}
 	create, some, _ := p.Records(t, tables.Create)
 	f := form{Name: t.Name, Label: t.Label, Title: readableTitle(t, p), Create: create || len(some) > 0, Fields: []formField{}, Related: []related{}}
+	f.Numbers = t.Field("number") != nil && slices.ContainsFunc(t.Chain(), func(level *tables.Table) bool { return level.Prefix != "" })
 	for _, field := range t.All() {
 		if !p.Field(field, tables.Read) {
 			continue
@@ -204,6 +211,55 @@ func (s *Service) actions(w http.ResponseWriter, r *http.Request, p access.Perso
 		return err
 	}
 	httpapi.JSON(w, http.StatusOK, found)
+	return nil
+}
+
+type recordName struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// search finds records by a part of their name, whether it is written in
+// capitals or not, for choosing one.
+func (s *Service) search(w http.ResponseWriter, r *http.Request, p access.Person) error {
+	c, t, _, err := s.opened(r, p)
+	if err != nil {
+		return err
+	}
+	text := strings.TrimSpace(r.URL.Query().Get("text"))
+	if len(text) > maxSearch {
+		return httpapi.Invalid(map[string]string{"text": fmt.Sprintf("Enter at most %d characters.", maxSearch)})
+	}
+	b := newBuilder(c, t, p)
+	title := b.title(t, "a")
+	sql := "SELECT replace(a.id::text, '-', ''), " + title + b.from() + " WHERE " + b.permit(t, "a", tables.Read)
+	if text != "" {
+		sql += " AND strpos(lower(" + title + "), lower(" + b.arg(text) + "::text)) > 0"
+	}
+	if b.err != nil {
+		return b.err
+	}
+	found := []recordName{}
+	err = pgx.BeginTxFunc(r.Context(), s.Tables.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(r.Context(), "SET LOCAL statement_timeout = '10s'"); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), sql+" ORDER BY lower("+title+"), a.id LIMIT "+strconv.Itoa(maxFound+1), b.args...)
+		if err != nil {
+			return err
+		}
+		all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[recordName])
+		found = append(found, all...)
+		return err
+	})
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "57014" && r.Context().Err() == nil {
+		return httpapi.Fail(http.StatusServiceUnavailable, "The search took too long. Enter more of the name.")
+	}
+	if err != nil {
+		return err
+	}
+	httpapi.JSON(w, http.StatusOK, map[string]any{"records": found[:min(len(found), maxFound)], "more": len(found) > maxFound})
 	return nil
 }
 
