@@ -417,13 +417,14 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, u auth.User, id s
 	isNew := id == ""
 	quiet := r.Header.Get("X-No-Response-Body") == "true"
 	var body bytes.Buffer
-	err = pgx.BeginFunc(ctx, s.Tables.DB, func(tx pgx.Tx) error {
+	err = writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
+		body.Reset()
 		ch, err := read(ctx, tx, c, t, sent, r.URL.Query().Get("sysparm_input_display_value") == "true", isNew, u)
 		if err != nil {
 			return err
 		}
 		if isNew {
-			id, err = insert(ctx, tx, t, ch, u.Email)
+			id, err = insert(ctx, tx, t, ch, u.Email) // a new one for each try
 		} else {
 			err = update(ctx, tx, t, id, ch, u.Email)
 		}
@@ -459,7 +460,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, u auth.User) er
 	if !ok {
 		return errNoRecord
 	}
-	if err := pgx.BeginFunc(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, u.Email) }); err != nil {
+	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, u.Email) }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

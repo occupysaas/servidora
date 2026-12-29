@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -57,7 +59,18 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 			continue
 		}
 		if !ok && f.Default != "" && !inactive(f, f.Default) {
-			value := preset(f, u)
+			value := f.Default
+			switch {
+			case value == tables.DefaultNow && f.Type == tables.DateTime:
+				// The database's clock, which also says when the record was created.
+				var now time.Time
+				if err := tx.QueryRow(ctx, "SELECT date_trunc('second', now())").Scan(&now); err != nil {
+					return ch, err
+				}
+				value = now.UTC().Format(time.RFC3339)
+			case value == tables.DefaultMe && f.Type == tables.Reference:
+				value = u.ID
+			}
 			ch.sets = append(ch.sets, set{f, &value})
 			continue
 		}
@@ -119,16 +132,6 @@ func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, bo
 		return ch, httpapi.Invalid(wrong)
 	}
 	return ch, nil
-}
-
-func preset(f *tables.Field, u auth.User) string {
-	switch {
-	case f.Default == tables.DefaultNow && f.Type == tables.DateTime:
-		return time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
-	case f.Default == tables.DefaultMe && f.Type == tables.Reference:
-		return u.ID
-	}
-	return f.Default
 }
 
 // nextNumber counts on for the nearest table that has numbers. It is empty if
@@ -280,6 +283,14 @@ func update(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, ch chang
 			return explain(err, level)
 		}
 	}
+	for _, s := range changed.sets {
+		if s.field.Name == "active" && s.field.Owner().Name == "sys_user" && *s.value == "false" {
+			// For good: the person signs in anew if the account becomes active again.
+			if err := auth.SignOut(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+	}
 	return write(ctx, tx, id, ch.entries, who)
 }
 
@@ -296,19 +307,48 @@ func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string)
 // remove deletes a record. The fields that point to it become empty, which
 // changes those records too.
 func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, who string) error {
-	// Nobody can point to the record any more once it is locked.
 	if err := lock(ctx, tx, t, id, "UPDATE"); err != nil {
 		return err
 	}
 	top := t.Chain()[0]
+	// The record can belong to a table below t. Once it is locked in all of its
+	// tables, nobody can point to it any more.
+	var class int
+	if err := tx.QueryRow(ctx, "SELECT class FROM "+top.SQL()+" WHERE id = $1::uuid", id).Scan(&class); err != nil {
+		return err
+	}
+	for _, own := range c.Tables {
+		if own.ID == class {
+			if _, err := tx.Exec(ctx, "SELECT FROM "+source(own, "a")+" WHERE a.id = $1::uuid FOR UPDATE", id); err != nil {
+				return err
+			}
+		}
+	}
+	changed := map[*tables.Table]map[string]bool{} // by topmost table: one change for each record
 	for _, other := range c.Tables {
 		for i := range other.Fields {
+			f := &other.Fields[i]
 			// Its own table, or one above or below it.
-			if f := &other.Fields[i]; f.Type == tables.Reference && c.Table(f.Table).Chain()[0] == top {
-				if err := empty(ctx, tx, f, id, who); err != nil {
-					return err
-				}
+			if f.Type != tables.Reference || c.Table(f.Table).Chain()[0] != top {
+				continue
 			}
+			ids, err := empty(ctx, tx, f, id)
+			if err != nil {
+				return err
+			}
+			root := other.Chain()[0]
+			for _, id := range ids {
+				if changed[root] == nil {
+					changed[root] = map[string]bool{}
+				}
+				changed[root][id] = true
+			}
+		}
+	}
+	for root, ids := range changed {
+		if _, err := tx.Exec(ctx, "UPDATE "+root.SQL()+" SET version = version + 1, updated_by = $2, updated_at = "+later+
+			" WHERE id = ANY($1::text[]::uuid[])", slices.Collect(maps.Keys(ids)), who); err != nil {
+			return err
 		}
 	}
 	// The tables that extend the topmost one follow by themselves.
@@ -319,24 +359,31 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	return err
 }
 
-// empty empties a field in all records where it points to id.
-func empty(ctx context.Context, tx pgx.Tx, f *tables.Field, id, who string) error {
-	t := f.Owner()
+// empty empties a field in all records where it points to id, and returns theirs.
+func empty(ctx context.Context, tx pgx.Tx, f *tables.Field, id string) ([]string, error) {
 	// The topmost table first, like every other change.
-	rows, err := tx.Query(ctx, "SELECT a.id::text FROM "+source(t, "a")+" WHERE "+fieldSQL(f, "a")+" = $1::uuid ORDER BY a.id FOR NO KEY UPDATE OF a", id)
+	rows, err := tx.Query(ctx, "SELECT a.id::text FROM "+source(f.Owner(), "a")+" WHERE "+fieldSQL(f, "a")+" = $1::uuid ORDER BY a.id FOR NO KEY UPDATE OF a", id)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil || len(ids) == 0 {
-		return err
+		return nil, err
 	}
-	if _, err := tx.Exec(ctx, "UPDATE "+t.SQL()+" SET "+f.Column()+" = NULL WHERE "+f.Column()+" = $1::uuid", id); err != nil {
-		return err
+	_, err = tx.Exec(ctx, "UPDATE "+f.Owner().SQL()+" SET "+f.Column()+" = NULL WHERE "+f.Column()+" = $1::uuid", id)
+	return ids, err
+}
+
+// writing runs a change, and runs it again if the database ended it because two
+// changes waited for each other.
+func writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error {
+	for try := 1; ; try++ {
+		err := pgx.BeginFunc(ctx, db, do)
+		var pg *pgconn.PgError
+		if try == 4 || !errors.As(err, &pg) || pg.Code != "40P01" {
+			return err
+		}
 	}
-	_, err = tx.Exec(ctx, "UPDATE "+t.Chain()[0].SQL()+" SET version = version + 1, updated_by = $2, updated_at = "+later+
-		" WHERE id = ANY($1::text[]::uuid[])", ids, who)
-	return err
 }
 
 // explain says which field the database refused.

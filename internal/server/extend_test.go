@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -97,10 +98,43 @@ func TestPeople(t *testing.T) {
 		equal(t, body, ada.want(400, "POST", nowPath+"sys_user", body).at("error", "detail"), detail)
 	}
 	equal(t, "signed in", mei.who(), "mei@example.com")
+	program := s.withToken("mei@example.com", mei.want(201, "POST", tokensPath, `{"name":"Program"}`).at("token").(string))
+	program.want(200, "GET", sessionPath, "")
+	found := ada.want(200, "GET", nowPath+"sys_user?sys_created_on="+strings.ReplaceAll(person.at("result", "sys_created_on").(string), " ", "+")+"&email=mei@example.com", "")
+	equal(t, "found by its time", len(found.at("result").([]any)), 1)
 	ada.want(200, "PATCH", nowPath+"sys_user/"+s.mei, `{"active":false}`)
 	equal(t, "signed in after", mei.who(), "")
+	ada.want(200, "PATCH", nowPath+"sys_user/"+s.mei, `{"active":true}`)
+	equal(t, "active again, but not signed in", mei.who(), "")
+	program.want(401, "GET", tokensPath, "")
+	s.signIn("mei@example.com")
+
+	// Someone in several fields of a task leaves it with one change.
+	task := ada.add("task", `{"assigned_to":"`+s.mei+`","closed_by":"`+s.mei+`"}`)
+	ada.want(204, "DELETE", nowPath+"sys_user/"+s.mei, "")
+	left := ada.want(200, "GET", nowPath+"task/"+task, "")
+	equal(t, "changes", left.at("result", "sys_mod_count"), "1")
+	equal(t, "assigned to", left.at("result", "assigned_to"), "")
+	equal(t, "closed by", left.at("result", "closed_by"), "")
 	var administrators int
 	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM users WHERE administrator").Scan(&administrators); err != nil || administrators != 1 {
 		t.Errorf("there are %d administrators, %v", administrators, err)
+	}
+}
+
+// Tasks that point to each other are deleted at the same moment.
+func TestDeleteAtOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	for range 5 {
+		a := ada.add("task", `{}`)
+		b := ada.add("task", `{"parent":"`+a+`"}`)
+		ada.want(200, "PATCH", nowPath+"task/"+a, `{"parent":"`+b+`"}`)
+		var wg sync.WaitGroup
+		for _, id := range []string{a, b} {
+			wg.Go(func() { ada.want(204, "DELETE", nowPath+"task/"+id, "") })
+		}
+		wg.Wait()
 	}
 }

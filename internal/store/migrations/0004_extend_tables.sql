@@ -16,7 +16,12 @@ ALTER TABLE users
     ADD created_by text NOT NULL DEFAULT 'servidora',
     ADD updated_at timestamptz NOT NULL DEFAULT now(),
     ADD updated_by text NOT NULL DEFAULT 'servidora';
-UPDATE users SET class = (SELECT id FROM tables WHERE name = 'sys_user'), updated_at = created_at;
+-- Whole seconds, like the times of every other record.
+UPDATE users SET class = (SELECT id FROM tables WHERE name = 'sys_user'),
+    created_at = date_trunc('second', created_at), updated_at = date_trunc('second', created_at);
+ALTER TABLE users
+    ALTER created_at SET DEFAULT date_trunc('second', now()),
+    ALTER updated_at SET DEFAULT date_trunc('second', now());
 DO $$ BEGIN
     EXECUTE format('ALTER TABLE users ALTER class SET NOT NULL, ALTER class SET DEFAULT %s', (SELECT id FROM tables WHERE name = 'sys_user'));
 END $$;
