@@ -80,6 +80,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | G1 | Comments are not copied between Servidora and Gidora. | Open the linked Gidora issue from the incident or problem. |
 | G1 | Existing Gidora issues cannot be linked manually by key from Servidora; only issues created from an incident or problem are tracked. | Create the bug from the incident or problem in Servidora. |
 | G1 | When Gidora moves to another address, the issues that were linked before keep their last status. | Open them in Gidora. |
+| G1 | Gidora's API token and webhook secret are stored in the database as they are, and Gidora may have an address without encryption. | Protect the database and its backups, and use an `https://` address. |
 | S3 | Service level targets don't send emails or run flows when warning or breach is reached. | Check the "At warning" and "Breached targets" lists on `task_sla`, or wire flows in W1. |
 | S3 | Contracts are out of scope; targets match tasks by encoded-query conditions on the task table family. | Filter on task fields such as priority, category, or assignment group. |
 | W1 | Flows have no scripting, and approval steps only work on tables that extend `task`. | Combine conditions, approvals, tasks, waits, and record updates, or extend `task` for tables that need approvals. |
