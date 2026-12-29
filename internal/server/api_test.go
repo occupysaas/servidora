@@ -77,8 +77,9 @@ func (s *site) withToken(email, token string) *client {
 }
 
 type reply struct {
-	t    *testing.T
-	body any
+	t      *testing.T
+	body   any
+	header http.Header
 }
 
 // at follows map keys and list positions into the answer.
@@ -127,7 +128,7 @@ func (c *client) want(status int, method, path, body string) reply {
 	if res.StatusCode != status {
 		t.Fatalf("%s %s = %d %s, want %d", method, path, res.StatusCode, data, status)
 	}
-	out := reply{t: t}
+	out := reply{t: t, header: res.Header}
 	if len(data) > 0 {
 		if err := json.Unmarshal(data, &out.body); err != nil {
 			t.Fatalf("%s %s: %v in %s", method, path, err, data)

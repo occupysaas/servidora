@@ -43,6 +43,12 @@ func Handle(h func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 
 // WriteError answers with err.
 func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	known := Known(r, err)
+	JSON(w, known.Status, problem{detail{known.Message, known.Fields}})
+}
+
+// Known turns any error into one that can be sent. Others are logged.
+func Known(r *http.Request, err error) *Error {
 	var known *Error
 	var pg *pgconn.PgError
 	switch {
@@ -59,7 +65,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, err error) {
 		}
 		known = Fail(http.StatusInternalServerError, "Something went wrong on the server.")
 	}
-	JSON(w, known.Status, problem{detail{known.Message, known.Fields}})
+	return known
 }
 
 type problem struct {
