@@ -37,6 +37,8 @@ CREATE TABLE dashboards (
     updated_at  timestamptz NOT NULL DEFAULT date_trunc('second', now())
 );
 CREATE INDEX dashboards_user_id ON dashboards (user_id);
+-- One default for each person, and one for everyone.
+CREATE UNIQUE INDEX dashboards_default ON dashboards (user_id) NULLS NOT DISTINCT WHERE is_default;
 
 CREATE TABLE dashboard_widgets (
     id           uuid PRIMARY KEY DEFAULT uuidv7(),

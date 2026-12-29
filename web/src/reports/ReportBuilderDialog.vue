@@ -71,12 +71,17 @@ async function loadFields(tableName: string) {
   }
   loadingFields.value = true
   const { data } = await getForm(tableName)
-  loadingFields.value = false
   if (table.value !== tableName) return
+  loadingFields.value = false
   fields.value = data?.fields ?? []
 }
 
+/** Counts previews, so that only the last one is shown. */
+let asked = 0
+
 watch(open, async (isOpen) => {
+  asked++
+  previewing.value = false
   if (!isOpen) {
     initialSnapshot.value = ''
     return
@@ -119,16 +124,22 @@ watch(open, async (isOpen) => {
   await loadFields(table.value)
 })
 
-watch(table, (next, prev) => {
-  if (!open.value || next === prev) return
-  if (prev) {
-    groupBy.value = ''
-    bucket.value = 'value'
-    metricField.value = ''
-    previewResult.value = undefined
-  }
+// Only a person's choice clears what depended on the last one. Opening doesn't.
+function chooseTable(next: string) {
+  if (next === table.value) return
+  table.value = next
+  chooseGroup('')
+  metricField.value = ''
+  previewResult.value = undefined
+  asked++
+  previewing.value = false
   void loadFields(next)
-})
+}
+
+function chooseGroup(next: string) {
+  groupBy.value = next
+  if (!isDateGroup.value) bucket.value = 'value'
+}
 
 const standardGroupFields = computed(() => [
   { name: 'sys_created_on', label: t('reports.field.createdOn'), type: 'date_time' as const },
@@ -143,10 +154,6 @@ const allGroupableFields = computed(() => [
 
 const selectedGroupField = computed(() => allGroupableFields.value.find((f) => f.name === groupBy.value))
 const isDateGroup = computed(() => selectedGroupField.value?.type === 'date' || selectedGroupField.value?.type === 'date_time')
-
-watch(isDateGroup, (isDate) => {
-  if (!isDate && bucket.value !== 'value') bucket.value = 'value'
-})
 
 const tableOptions = computed(() => props.tables.map((item) => ({ value: item.name, label: `${item.label} (${item.name})` })))
 const chartTypeOptions = computed(() => [
@@ -219,7 +226,9 @@ async function preview() {
   errors.value = {}
   previewing.value = true
   const payload = buildPayload()
+  const mine = ++asked
   const { data, error } = await runAdHocReport(payload)
+  if (mine !== asked) return
   previewing.value = false
   if (data) {
     previewResult.value = data
@@ -259,7 +268,7 @@ async function save() {
           <TextInput v-model="name" required maxlength="100" />
         </FormField>
         <FormField :label="t('reports.table')" :error="errors.table">
-          <SelectInput v-model="table" :options="tableOptions" />
+          <SelectInput :model-value="table" :options="tableOptions" @update:model-value="chooseTable" />
         </FormField>
       </FormRow>
 
@@ -289,7 +298,7 @@ async function save() {
       <LoadingSpinner v-if="loadingFields" />
       <FormRow v-else>
         <FormField :label="t('reports.groupBy')" :error="errors.groupBy">
-          <SelectInput v-model="groupBy" :options="groupOptions" />
+          <SelectInput :model-value="groupBy" :options="groupOptions" @update:model-value="chooseGroup" />
         </FormField>
         <FormField v-if="groupBy" :label="t('reports.bucketLabel')" :error="errors.bucket">
           <SelectInput v-model="bucket" :options="bucketOptions" />

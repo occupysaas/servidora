@@ -55,6 +55,7 @@ export interface LineGeometry {
   padRight: number
   padTop: number
   padBottom: number
+  minY: number
   maxY: number
   points: LinePoint[]
   polyline: string
@@ -74,14 +75,17 @@ export function buildLineGeometry(rows: AggregateRow[], aggregate: AggregateKind
   const plotH = height - padTop - padBottom
 
   const rawMax = rows.reduce((m, r) => Math.max(m, r.value), 0)
-  const maxY = aggregate === 'percent' ? 100 : Math.max(1, niceCeiling(rawMax))
+  const rawMin = rows.reduce((m, r) => Math.min(m, r.value), 0)
+  // Zero is always in it, so that the area shows how much something is.
+  const minY = rawMin < 0 ? -niceCeiling(-rawMin) : 0
+  const maxY = aggregate === 'percent' ? 100 : rawMax <= 0 && rawMin < 0 ? 0 : niceCeiling(rawMax)
+  const place = (value: number) => round1(padTop + plotH - ((value - minY) / (maxY - minY)) * plotH)
 
   const points: LinePoint[] = rows.map((row, idx) => {
     const ratioX = rows.length <= 1 ? 0.5 : idx / (rows.length - 1)
-    const ratioY = Math.max(0, Math.min(1, row.value / maxY))
     return {
       x: round1(padLeft + ratioX * plotW),
-      y: round1(padTop + plotH - ratioY * plotH),
+      y: place(row.value),
       label: row.label,
       value: row.value,
       count: row.count,
@@ -89,7 +93,7 @@ export function buildLineGeometry(rows: AggregateRow[], aggregate: AggregateKind
     }
   })
 
-  const baselineY = padTop + plotH
+  const baselineY = place(0)
   const polyline = points.map((p) => `${p.x},${p.y}`).join(' ')
   const areaPath = points.length > 0
     ? `M ${points[0]!.x} ${baselineY} ` + points.map((p) => `L ${p.x} ${p.y}`).join(' ') + ` L ${points.at(-1)!.x} ${baselineY} Z`
@@ -100,11 +104,11 @@ export function buildLineGeometry(rows: AggregateRow[], aggregate: AggregateKind
     const frac = i / tickCount
     return {
       y: round1(padTop + plotH - frac * plotH),
-      value: round1(frac * maxY),
+      value: Math.round((minY + frac * (maxY - minY)) * 100) / 100,
     }
   })
 
-  return { width, height, padLeft, padRight, padTop, padBottom, maxY, points, polyline, areaPath, ticks }
+  return { width, height, padLeft, padRight, padTop, padBottom, minY, maxY, points, polyline, areaPath, ticks }
 }
 
 export interface DonutSegment {
@@ -129,15 +133,15 @@ export const chartColors = [
   'var(--brand)',
 ] as const
 
-/** Computes SVG circle stroke-dasharray segments for a donut chart (r=42). */
+/** Computes SVG circle stroke-dasharray segments for a donut chart (r=42).
+ * There are none if the values aren't parts of a whole. */
 export function buildDonutSegments(rows: AggregateRow[], radius = 42): DonutSegment[] {
   const circumference = 2 * Math.PI * radius
-  const positive = rows.filter((r) => r.value > 0)
-  const total = positive.reduce((sum, r) => sum + r.value, 0)
-  if (total <= 0) return []
+  const total = rows.reduce((sum, r) => sum + r.value, 0)
+  if (total <= 0 || rows.some((r) => r.value < 0)) return []
 
   let offset = 0
-  return positive.map((row, idx) => {
+  return rows.map((row, idx) => {
     const frac = row.value / total
     const len = frac * circumference
     const seg: DonutSegment = {
@@ -145,7 +149,7 @@ export function buildDonutSegments(rows: AggregateRow[], radius = 42): DonutSegm
       label: row.label,
       count: row.count,
       value: row.value,
-      share: row.share,
+      share: frac * 100,
       color: chartColors[idx % chartColors.length]!,
       dashArray: `${round1(len)} ${round1(circumference)}`,
       dashOffset: offset === 0 ? 0 : round1(-offset),

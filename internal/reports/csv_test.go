@@ -9,7 +9,7 @@ import (
 
 func TestExportCSVCountAndFormulaInjection(t *testing.T) {
 	t.Parallel()
-	res := &records.AggregateResult{
+	res := &records.ReportResult{
 		Table:        "incident",
 		TableLabel:   "Incident",
 		Aggregate:    "count",
@@ -18,7 +18,7 @@ func TestExportCSVCountAndFormulaInjection(t *testing.T) {
 		Bucket:       "value",
 		TotalRecords: 4,
 		SummaryValue: 4,
-		Rows: []records.AggregateRow{
+		Rows: []records.ReportRow{
 			{Key: "=cmd|' /C calc'!A0", Label: "=cmd|' /C calc'!A0", Count: 1, Value: 1, Share: 25},
 			{Key: "+SUM(A1:A2)", Label: "+SUM(A1:A2)", Count: 1, Value: 1, Share: 25},
 			{Key: "@evil", Label: "@evil", Count: 1, Value: 1, Share: 25},
@@ -45,7 +45,7 @@ func TestExportCSVCountAndFormulaInjection(t *testing.T) {
 
 func TestExportCSVPercentAndAge(t *testing.T) {
 	t.Parallel()
-	summary, err := ExportCSV(&records.AggregateResult{
+	summary, err := ExportCSV(&records.ReportResult{
 		Table:        "task_sla",
 		TableLabel:   "Service level target",
 		Aggregate:    "percent",
@@ -60,7 +60,7 @@ func TestExportCSVPercentAndAge(t *testing.T) {
 		t.Errorf("summary CSV = %q, want %q", string(summary), want)
 	}
 
-	ageCSV, err := ExportCSV(&records.AggregateResult{
+	ageCSV, err := ExportCSV(&records.ReportResult{
 		Table:        "task",
 		TableLabel:   "Task",
 		Aggregate:    "count",
@@ -68,7 +68,7 @@ func TestExportCSVPercentAndAge(t *testing.T) {
 		GroupByLabel: "Opened",
 		Bucket:       "age",
 		TotalRecords: 3,
-		Rows: []records.AggregateRow{
+		Rows: []records.ReportRow{
 			{Key: "lt_24h", Label: "lt_24h", Count: 2, Value: 2, Share: 66.7},
 			{Key: "gt_30d", Label: "gt_30d", Count: 1, Value: 1, Share: 33.3},
 		},

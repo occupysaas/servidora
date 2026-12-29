@@ -69,17 +69,23 @@ row opens the matching records directly in `/records/{table}?query=...`.
   the catalog (`t.SQL()`, `f.Column()`); all filter values, timestamps, and
   limits are bound as PostgreSQL parameters.
 - **Guards:** Every execution runs in a read-only transaction with
-  `SET LOCAL statement_timeout = '10s'` and a hard group cap (`limit <= 100`).
+  a limit of 10 seconds and a hard group cap (`limit <= 100`).
   Dashboard execution runs all widgets inside one `REPEATABLE READ` snapshot
-  transaction so KPI cards and breakdowns on the same dashboard always agree.
+  transaction so KPI cards and breakdowns on the same dashboard always agree. The
+  10 seconds are for all of them together.
 - **Mixed-access shared dashboards:** If a shared dashboard contains a widget on
   a table or field the viewer cannot read, that single widget returns
-  `forbidden: true` without leaking data or breaking the rest of the dashboard.
+  `forbidden: true` without the report or its data, and the rest still works. The
+  same viewer doesn't find that report in lists either, because a filter alone can
+  tell what a field contains.
 - **Sharing boundaries:** Personal reports and dashboards belong to one user
   (invisible — `404` — to everyone else). Shared (`user_id IS NULL`) reports and
   dashboards can only be created, changed, or deleted by administrators, and
   shared dashboards can only reference shared reports. Changes to shared reports
-  and dashboards are recorded in `admin_log`.
+  and dashboards are recorded in `admin_log`. If a shared report becomes personal,
+  other people's dashboards keep an empty place for it.
+- **Defaults:** Each person can have one default dashboard, and everyone shares one.
+  A person's own opens first.
 - **CSV export safety:** CSV exports (`GET /reports/{id}/export` and
   `POST /reports/export`) enforce the same access rules and neutralize formula
   injection on text cells beginning with `=`, `+`, `-`, `@`, tab, or CR.
@@ -93,7 +99,7 @@ row opens the matching records directly in `/records/{table}?query=...`.
   and semantic CSS using Servidora's `--bg`/`--ink`/`--accent`/`--selected-rule`
   palette) so dark/light themes, RTL (`he`), forced colors, phone viewports, and
   `check:licenses` all pass cleanly.
-- Migration `0019_reports.sql` seeds a shared default **Operations dashboard**
+- Migration `0027_reports.sql` seeds a shared default **Operations dashboard**
   with reports covering open work, open work by priority, open work age, daily
   work volume, service level targets met, targets met by type, targets by stage,
   and open incidents by state.

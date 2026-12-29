@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { RouterLink } from 'vue-router'
 import type { AggregateResult, AggregateRow, ChartType } from './api'
 import { ageBucketMessageKey, buildDonutSegments, buildLineGeometry, formatMetric, formatShare, recordsLink } from './format'
 
@@ -22,7 +23,7 @@ const displayRows = computed(() =>
   props.result.rows.map((row) => ({
     ...row,
     displayLabel: rowLabel(row),
-    to: recordsLink(props.result.table, row.drillQuery ?? props.result.baseQuery),
+    to: row.drillQuery ? recordsLink(props.result.table, row.drillQuery) : undefined,
   })),
 )
 
@@ -52,6 +53,8 @@ const xLabelIndices = computed(() => {
 const summaryText = computed(() => formatMetric(props.result.summaryValue, props.result.aggregate, locale.value))
 const effectiveType = computed<ChartType>(() => {
   if (!props.result.groupBy && props.chartType !== 'table') return 'number'
+  // Parts of a whole can't be negative, and nothing has no parts.
+  if (props.chartType === 'donut' && displayRows.value.length && !donutSegments.value.length) return 'table'
   return props.chartType
 })
 </script>
@@ -82,12 +85,14 @@ const effectiveType = computed<ChartType>(() => {
   <ul v-else-if="effectiveType === 'bar'" class="grid gap-3">
     <li v-for="row in displayRows" :key="`${row.key}:${row.displayLabel}`" class="grid gap-1">
       <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-        <RouterLink
+        <component
+          :is="row.to ? RouterLink : 'span'"
           :to="row.to"
-          class="inline-flex min-h-7 items-center font-bold text-ink underline decoration-hair underline-offset-2 hover:text-accent hover:decoration-accent wrap-anywhere"
+          :class="row.to && 'underline decoration-hair underline-offset-2 hover:text-accent hover:decoration-accent'"
+          class="inline-flex min-h-7 items-center font-bold text-ink wrap-anywhere"
         >
           <bdi>{{ row.displayLabel }}</bdi>
-        </RouterLink>
+        </component>
         <span class="shrink-0 tabular-nums text-muted">
           <strong class="text-ink">{{ formatMetric(row.value, result.aggregate, locale) }}</strong>
           <template v-if="result.aggregate === 'percent'">
@@ -101,8 +106,8 @@ const effectiveType = computed<ChartType>(() => {
       <div class="h-3 w-full overflow-hidden rounded border border-hair bg-tag" aria-hidden="true">
         <div
           class="h-full transition-all"
-          :class="result.aggregate === 'percent' ? 'bg-selected-rule' : 'bg-accent'"
-          :style="{ width: `${Math.max(2, Math.min(100, Math.round((Math.abs(row.value) / maxValue) * 100)))}%` }"
+          :class="row.value < 0 ? 'bg-muted' : result.aggregate === 'percent' ? 'bg-selected-rule' : 'bg-accent'"
+          :style="{ width: `${row.value && Math.max(2, Math.min(100, Math.round((Math.abs(row.value) / maxValue) * 100)))}%` }"
         />
       </div>
     </li>
@@ -195,12 +200,14 @@ const effectiveType = computed<ChartType>(() => {
       <li v-for="(seg, idx) in donutSegments" :key="`${seg.key}:${idx}`" class="flex items-center justify-between gap-2">
         <span class="flex min-w-0 items-center gap-2">
           <span class="size-3 shrink-0 rounded-full border border-hair" :style="{ background: seg.color }" aria-hidden="true" />
-          <RouterLink
-            :to="recordsLink(result.table, seg.drillQuery ?? result.baseQuery)"
-            class="inline-flex min-h-7 items-center font-bold text-ink underline decoration-hair underline-offset-2 hover:text-accent hover:decoration-accent wrap-anywhere"
+          <component
+            :is="seg.drillQuery ? RouterLink : 'span'"
+            :to="seg.drillQuery ? recordsLink(result.table, seg.drillQuery) : undefined"
+            :class="seg.drillQuery && 'underline decoration-hair underline-offset-2 hover:text-accent hover:decoration-accent'"
+            class="inline-flex min-h-7 items-center font-bold text-ink wrap-anywhere"
           >
             <bdi>{{ seg.label }}</bdi>
-          </RouterLink>
+          </component>
         </span>
         <span class="shrink-0 tabular-nums text-muted">
           <strong class="text-ink">{{ formatMetric(seg.value, result.aggregate, locale) }}</strong>
@@ -224,9 +231,14 @@ const effectiveType = computed<ChartType>(() => {
       <tbody>
         <tr v-for="row in displayRows" :key="`${row.key}:${row.displayLabel}`" class="border-b border-hair last:border-0 hover:bg-tag">
           <td class="px-3 py-1.5">
-            <RouterLink :to="row.to" class="inline-flex min-h-7 items-center font-bold text-accent underline hover:text-accent-hover wrap-anywhere">
+            <component
+              :is="row.to ? RouterLink : 'span'"
+              :to="row.to"
+              :class="row.to && 'text-accent underline hover:text-accent-hover'"
+              class="inline-flex min-h-7 items-center font-bold wrap-anywhere"
+            >
               <bdi>{{ row.displayLabel }}</bdi>
-            </RouterLink>
+            </component>
           </td>
           <td v-if="result.aggregate === 'percent'" class="px-3 py-1.5 text-end tabular-nums">{{ row.matched ?? 0 }}</td>
           <td class="px-3 py-1.5 text-end tabular-nums">{{ row.count }}</td>

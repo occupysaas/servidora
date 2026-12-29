@@ -19,11 +19,16 @@ const failure = ref('')
 const report = ref<Report>()
 const result = ref<AggregateResult>()
 
+/** Counts requests, so that a slow one doesn't replace a later one. */
+let asked = 0
+
 async function load() {
   if (!props.reportId) return
+  const mine = ++asked
   loading.value = true
   failure.value = ''
   const { data, error } = await runSavedReport(props.reportId)
+  if (mine !== asked) return
   loading.value = false
   if (data) {
     report.value = data.report

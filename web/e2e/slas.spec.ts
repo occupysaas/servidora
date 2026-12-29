@@ -26,14 +26,24 @@ test('administrators manage schedules and targets, and tasks show live progress'
   await page.getByRole('button', { name: 'New target' }).click()
   await dialog(page).getByLabel('Name').fill(`Response ${key}`)
   await dialog(page).getByLabel('Kind').selectOption('response')
-  await dialog(page).getByLabel('Duration (minutes)').fill('60')
-  await dialog(page).getByLabel('Schedule').selectOption({ label: `NY Desk ${key} (America/New_York)` })
+  await dialog(page).getByLabel('Target duration').fill('90')
+  await dialog(page).getByLabel('Unit').selectOption('seconds')
+  await dialog(page).getByRole('combobox', { name: 'Schedule' }).fill(`NY Desk ${key}`)
+  await dialog(page).getByRole('option', { name: `NY Desk ${key} (America/New_York)` }).click()
   await dialog(page).getByLabel('Start when').fill(`short_description=SLA-${key}`)
   await dialog(page).getByLabel('Pause when').fill('state=3')
   await dialog(page).getByLabel('Stop when').fill('state=2')
   await checkPage(page)
   await dialog(page).getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('cell', { name: `Response ${key}` })).toBeVisible()
+
+  // Saving it again under another name keeps the 90 seconds and the schedule.
+  await page.getByRole('row', { name: `Response ${key}` }).getByRole('button', { name: 'Edit' }).click()
+  await expect(dialog(page).getByLabel('Target duration')).toHaveValue('90')
+  await dialog(page).getByLabel('Name').fill(`Response ${key} b`)
+  await dialog(page).getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('row', { name: `Response ${key} b` })).toContainText('1m 30s')
+  await expect(page.getByRole('row', { name: `Response ${key} b` })).toContainText(`NY Desk ${key}`)
 
   // Create a matching incident and open its Service levels tab.
   const origin = new URL(page.url()).origin
@@ -45,7 +55,7 @@ test('administrators manage schedules and targets, and tasks show live progress'
   const incId = (await created.json()).result.sys_id as string
 
   await open(page, `/records/incident?open=incident/${incId}&tab=slas`)
-  await expect(slaPanel(page).getByRole('heading', { name: `Response ${key}` })).toBeVisible()
+  await expect(slaPanel(page).getByRole('heading', { name: `Response ${key} b` })).toBeVisible()
   await expect(slaPanel(page).getByText('In progress')).toBeVisible()
   await checkPage(page)
 

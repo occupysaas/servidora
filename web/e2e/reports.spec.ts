@@ -49,6 +49,13 @@ test('create a report with live preview, view breakdown, and export CSV', async 
   await expect(dialog(page).getByText('Breakdown')).toBeVisible()
   await checkPage(page)
 
+  // Editing starts with what was saved, also the choices that depend on the table.
+  await dialog(page).getByRole('button', { name: 'Edit' }).click()
+  await expect(dialog(page).getByLabel('Group by')).toHaveValue('priority')
+  await expect(dialog(page).getByLabel('Table')).toHaveValue('incident')
+  await dialog(page).getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: `Incidents ${key}` }).click()
+
   const csvHref = await dialog(page).getByRole('link', { name: 'Export CSV' }).getAttribute('href')
   expect(csvHref).toBeTruthy()
   const csvResp = await page.request.get(csvHref!)
@@ -96,7 +103,8 @@ test('build a personal dashboard with a saved report widget', async ({ page }) =
   await dialog(page).getByRole('button', { name: 'Save' }).click()
   await expect(page.locator('dialog[open]')).toHaveCount(0)
 
-  await expect(page.getByRole('heading', { name: `Widget ${key}` })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Critical' })).toBeVisible()
+  const widget = page.locator('article').filter({ hasText: `Widget ${key}` })
+  await expect(widget.getByRole('heading', { name: `Widget ${key}` })).toBeVisible()
+  await expect(widget.getByRole('link', { name: 'Critical' })).toBeVisible()
   await checkPage(page)
 })

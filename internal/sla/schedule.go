@@ -17,6 +17,8 @@ const (
 	maxWindows      = 200
 	maxHolidays     = 500
 	maxSearchYears  = 200
+	// A target must end within this many years, or its schedule is hardly ever open.
+	maxTargetYears = 20
 )
 
 // Window is one weekly business-hours span in a schedule's time zone.
@@ -163,9 +165,9 @@ func ValidateSchedule(s *Schedule) (*CompiledSchedule, map[string]string) {
 		annual:   annual,
 		timezone: s.Timezone,
 	}
-	// Verify at least one open business second exists in a full leap year so
-	// Add() is guaranteed to terminate even if many annual holidays are defined.
-	if !cs.hasOpenDay() {
+	// Over the years, every date falls on every weekday, and holidays of one year
+	// end. So only a holiday on each date closes a schedule for good.
+	if len(annual) == 366 {
 		wrong["holidays"] = "A schedule must leave at least one working day open."
 		return nil, wrong
 	}
@@ -212,22 +214,6 @@ func mergeWindows(ws []Window) []Window {
 		}
 	}
 	return merged
-}
-
-func (c *CompiledSchedule) hasOpenDay() bool {
-	// Check a full leap year (2024) of calendar dates against annual holidays
-	// and weekly windows; also ensure the day actually yields >0 real seconds.
-	d := time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)
-	for range 366 {
-		y, m, day := d.Date()
-		if !c.annual[monthDay{m, day}] && len(c.byDay[d.Weekday()]) > 0 {
-			if len(c.dayIntervals(y, m, day)) > 0 {
-				return true
-			}
-		}
-		d = d.AddDate(0, 0, 1)
-	}
-	return false
 }
 
 // Timezone returns the IANA time zone name ("UTC" for 24x7 nil schedules).
@@ -383,6 +369,7 @@ func (c *CompiledSchedule) Add(start time.Time, d time.Duration) time.Time {
 	remaining := d
 	const chunk = 7 * 24 * time.Hour
 	cursor := start
+	// No target that was saved gets there: see Reaches.
 	limit := start.AddDate(maxSearchYears, 0, 0)
 	for cursor.Before(limit) {
 		next := cursor.Add(chunk)
@@ -395,8 +382,25 @@ func (c *CompiledSchedule) Add(start time.Time, d time.Duration) time.Time {
 		}
 		cursor = next
 	}
-	// Unreachable for validated schedules (hasOpenDay guarantees open days exist).
 	return limit.UTC()
+}
+
+// Reaches says whether a target of length d that starts now ends within
+// maxTargetYears. Hours that are open for a minute a week, for example, would
+// need thousands of years.
+func (c *CompiledSchedule) Reaches(now time.Time, d time.Duration) bool {
+	if c == nil {
+		return true
+	}
+	var open time.Duration
+	for from, limit := now.UTC(), now.UTC().AddDate(maxTargetYears, 0, 0); from.Before(limit); {
+		next := from.AddDate(0, 1, 0)
+		if open += c.Elapsed(from, next); open >= d {
+			return true
+		}
+		from = next
+	}
+	return false
 }
 
 // IsBusinessTime reports whether instant t falls inside a business window (non-holiday).

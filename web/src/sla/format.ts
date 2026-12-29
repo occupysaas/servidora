@@ -10,8 +10,17 @@ export function formatDuration(seconds: number): string {
   if (days > 0) parts.push(`${days}d`)
   if (hours > 0) parts.push(`${hours}h`)
   if (minutes > 0) parts.push(`${minutes}m`)
-  if (parts.length === 0 && remSec > 0) parts.push(`${remSec}s`)
+  if (days === 0 && hours === 0 && remSec > 0) parts.push(`${remSec}s`)
   return parts.join(' ')
+}
+
+export const units = { seconds: 1, minutes: 60, hours: 3600, days: 86400 } as const
+export type Unit = keyof typeof units
+
+/** Splits a duration into a whole number of the largest unit that keeps it exact. */
+export function splitDuration(seconds: number): { amount: number; unit: Unit } {
+  const unit = (['days', 'hours', 'minutes'] as const).find((u) => seconds > 0 && seconds % units[u] === 0) ?? 'seconds'
+  return { amount: seconds / units[unit], unit }
 }
 
 /** Formats a minute-of-day (0..1440) as HH:MM. */

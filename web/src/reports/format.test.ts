@@ -40,4 +40,24 @@ describe('report format and chart geometry', () => {
     expect(segs[0]!.dashOffset).toBe(0)
     expect(segs[1]!.dashOffset).toBeLessThan(0)
   })
+
+  const row = (key: string, value: number) => ({ key, label: key, count: 1, value, share: 50 })
+
+  it('draws no parts of a whole for negative values, and keeps zeros', () => {
+    expect(buildDonutSegments([row('a', 5), row('b', -2)])).toEqual([])
+    expect(buildDonutSegments([row('a', 0), row('b', 0)])).toEqual([])
+    const segs = buildDonutSegments([row('a', 3), row('b', 1), row('c', 0)])
+    expect(segs.map((s) => s.share)).toEqual([75, 25, 0])
+  })
+
+  it('draws lines below zero', () => {
+    const geom = buildLineGeometry([row('a', 8), row('b', -4), row('c', 0)], 'sum')
+    const [a, b, zero] = geom.points.map((p) => p.y)
+    expect(geom.minY).toBe(-4)
+    expect(a!).toBeLessThan(zero!)
+    expect(b!).toBeGreaterThan(zero!)
+    expect(geom.areaPath).toContain(` ${zero} Z`)
+    const below = buildLineGeometry([row('a', -1), row('b', -3)], 'sum')
+    expect([below.minY, below.maxY]).toEqual([-3, 0])
+  })
 })

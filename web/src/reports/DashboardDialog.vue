@@ -108,7 +108,7 @@ function moveWidget(index: number, delta: -1 | 1) {
 }
 
 function reportName(id: string): string {
-  return props.reports.find((r) => r.id === id)?.name ?? id
+  return props.reports.find((r) => r.id === id)?.name ?? t('reports.unavailable')
 }
 
 async function save() {

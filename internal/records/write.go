@@ -541,20 +541,19 @@ func write(ctx context.Context, tx pgx.Tx, id string, entries []set, who string)
 // remove deletes a record. The fields that point to it become empty, which
 // changes those records too.
 func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, p access.Person) error {
-	who := p.Email
 	if err := lock(ctx, tx, t, id, "UPDATE"); err != nil {
 		return err
 	}
 	if err := may(ctx, tx, c, t, id, p, tables.Delete); err != nil {
 		return err
 	}
-	return erase(ctx, tx, c, t, []string{id}, who)
+	return erase(ctx, tx, c, t, []string{id}, p)
 }
 
 // erase deletes records of t, or of tables above and below it, with everything
 // that belongs to them. It doesn't check whether the person may.
-func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ids []string, who string) error {
-	top := t.Chain()[0]
+func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ids []string, p access.Person) error {
+	who, top := p.Email, t.Chain()[0]
 	for _, own := range c.Tables {
 		if own.Chain()[0] != top {
 			continue
@@ -567,7 +566,12 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 	if err := logged(ctx, tx, c, t, ids, history.RecordDeleted, nil, who); err != nil {
 		return err
 	}
-	changed := map[*tables.Table]map[string]bool{} // by topmost table: one change for each record
+	if c.Gone != nil {
+		if err := c.Gone(ctx, tx, ids); err != nil {
+			return err
+		}
+	}
+	changed := map[*tables.Table]map[string][]string{} // the fields by topmost table and record: one change for each record
 	for _, other := range c.Tables {
 		for i := range other.Fields {
 			f := &other.Fields[i]
@@ -586,7 +590,7 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 					return err
 				}
 				if len(links) > 0 {
-					if err := erase(ctx, tx, c, other, links, who); err != nil {
+					if err := erase(ctx, tx, c, other, links, p); err != nil {
 						return err
 					}
 				}
@@ -599,9 +603,9 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 			root := other.Chain()[0]
 			for _, id := range emptied {
 				if changed[root] == nil {
-					changed[root] = map[string]bool{}
+					changed[root] = map[string][]string{}
 				}
-				changed[root][id] = true
+				changed[root][id] = append(changed[root][id], f.Name)
 			}
 		}
 	}
@@ -619,9 +623,29 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 		}
 		return err
 	}
+	// An imported record of another table can have the same ID.
+	var classes []int
+	for _, other := range c.Tables {
+		if other.Chain()[0] == top {
+			classes = append(classes, other.ID)
+		}
+	}
+	for _, table := range []string{"record_attachments", "email_watermarks"} {
+		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[]) AND table_id = ANY($2)", ids, classes); err != nil {
+			return err
+		}
+	}
 	for _, table := range []string{"journal_entries", "record_history"} {
 		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[])", ids); err != nil {
 			return err
+		}
+	}
+	// Losing what they pointed to is a change like any other.
+	for root, records := range changed {
+		for _, id := range slices.Sorted(maps.Keys(records)) {
+			if err := after(ctx, tx, c, root, id, records[id], false, p); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -662,9 +686,15 @@ func empty(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, i
 // changes waited for each other.
 func writing(ctx context.Context, db *pgxpool.Pool, do func(pgx.Tx) error) error {
 	for try := 1; ; try++ {
-		err := pgx.BeginFunc(ctx, db, do)
+		err := pgx.BeginFunc(ctx, db, func(tx pgx.Tx) error {
+			w := &work{Tx: tx}
+			if err := do(w); err != nil {
+				return err
+			}
+			return Follow(ctx, w)
+		})
 		var pg *pgconn.PgError
-		if try == 4 || !errors.As(err, &pg) || pg.Code != "40P01" {
+		if try == 4 || !errors.As(err, &pg) || pg.Code != "40P01" && pg.Code != "40001" {
 			return err
 		}
 	}

@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -71,6 +73,29 @@ func TestSLAAccessAndValidation(t *testing.T) {
 	badSched := ada.want(400, "POST", slaPath+"/schedules", `{"name":"Bad","timezone":"Not/A_Zone","windows":[]}`)
 	equal(t, "bad timezone", badSched.at("error", "fields", "timezone") != nil, true)
 	equal(t, "empty windows", badSched.at("error", "fields", "windows") != nil, true)
+	left := ada.want(400, "POST", slaPath+"/schedules", `{"name":"Left out","windows":[{"endMinute":720}]}`)
+	for _, name := range []string{"timezone", "windows.0.dayOfWeek", "windows.0.startMinute"} {
+		equal(t, "left out "+name, left.at("error", "fields", name) != nil, true)
+	}
+
+	// The lists come in pages.
+	for i := range 3 {
+		ada.want(201, "POST", slaPath+"/schedules", fmt.Sprintf(`{"name":"Page %d","timezone":"UTC","windows":[{"dayOfWeek":1,"startMinute":0,"endMinute":1}]}`, i))
+	}
+	paged := ada.want(200, "GET", slaPath+"/schedules?search=page&offset=1&limit=1", "")
+	equal(t, "total", paged.at("total"), 3.0)
+	equal(t, "page", paged.at("schedules", 0, "name"), "Page 1")
+	equal(t, "one", len(paged.at("schedules").([]any)), 1)
+	equal(t, "windows", paged.at("schedules", 0, "windows"), 1.0)
+	ada.want(400, "GET", slaPath+"/definitions?limit=101", "")
+
+	// Hours that are hardly ever open would never let a long target end.
+	sparse := paged.at("schedules", 0, "id").(string)
+	long := `{"name":"Long","table":"incident","targetType":"resolution","durationSeconds":%d,"scheduleId":%q}`
+	never := ada.want(400, "POST", slaPath+"/definitions", fmt.Sprintf(long, 31536000, sparse))
+	equal(t, "never ends", never.at("error", "fields", "durationSeconds") != nil, true)
+	longID := ada.want(201, "POST", slaPath+"/definitions", fmt.Sprintf(long, 600, sparse)).at("id").(string)
+	ada.want(204, "DELETE", slaPath+"/definitions/"+longID, "")
 
 	// Definition validation: non-task table, invalid condition, and out-of-range position refused.
 	badDef := ada.want(400, "POST", slaPath+"/definitions", `{"name":"Bad","table":"sys_user","targetType":"other","durationSeconds":0,"warningPercent":100,"position":-1,"startCondition":"nope=1"}`)
@@ -192,6 +217,12 @@ func TestSLALifecycleBusinessHoursDSTHolidaysPauseWarningBreach(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, "refreshed 1 warning row", n, 1)
+	saved := func(name, field string) any {
+		t.Helper()
+		return bob.want(200, "GET", nowPath+"task_sla?sysparm_query=task="+incID+"^target_name="+strings.ReplaceAll(name, " ", "%20"), "").at("result", 0, field)
+	}
+	equal(t, "saved warning", saved("P1 Response", "warning_reached"), "true")
+	equal(t, "saved breach", saved("P1 Response", "has_breached"), "false")
 	got = byName(bob)
 	equal(t, "response warningReached", got["P1 Response"]["warningReached"], true)
 	equal(t, "response hasBreached", got["P1 Response"]["hasBreached"], false)
@@ -229,6 +260,9 @@ func TestSLALifecycleBusinessHoursDSTHolidaysPauseWarningBreach(t *testing.T) {
 		t.Fatal(err)
 	}
 	equal(t, "refreshed 1 breached row", n, 1)
+	equal(t, "saved breach", saved("P1 Resolution", "has_breached"), "true")
+	equal(t, "saved stage", saved("P1 Resolution", "stage"), "breached")
+	equal(t, "saved time of the breach", saved("P1 Resolution", "breached_at"), "2026-03-10 17:00:00")
 	got = byName(bob)
 	equal(t, "resolution breached", got["P1 Resolution"]["stage"], "breached")
 	equal(t, "resolution hasBreached", got["P1 Resolution"]["hasBreached"], true)
@@ -310,4 +344,54 @@ func TestSLASnapshotImmutabilityAndCancelOnPriorityChange(t *testing.T) {
 	t1 = ada.want(200, "GET", slaPath+"/tasks/"+inc1, "")
 	equal(t, "inc1 cancelled", t1.at("targets", 0, "stage"), "cancelled")
 	equal(t, "inc1 inactive", t1.at("targets", 0, "active"), false)
+}
+
+// Tasks that Servidora makes and closes itself have targets too.
+func TestSLAOfOwnTasks(t *testing.T) {
+	t.Parallel()
+	_, ada, mei, laptop, _ := shelf(t)
+	for _, table := range []string{"sc_request", "sc_req_item", "sc_task"} {
+		ada.want(201, "POST", slaPath+"/definitions", fmt.Sprintf(`{"name":%q,"table":%q,"targetType":"resolution","durationSeconds":3600,"stopCondition":"state=3","cancelCondition":"state=4"}`, "Of "+table, table))
+	}
+	stage := func(task string) string {
+		t.Helper()
+		targets := ada.want(200, "GET", slaPath+"/tasks/"+task, "")
+		equal(t, "targets", len(targets.at("targets").([]any)), 1)
+		return targets.at("targets", 0, "stage").(string)
+	}
+	id := mei.want(201, "POST", requestsPath, `{"items":[{"item":"`+laptop+`","answers":{"why":"Mine broke","size":"s"}}]}`).at("id").(string)
+	request := ada.want(200, "GET", requestsPath+"/"+id, "")
+	item, first := request.at("items", 0, "id").(string), request.at("items", 0, "tasks", 0, "id").(string)
+	for _, task := range []string{id, item, first} {
+		equal(t, "started", stage(task), "in_progress")
+	}
+	ada.want(200, "PATCH", nowPath+"sc_task/"+first, `{"state":"3"}`)
+	equal(t, "first", stage(first), "achieved")
+	second := ada.want(200, "GET", requestsPath+"/"+id, "").at("items", 0, "tasks", 1, "id").(string)
+	equal(t, "second", stage(second), "in_progress")
+	ada.want(200, "PATCH", nowPath+"sc_req_item/"+item, `{"state":"4"}`)
+	equal(t, "second", stage(second), "cancelled")
+	equal(t, "item", stage(item), "cancelled")
+	if stage(id) == "in_progress" {
+		t.Error("the request closed, but its target goes on")
+	}
+
+	// Fields that Mei can't read are left out, and what follows from them.
+	ada.want(201, "POST", nowPath+"sys_user_role", `{"name":"keeper"}`)
+	rules := ada.want(200, "GET", tablesPath+"/task_sla/rules", "").at("rules").([]any)
+	for _, field := range []string{"target_name", "planned_end_time"} {
+		rules = append(rules, map[string]any{"action": "read", "field": field, "role": "keeper"})
+	}
+	encoded, err := json.Marshal(map[string]any{"rules": rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada.want(200, "PUT", tablesPath+"/task_sla/rules", string(encoded))
+	for name := range mei.want(200, "GET", slaPath+"/tasks/"+id, "").at("targets", 0).(map[string]any) {
+		switch name {
+		case "sys_id", "task", "definitionId", "targetType", "timezone":
+		default:
+			t.Errorf("Mei sees %s", name)
+		}
+	}
 }

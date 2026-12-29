@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -91,8 +92,7 @@ func (s *Service) listReports(w http.ResponseWriter, r *http.Request, p access.P
 		if err != nil {
 			return err
 		}
-		t := c.OfID(tableID)
-		if t == nil || !records.CanReadTable(c, t, p) {
+		if c.OfID(tableID) == nil || !s.mayRead(c, rep, p) {
 			continue
 		}
 		if tableFilter != "" && rep.Table != tableFilter {
@@ -107,13 +107,9 @@ func (s *Service) listReports(w http.ResponseWriter, r *http.Request, p access.P
 	return nil
 }
 
-func (s *Service) loadVisibleReport(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person, forUpdate bool) (Report, error) {
+func (s *Service) loadVisibleReport(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, p access.Person, lock string) (Report, error) {
 	if !records.IsID(id) {
 		return Report{}, errNoReport
-	}
-	lock := ""
-	if forUpdate {
-		lock = " FOR UPDATE"
 	}
 	row := tx.QueryRow(ctx, `SELECT `+reportSelectCols+`
 		FROM saved_reports r
@@ -133,14 +129,14 @@ func (s *Service) getReport(w http.ResponseWriter, r *http.Request, p access.Per
 	var rep Report
 	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, false)
+		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, "")
 		return err
 	})
 	if err != nil {
 		return err
 	}
-	if t := c.Table(rep.Table); !records.CanReadTable(c, t, p) {
-		return httpapi.Fail(http.StatusForbidden, "You can't read this table.")
+	if !s.mayRead(c, rep, p) {
+		return httpapi.Fail(http.StatusForbidden, "You can't read everything that this report is about.")
 	}
 	httpapi.JSON(w, http.StatusOK, rep)
 	return nil
@@ -208,7 +204,7 @@ func (s *Service) updateReport(w http.ResponseWriter, r *http.Request, p access.
 	}
 	rep.ID = id
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		was, err := s.loadVisibleReport(r.Context(), tx, c, id, p, true)
+		was, err := s.loadVisibleReport(r.Context(), tx, c, id, p, " FOR UPDATE")
 		if err != nil {
 			return err
 		}
@@ -272,7 +268,7 @@ func (s *Service) deleteReport(w http.ResponseWriter, r *http.Request, p access.
 		return errNoReport
 	}
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		was, err := s.loadVisibleReport(r.Context(), tx, c, id, p, true)
+		was, err := s.loadVisibleReport(r.Context(), tx, c, id, p, " FOR UPDATE")
 		if err != nil {
 			return err
 		}
@@ -320,17 +316,17 @@ func (s *Service) runSavedReport(w http.ResponseWriter, r *http.Request, p acces
 		return err
 	}
 	var rep Report
-	var res *records.AggregateResult
+	var res *records.ReportResult
 	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), "SET LOCAL statement_timeout = '"+queryTimeout+"'"); err != nil {
+		if err := limitTime(r.Context(), tx, queryTimeout); err != nil {
 			return err
 		}
 		var err error
-		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, false)
+		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, "")
 		if err != nil {
 			return err
 		}
-		res, err = records.Aggregate(r.Context(), tx, c, rep.spec(), p, s.now())
+		res, err = records.RunReport(r.Context(), tx, c, rep.spec(), p, s.now())
 		return err
 	})
 	if err != nil {
@@ -340,7 +336,7 @@ func (s *Service) runSavedReport(w http.ResponseWriter, r *http.Request, p acces
 	return nil
 }
 
-func writeCSV(w http.ResponseWriter, name string, res *records.AggregateResult) error {
+func writeCSV(w http.ResponseWriter, name string, res *records.ReportResult) error {
 	data, err := ExportCSV(res)
 	if err != nil {
 		return err
@@ -379,17 +375,17 @@ func (s *Service) exportSavedReport(w http.ResponseWriter, r *http.Request, p ac
 		return err
 	}
 	var rep Report
-	var res *records.AggregateResult
+	var res *records.ReportResult
 	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), "SET LOCAL statement_timeout = '"+queryTimeout+"'"); err != nil {
+		if err := limitTime(r.Context(), tx, queryTimeout); err != nil {
 			return err
 		}
 		var err error
-		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, false)
+		rep, err = s.loadVisibleReport(r.Context(), tx, c, r.PathValue("id"), p, "")
 		if err != nil {
 			return err
 		}
-		res, err = records.Aggregate(r.Context(), tx, c, rep.spec(), p, s.now())
+		res, err = records.RunReport(r.Context(), tx, c, rep.spec(), p, s.now())
 		return err
 	})
 	if err != nil {
@@ -400,34 +396,66 @@ func (s *Service) exportSavedReport(w http.ResponseWriter, r *http.Request, p ac
 
 // --- Dashboards ---
 
-func (s *Service) loadWidgets(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ids []string) (map[string][]Widget, error) {
-	byDash := map[string][]Widget{}
-	if len(ids) == 0 {
-		return byDash, nil
-	}
-	rows, err := tx.Query(ctx, `SELECT replace(w.dashboard_id::text, '-', ''), replace(w.id::text, '-', ''),
-			replace(w.report_id::text, '-', ''), r.name, r.table_id, r.chart_type, w.title, w.width, w.position
-		FROM dashboard_widgets w
-		JOIN saved_reports r ON r.id = w.report_id
-		WHERE w.dashboard_id = ANY($1::text[]::uuid[])
-		ORDER BY w.position, w.id`, ids)
+// readable has the reports among ids that p may know about.
+func (s *Service) readable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ids []string, p access.Person) (map[string]Report, error) {
+	found := map[string]Report{}
+	rows, err := tx.Query(ctx, `SELECT `+reportSelectCols+`
+		FROM saved_reports r
+		WHERE r.id = ANY($1::text[]::uuid[]) AND (r.user_id IS NULL OR r.user_id = $2::uuid)`, ids, p.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var dashID string
-		var w Widget
-		var tableID int
-		if err := rows.Scan(&dashID, &w.ID, &w.ReportID, &w.ReportName, &tableID, &w.ChartType, &w.Title, &w.Width, &w.Position); err != nil {
+		rep, _, err := scanReport(rows, c, p)
+		if err != nil {
 			return nil, err
 		}
-		if t := c.OfID(tableID); t != nil {
-			w.Table = t.Name
+		if s.mayRead(c, rep, p) {
+			found[rep.ID] = rep
+		}
+	}
+	return found, rows.Err()
+}
+
+// loadWidgets has the widgets of dashboards. Of a report that p can't read, or that
+// became someone's own, only the place remains.
+func (s *Service) loadWidgets(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ids []string, p access.Person) (map[string][]Widget, error) {
+	byDash := map[string][]Widget{}
+	rows, err := tx.Query(ctx, `SELECT replace(dashboard_id::text, '-', ''), replace(id::text, '-', ''),
+			replace(report_id::text, '-', ''), title, width, position
+		FROM dashboard_widgets
+		WHERE dashboard_id = ANY($1::text[]::uuid[])
+		ORDER BY position, id`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	reportIDs := []string{}
+	for rows.Next() {
+		var dashID string
+		var w Widget
+		if err := rows.Scan(&dashID, &w.ID, &w.ReportID, &w.Title, &w.Width, &w.Position); err != nil {
+			return nil, err
 		}
 		byDash[dashID] = append(byDash[dashID], w)
+		reportIDs = append(reportIDs, w.ReportID)
 	}
-	return byDash, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	known, err := s.readable(ctx, tx, c, reportIDs, p)
+	if err != nil {
+		return nil, err
+	}
+	for _, widgets := range byDash {
+		for i := range widgets {
+			if rep, ok := known[widgets[i].ReportID]; ok {
+				widgets[i].ReportName, widgets[i].Table, widgets[i].ChartType = rep.Name, rep.Table, rep.ChartType
+			}
+		}
+	}
+	return byDash, nil
 }
 
 func (s *Service) listDashboards(w http.ResponseWriter, r *http.Request, p access.Person) error {
@@ -440,11 +468,11 @@ func (s *Service) listDashboards(w http.ResponseWriter, r *http.Request, p acces
 		rows, err := tx.Query(r.Context(), `SELECT replace(id::text, '-', ''), name, description, is_default, user_id IS NULL
 			FROM dashboards
 			WHERE user_id IS NULL OR user_id = $1::uuid
-			ORDER BY is_default DESC, user_id IS NOT NULL, lower(name), id`, p.ID)
+			ORDER BY is_default DESC, is_default = (user_id IS NULL), lower(name), id`, p.ID)
 		if err != nil {
 			return err
 		}
-		var ids []string
+		ids := []string{}
 		for rows.Next() {
 			var d Dashboard
 			d.Widgets = []Widget{}
@@ -461,7 +489,7 @@ func (s *Service) listDashboards(w http.ResponseWriter, r *http.Request, p acces
 		}
 		rows.Close()
 
-		byDash, err := s.loadWidgets(r.Context(), tx, c, ids)
+		byDash, err := s.loadWidgets(r.Context(), tx, c, ids, p)
 		if err != nil {
 			return err
 		}
@@ -500,7 +528,7 @@ func (s *Service) loadVisibleDashboard(ctx context.Context, tx pgx.Tx, c *tables
 		return d, err
 	}
 	d.CanEdit = !d.Shared || p.Administrator
-	byDash, err := s.loadWidgets(ctx, tx, c, []string{d.ID})
+	byDash, err := s.loadWidgets(ctx, tx, c, []string{d.ID}, p)
 	if err != nil {
 		return d, err
 	}
@@ -543,6 +571,7 @@ func (s *Service) validateDashboard(ctx context.Context, tx pgx.Tx, c *tables.Ca
 	}
 	if len(d.Widgets) > maxWidgets {
 		wrong["widgets"] = fmt.Sprintf("Add at most %d widgets to a dashboard.", maxWidgets)
+		return d, httpapi.Invalid(wrong)
 	}
 	if d.Widgets == nil {
 		d.Widgets = []Widget{}
@@ -563,17 +592,18 @@ func (s *Service) validateDashboard(ctx context.Context, tx pgx.Tx, c *tables.Ca
 			wrong[fmt.Sprintf("widgets.%d.reportId", i)] = "Choose a saved report."
 			continue
 		}
-		rep, err := s.loadVisibleReport(ctx, tx, c, w.ReportID, p, false)
-		if err != nil {
+		// Until this is saved, nobody can make the report personal.
+		rep, err := s.loadVisibleReport(ctx, tx, c, w.ReportID, p, " FOR KEY SHARE")
+		if err != nil && !errors.Is(err, errNoReport) {
+			return d, err
+		}
+		if err != nil || !s.mayRead(c, rep, p) {
 			wrong[fmt.Sprintf("widgets.%d.reportId", i)] = "There is no such report."
 			continue
 		}
 		if d.Shared && !rep.Shared {
 			wrong[fmt.Sprintf("widgets.%d.reportId", i)] = "Shared dashboards can only use shared reports."
 			continue
-		}
-		if !records.CanReadTable(c, c.Table(rep.Table), p) {
-			return d, httpapi.Fail(http.StatusForbidden, "You can't read this table.")
 		}
 		w.ReportName = rep.Name
 		w.Table = rep.Table
@@ -615,7 +645,10 @@ func (s *Service) createDashboard(w http.ResponseWriter, r *http.Request, p acce
 	}
 	var d Dashboard
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		var err error
+		err := lockDashboards(r.Context(), tx, p)
+		if err != nil {
+			return err
+		}
 		d, err = s.validateDashboard(r.Context(), tx, c, in, p)
 		if err != nil {
 			return err
@@ -668,6 +701,9 @@ func (s *Service) updateDashboard(w http.ResponseWriter, r *http.Request, p acce
 	}
 	var d Dashboard
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
+		if err := lockDashboards(r.Context(), tx, p); err != nil {
+			return err
+		}
 		was, err := s.loadVisibleDashboard(r.Context(), tx, c, id, p, true)
 		if err != nil {
 			return err
@@ -759,7 +795,7 @@ func (s *Service) runDashboard(w http.ResponseWriter, r *http.Request, p access.
 	now := s.now()
 	out := DashboardRunResult{Widgets: []WidgetResult{}, GeneratedAt: now}
 	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(r.Context(), "SET LOCAL statement_timeout = '"+queryTimeout+"'"); err != nil {
+		if err := limitTime(r.Context(), tx, queryTimeout); err != nil {
 			return err
 		}
 		dash, err := s.loadVisibleDashboard(r.Context(), tx, c, r.PathValue("id"), p, false)
@@ -770,50 +806,39 @@ func (s *Service) runDashboard(w http.ResponseWriter, r *http.Request, p access.
 		if len(dash.Widgets) == 0 {
 			return nil
 		}
-		repIDs := make([]string, 0, len(dash.Widgets))
+		reportIDs := make([]string, 0, len(dash.Widgets))
 		for _, w := range dash.Widgets {
-			repIDs = append(repIDs, w.ReportID)
+			reportIDs = append(reportIDs, w.ReportID)
 		}
-		rows, err := tx.Query(r.Context(), `SELECT `+reportSelectCols+`
-			FROM saved_reports r
-			WHERE r.id = ANY($1::text[]::uuid[]) AND (r.user_id IS NULL OR r.user_id = $2::uuid)`, repIDs, p.ID)
+		known, err := s.readable(r.Context(), tx, c, reportIDs, p)
 		if err != nil {
 			return err
 		}
-		reps := map[string]Report{}
-		for rows.Next() {
-			rep, _, err := scanReport(rows, c, p)
-			if err != nil {
-				rows.Close()
-				return err
-			}
-			reps[rep.ID] = rep
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows.Close()
-
+		// All of them together may take as long as one report alone.
+		end := time.Now().Add(queryTimeout)
 		for _, widget := range dash.Widgets {
-			rep, ok := reps[widget.ReportID]
+			rep, ok := known[widget.ReportID]
 			if !ok {
 				out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Forbidden: true})
 				continue
 			}
-			res, err := records.Aggregate(r.Context(), tx, c, rep.spec(), p, now)
+			if err := limitTime(r.Context(), tx, time.Until(end)); err != nil {
+				return err
+			}
+			res, err := records.RunReport(r.Context(), tx, c, rep.spec(), p, now)
 			if err != nil {
 				if isForbiddenErr(err) {
-					out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Report: rep, Forbidden: true})
+					out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Forbidden: true})
 					continue
 				}
 				var known *httpapi.Error
 				if errors.As(err, &known) && known.Status == http.StatusBadRequest {
-					out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Report: rep, Error: known.Message})
+					out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Report: &rep, Error: known.Message})
 					continue
 				}
 				return err
 			}
-			out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Report: rep, Result: res})
+			out.Widgets = append(out.Widgets, WidgetResult{Widget: widget, Report: &rep, Result: res})
 		}
 		return nil
 	})

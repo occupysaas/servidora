@@ -123,6 +123,7 @@ async function loadDashboardRun(id: string) {
 }
 
 watch(activeDashboardId, (id) => {
+  dashboardRun.value = undefined
   if (id) void loadDashboardRun(id)
 })
 
@@ -261,13 +262,13 @@ const chartLabels: Record<Report['chartType'], string> = {
             <header class="flex flex-wrap items-start justify-between gap-2 border-b border-hair pb-2">
               <div class="min-w-0 grow">
                 <h2 class="text-base tracking-normal normal-case wrap-anywhere">
-                  <bdi>{{ item.widget.title || item.report.name }}</bdi>
+                  <bdi>{{ item.widget.title || item.report?.name || t('reports.unavailable') }}</bdi>
                 </h2>
-                <p v-if="item.report.tableLabel" class="text-xs text-muted">
+                <p v-if="item.report?.tableLabel" class="text-xs text-muted">
                   <bdi>{{ item.report.tableLabel }}</bdi>
                 </p>
               </div>
-              <div v-if="!item.forbidden && item.report.id" class="flex shrink-0 items-center gap-3">
+              <div v-if="item.report?.id" class="flex shrink-0 items-center gap-3">
                 <button
                   type="button"
                   class="inline-flex min-h-8 cursor-pointer items-center text-sm font-bold text-accent underline hover:text-accent-hover"
@@ -284,7 +285,7 @@ const chartLabels: Record<Report['chartType'], string> = {
               </div>
             </header>
 
-            <p v-if="item.forbidden" class="py-4 text-sm text-muted">{{ t('reports.widgetForbidden') }}</p>
+            <p v-if="!item.report" class="py-4 text-sm text-muted">{{ t('reports.widgetForbidden') }}</p>
             <p v-else-if="item.error" role="alert" class="py-4 text-sm font-bold text-accent">{{ item.error }}</p>
             <ReportChart
               v-else-if="item.result"

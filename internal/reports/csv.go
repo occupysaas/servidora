@@ -20,9 +20,9 @@ var ageLabels = map[string]string{
 	"empty":  "(Empty)",
 }
 
-// ExportCSV encodes an AggregateResult as RFC 4180 CSV with spreadsheet
+// ExportCSV encodes a ReportResult as RFC 4180 CSV with spreadsheet
 // formula-injection neutralization on text cells.
-func ExportCSV(res *records.AggregateResult) ([]byte, error) {
+func ExportCSV(res *records.ReportResult) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
 

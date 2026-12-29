@@ -90,7 +90,8 @@ export interface Dashboard {
 
 export interface WidgetResult {
   widget: DashboardWidget
-  report: Report
+  /** Missing if you can't read what it is about. */
+  report?: Report
   result?: AggregateResult
   forbidden?: boolean
   error?: string

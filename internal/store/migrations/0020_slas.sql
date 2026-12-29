@@ -143,6 +143,8 @@ FROM (VALUES
 ) r (position, role, condition)
 JOIN tables t ON t.name = 'task_sla'
 LEFT JOIN records.sys_user_role role ON role.name = r.role
+-- Without the role, its rule would count for everyone.
+WHERE r.role IS NULL OR role.id IS NOT NULL
 ORDER BY r.position;
 
 INSERT INTO saved_lists (table_id, name, query)

@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -42,75 +44,39 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+auth.Path+"/sla/tasks/{id}", s.Auth.Require(s.taskTargets))
 }
 
-func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request, _ auth.User) error {
-	ctx := r.Context()
-	schedules := []Schedule{}
-	err := pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT replace(id::text, '-', ''), name, timezone FROM sla_schedules ORDER BY lower(name), id`)
-		if err != nil {
-			return err
-		}
-		var ids []string
-		byID := map[string]*Schedule{}
-		for rows.Next() {
-			var sc Schedule
-			sc.Windows, sc.Holidays = []Window{}, []Holiday{}
-			if err := rows.Scan(&sc.ID, &sc.Name, &sc.Timezone); err != nil {
-				rows.Close()
-				return err
-			}
-			ids = append(ids, sc.ID)
-			schedules = append(schedules, sc)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		rows.Close()
-		for i := range schedules {
-			byID[schedules[i].ID] = &schedules[i]
-		}
-		if len(ids) == 0 {
-			return nil
-		}
-		wRows, err := tx.Query(ctx, `SELECT replace(schedule_id::text, '-', ''), day_of_week, start_minute, end_minute
-			FROM sla_schedule_windows WHERE schedule_id = ANY($1::text[]::uuid[]) ORDER BY day_of_week, start_minute, end_minute`, ids)
-		if err != nil {
-			return err
-		}
-		for wRows.Next() {
-			var sid string
-			var win Window
-			if err := wRows.Scan(&sid, &win.DayOfWeek, &win.StartMinute, &win.EndMinute); err != nil {
-				wRows.Close()
-				return err
-			}
-			byID[sid].Windows = append(byID[sid].Windows, win)
-		}
-		if err := wRows.Err(); err != nil {
-			return err
-		}
-		wRows.Close()
+// brief is a schedule in the list of all.
+type brief struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Timezone string `json:"timezone"`
+	Windows  int    `json:"windows"`
+	Holidays int    `json:"holidays"`
+}
 
-		hRows, err := tx.Query(ctx, `SELECT replace(schedule_id::text, '-', ''), to_char(day, 'YYYY-MM-DD'), name, annual
-			FROM sla_schedule_holidays WHERE schedule_id = ANY($1::text[]::uuid[]) ORDER BY day, annual`, ids)
+func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request, _ auth.User) error {
+	page, err := httpapi.ReadPage(r)
+	if err != nil {
+		return err
+	}
+	found, total := []brief{}, 0
+	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), "SELECT count(*) FROM sla_schedules WHERE strpos(lower(name), lower($1)) > 0", page.Search).Scan(&total); err != nil {
+			return err
+		}
+		rows, err := tx.Query(r.Context(), `SELECT replace(s.id::text, '-', ''), s.name, s.timezone,
+			(SELECT count(*) FROM sla_schedule_windows w WHERE w.schedule_id = s.id),
+			(SELECT count(*) FROM sla_schedule_holidays h WHERE h.schedule_id = s.id)
+			FROM sla_schedules s WHERE strpos(lower(s.name), lower($1)) > 0 ORDER BY lower(s.name), s.id OFFSET $2 LIMIT $3`, page.Search, page.Offset, page.Limit)
 		if err != nil {
 			return err
 		}
-		for hRows.Next() {
-			var sid string
-			var h Holiday
-			if err := hRows.Scan(&sid, &h.Date, &h.Name, &h.Annual); err != nil {
-				hRows.Close()
-				return err
-			}
-			byID[sid].Holidays = append(byID[sid].Holidays, h)
-		}
-		return hRows.Err()
+		found, err = pgx.AppendRows(found, rows, pgx.RowToStructByPos[brief])
+		return err
 	})
 	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusOK, map[string]any{"schedules": schedules})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"schedules": found, "total": total})
 	return nil
 }
 
@@ -120,9 +86,9 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request, _ auth.Use
 		return errNoSchedule
 	}
 	var out *Schedule
-	err := pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err := pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		out, err = loadScheduleTx(r.Context(), tx, id)
+		out, err = loadScheduleTx(r.Context(), tx, id, "")
 		return err
 	})
 	if err != nil {
@@ -135,13 +101,61 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request, _ auth.Use
 	return nil
 }
 
+// scheduleInput is a schedule in a request. What someone left out must not turn
+// into midnight, Sunday or UTC.
+type scheduleInput struct {
+	Name     string  `json:"name"`
+	Timezone *string `json:"timezone"`
+	Windows  []struct {
+		DayOfWeek   *int `json:"dayOfWeek"`
+		StartMinute *int `json:"startMinute"`
+		EndMinute   *int `json:"endMinute"`
+	} `json:"windows"`
+	Holidays []Holiday `json:"holidays"`
+}
+
+func readSchedule(w http.ResponseWriter, r *http.Request) (Schedule, *CompiledSchedule, error) {
+	in, err := httpapi.Read[scheduleInput](w, r)
+	if err != nil {
+		return Schedule{}, nil, err
+	}
+	out := Schedule{Name: in.Name, Windows: []Window{}, Holidays: in.Holidays}
+	wrong := map[string]string{}
+	if in.Timezone == nil || strings.TrimSpace(*in.Timezone) == "" {
+		wrong["timezone"] = "Enter a time zone such as UTC or America/New_York."
+	} else {
+		out.Timezone = *in.Timezone
+	}
+	for i, win := range in.Windows {
+		var filled Window
+		for name, part := range map[string]struct {
+			from *int
+			to   *int
+		}{"dayOfWeek": {win.DayOfWeek, &filled.DayOfWeek}, "startMinute": {win.StartMinute, &filled.StartMinute}, "endMinute": {win.EndMinute, &filled.EndMinute}} {
+			if part.from == nil {
+				wrong[fmt.Sprintf("windows.%d.%s", i, name)] = "Enter a value."
+			} else {
+				*part.to = *part.from
+			}
+		}
+		out.Windows = append(out.Windows, filled)
+	}
+	compiled, more := ValidateSchedule(&out)
+	for name, text := range more {
+		if wrong[name] == "" {
+			wrong[name] = text
+		}
+	}
+	if len(wrong) > 0 {
+		return out, nil, httpapi.Invalid(wrong)
+	}
+	return out, compiled, nil
+}
+
 func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	in, err := httpapi.Read[Schedule](w, r)
+	in, _, err := readSchedule(w, r)
 	if err != nil {
 		return err
-	}
-	if _, wrong := ValidateSchedule(&in); len(wrong) > 0 {
-		return httpapi.Invalid(wrong)
 	}
 	var out *Schedule
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
@@ -157,7 +171,7 @@ func (s *Service) createSchedule(w http.ResponseWriter, r *http.Request, u auth.
 		if err := history.Log(r.Context(), tx, u.Email, history.SLAScheduleChanged, taskSLATable, id, map[string]any{"name": in.Name, "new": in}); err != nil {
 			return err
 		}
-		out, err = loadScheduleTx(r.Context(), tx, id)
+		out, err = loadScheduleTx(r.Context(), tx, id, "")
 		return err
 	})
 	if err != nil {
@@ -172,21 +186,25 @@ func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request, u auth.
 	if !records.IsID(id) {
 		return errNoSchedule
 	}
-	in, err := httpapi.Read[Schedule](w, r)
+	in, compiled, err := readSchedule(w, r)
 	if err != nil {
 		return err
 	}
-	if _, wrong := ValidateSchedule(&in); len(wrong) > 0 {
-		return httpapi.Invalid(wrong)
-	}
 	var out *Schedule
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		old, err := loadScheduleTx(r.Context(), tx, id)
+		old, err := loadScheduleTx(r.Context(), tx, id, "FOR UPDATE")
 		if err != nil {
 			return err
 		}
 		if old == nil {
 			return errNoSchedule
+		}
+		var longest int64
+		if err := tx.QueryRow(r.Context(), "SELECT coalesce(max(duration_seconds), 0) FROM sla_definitions WHERE schedule_id = $1::uuid", id).Scan(&longest); err != nil {
+			return err
+		}
+		if !compiled.Reaches(s.now(), time.Duration(longest)*time.Second) {
+			return httpapi.Invalid(map[string]string{"windows": "A target with this schedule would take more than 20 years. Add hours, or change the target first."})
 		}
 		if _, err := tx.Exec(r.Context(), `UPDATE sla_schedules SET name = $2, timezone = $3, updated_at = date_trunc('second', now()) WHERE id = $1::uuid`,
 			id, in.Name, in.Timezone); err != nil {
@@ -195,7 +213,7 @@ func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request, u auth.
 		if err := replaceScheduleChildren(r.Context(), tx, id, in); err != nil {
 			return err
 		}
-		out, err = loadScheduleTx(r.Context(), tx, id)
+		out, err = loadScheduleTx(r.Context(), tx, id, "")
 		if err != nil {
 			return err
 		}
@@ -214,7 +232,7 @@ func (s *Service) deleteSchedule(w http.ResponseWriter, r *http.Request, u auth.
 		return errNoSchedule
 	}
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		old, err := loadScheduleTx(r.Context(), tx, id)
+		old, err := loadScheduleTx(r.Context(), tx, id, "FOR UPDATE")
 		if err != nil {
 			return err
 		}
@@ -267,55 +285,54 @@ func explainScheduleErr(err error) error {
 	return err
 }
 
+const definitionSQL = `SELECT replace(d.id::text, '-', ''), d.name, t.name, t.id, d.target_type, d.duration_seconds, d.warning_percent,
+	coalesce(replace(d.schedule_id::text, '-', ''), ''), coalesce(sc.name, ''), coalesce(sc.timezone, 'UTC'),
+	d.start_condition, d.pause_condition, d.stop_condition, d.cancel_condition, d.active, d.position
+	FROM sla_definitions d
+	JOIN tables t ON t.id = d.table_id
+	LEFT JOIN sla_schedules sc ON sc.id = d.schedule_id `
+
+func scanDefinition(row pgx.CollectableRow) (Definition, error) {
+	var d Definition
+	err := row.Scan(&d.ID, &d.Name, &d.Table, &d.tableID, &d.TargetType, &d.DurationSeconds, &d.WarningPercent,
+		&d.ScheduleID, &d.ScheduleName, &d.Timezone, &d.StartCondition, &d.PauseCondition,
+		&d.StopCondition, &d.CancelCondition, &d.Active, &d.Position)
+	return d, err
+}
+
 func (s *Service) listDefinitions(w http.ResponseWriter, r *http.Request, _ auth.User) error {
-	ctx := r.Context()
-	tableFilter := strings.TrimSpace(r.URL.Query().Get("table"))
-	defs := []Definition{}
-	query := `SELECT replace(d.id::text, '-', ''), d.name, t.name, d.target_type, d.duration_seconds, d.warning_percent,
-		coalesce(replace(d.schedule_id::text, '-', ''), ''), coalesce(sc.name, ''), coalesce(sc.timezone, 'UTC'),
-		d.start_condition, d.pause_condition, d.stop_condition, d.cancel_condition, d.active, d.position
-		FROM sla_definitions d
-		JOIN tables t ON t.id = d.table_id
-		LEFT JOIN sla_schedules sc ON sc.id = d.schedule_id`
-	var args []any
-	if tableFilter != "" {
-		query += " WHERE t.name = $1"
-		args = append(args, tableFilter)
-	}
-	query += " ORDER BY t.name, d.position, lower(d.name), d.id"
-	rows, err := s.DB.Query(ctx, query, args...)
+	page, err := httpapi.ReadPage(r)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var d Definition
-		if err := rows.Scan(&d.ID, &d.Name, &d.Table, &d.TargetType, &d.DurationSeconds, &d.WarningPercent,
-			&d.ScheduleID, &d.ScheduleName, &d.Timezone, &d.StartCondition, &d.PauseCondition,
-			&d.StopCondition, &d.CancelCondition, &d.Active, &d.Position); err != nil {
+	table := strings.TrimSpace(r.URL.Query().Get("table"))
+	const which = "WHERE strpos(lower(d.name), lower($1)) > 0 AND ($2 = '' OR t.name = $2)"
+	found, total := []Definition{}, 0
+	err = pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(r.Context(), "SELECT count(*) FROM sla_definitions d JOIN tables t ON t.id = d.table_id "+which, page.Search, table).Scan(&total); err != nil {
 			return err
 		}
-		defs = append(defs, d)
-	}
-	if err := rows.Err(); err != nil {
+		rows, err := tx.Query(r.Context(), definitionSQL+which+" ORDER BY t.name, d.position, lower(d.name), d.id OFFSET $3 LIMIT $4", page.Search, table, page.Offset, page.Limit)
+		if err != nil {
+			return err
+		}
+		found, err = pgx.AppendRows(found, rows, scanDefinition)
+		return err
+	})
+	if err != nil {
 		return err
 	}
-	httpapi.JSON(w, http.StatusOK, map[string]any{"definitions": defs})
+	httpapi.JSON(w, http.StatusOK, map[string]any{"definitions": found, "total": total})
 	return nil
 }
 
-func loadDefinitionTx(ctx context.Context, tx pgx.Tx, id string) (*Definition, error) {
-	var d Definition
-	err := tx.QueryRow(ctx, `SELECT replace(d.id::text, '-', ''), d.name, t.name, d.target_type, d.duration_seconds, d.warning_percent,
-		coalesce(replace(d.schedule_id::text, '-', ''), ''), coalesce(sc.name, ''), coalesce(sc.timezone, 'UTC'),
-		d.start_condition, d.pause_condition, d.stop_condition, d.cancel_condition, d.active, d.position
-		FROM sla_definitions d
-		JOIN tables t ON t.id = d.table_id
-		LEFT JOIN sla_schedules sc ON sc.id = d.schedule_id
-		WHERE d.id = $1::uuid`, id).
-		Scan(&d.ID, &d.Name, &d.Table, &d.TargetType, &d.DurationSeconds, &d.WarningPercent,
-			&d.ScheduleID, &d.ScheduleName, &d.Timezone, &d.StartCondition, &d.PauseCondition,
-			&d.StopCondition, &d.CancelCondition, &d.Active, &d.Position)
+// loadDefinitionTx reads a definition, and locks it if lock says so.
+func loadDefinitionTx(ctx context.Context, tx pgx.Tx, id, lock string) (*Definition, error) {
+	rows, err := tx.Query(ctx, definitionSQL+"WHERE d.id = $1::uuid "+lock, id)
+	if err != nil {
+		return nil, err
+	}
+	d, err := pgx.CollectExactlyOneRow(rows, scanDefinition)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -330,7 +347,7 @@ func (s *Service) getDefinition(w http.ResponseWriter, r *http.Request, _ auth.U
 	var out *Definition
 	err := pgx.BeginTxFunc(r.Context(), s.DB, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		out, err = loadDefinitionTx(r.Context(), tx, id)
+		out, err = loadDefinitionTx(r.Context(), tx, id, "")
 		return err
 	})
 	if err != nil {
@@ -358,7 +375,7 @@ type definitionInput struct {
 	Position        int    `json:"position"`
 }
 
-func validateDefinition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, in definitionInput) (Definition, int, error) {
+func (s *Service) validateDefinition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, in definitionInput) (Definition, int, error) {
 	wrong := map[string]string{}
 	d := Definition{
 		Name:            strings.TrimSpace(in.Name),
@@ -406,12 +423,18 @@ func validateDefinition(ctx context.Context, tx pgx.Tx, c *tables.Catalog, in de
 		if !records.IsID(d.ScheduleID) {
 			wrong["scheduleId"] = "There is no such schedule."
 		} else {
-			var exists bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM sla_schedules WHERE id = $1::uuid)", d.ScheduleID).Scan(&exists); err != nil {
+			schedule, err := loadScheduleTx(ctx, tx, d.ScheduleID, "FOR SHARE")
+			if err != nil {
 				return d, 0, err
 			}
-			if !exists {
+			compiled, err := Compile(schedule)
+			switch {
+			case err != nil:
+				return d, 0, err
+			case schedule == nil:
 				wrong["scheduleId"] = "There is no such schedule."
+			case wrong["durationSeconds"] == "" && !compiled.Reaches(s.now(), time.Duration(d.DurationSeconds)*time.Second):
+				wrong["durationSeconds"] = "With this schedule, the target would take more than 20 years."
 			}
 		}
 	}
@@ -448,7 +471,7 @@ func (s *Service) createDefinition(w http.ResponseWriter, r *http.Request, u aut
 	}
 	var out *Definition
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		d, tableID, err := validateDefinition(r.Context(), tx, c, in)
+		d, tableID, err := s.validateDefinition(r.Context(), tx, c, in)
 		if err != nil {
 			return err
 		}
@@ -462,7 +485,7 @@ func (s *Service) createDefinition(w http.ResponseWriter, r *http.Request, u aut
 		if err != nil {
 			return explainDefErr(err)
 		}
-		out, err = loadDefinitionTx(r.Context(), tx, id)
+		out, err = loadDefinitionTx(r.Context(), tx, id, "")
 		if err != nil {
 			return err
 		}
@@ -490,14 +513,14 @@ func (s *Service) updateDefinition(w http.ResponseWriter, r *http.Request, u aut
 	}
 	var out *Definition
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		old, err := loadDefinitionTx(r.Context(), tx, id)
+		old, err := loadDefinitionTx(r.Context(), tx, id, "FOR UPDATE OF d")
 		if err != nil {
 			return err
 		}
 		if old == nil {
 			return errNoDefinition
 		}
-		d, tableID, err := validateDefinition(r.Context(), tx, c, in)
+		d, tableID, err := s.validateDefinition(r.Context(), tx, c, in)
 		if err != nil {
 			return err
 		}
@@ -511,7 +534,7 @@ func (s *Service) updateDefinition(w http.ResponseWriter, r *http.Request, u aut
 			d.StartCondition, d.PauseCondition, d.StopCondition, d.CancelCondition, d.Active, d.Position); err != nil {
 			return explainDefErr(err)
 		}
-		out, err = loadDefinitionTx(r.Context(), tx, id)
+		out, err = loadDefinitionTx(r.Context(), tx, id, "")
 		if err != nil {
 			return err
 		}
@@ -530,7 +553,7 @@ func (s *Service) deleteDefinition(w http.ResponseWriter, r *http.Request, u aut
 		return errNoDefinition
 	}
 	err := pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
-		old, err := loadDefinitionTx(r.Context(), tx, id)
+		old, err := loadDefinitionTx(r.Context(), tx, id, "FOR UPDATE OF d")
 		if err != nil {
 			return err
 		}
@@ -574,7 +597,17 @@ func (s *Service) taskTargets(w http.ResponseWriter, r *http.Request, u auth.Use
 		return err
 	}
 	now := s.now()
+	reads := func(names ...string) bool {
+		return !slices.ContainsFunc(names, func(name string) bool {
+			f := c.Table(taskSLATable).Field(name)
+			return f == nil || !p.Field(f, tables.Read)
+		})
+	}
 	targets := []TaskTarget{}
+	if !reads("task") {
+		// Then nobody can tell which task a target belongs to.
+		return errNoTask
+	}
 	err = pgx.BeginTxFunc(ctx, s.DB, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		yes, err := records.Readable(ctx, tx, c, taskTable, id, p)
 		if err != nil {
@@ -628,7 +661,22 @@ func (s *Service) taskTargets(w http.ResponseWriter, r *http.Request, u auth.Use
 			if err != nil {
 				return err
 			}
-			tt.LiveStatus = live
+			if !reads("target_name") {
+				tt.Name = ""
+			}
+			if !reads("target_type") {
+				tt.TargetType = ""
+			}
+			if !reads("timezone") {
+				tt.Timezone, tt.ScheduleName = "", ""
+			}
+			// Each of these follows from the others, so it is all or nothing.
+			if reads("stage", "active", "has_breached", "warning_reached", "start_time", "planned_end_time", "warning_time", "pause_time", "end_time",
+				"breached_at", "business_percentage", "business_duration", "business_pause_duration", "duration", "pause_duration") {
+				tt.LiveStatus = &live
+			} else {
+				tt.DurationSeconds, tt.WarningPercent = 0, 0
+			}
 			targets = append(targets, tt)
 		}
 		return rows.Err()

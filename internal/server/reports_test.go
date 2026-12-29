@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -119,21 +120,23 @@ func TestReportsAccessAndValidation(t *testing.T) {
 	ada.want(409, "PUT", reportsPath+"/"+seededReportID, `{"name":"Open work","table":"task","query":"active=true","chartType":"number","aggregate":"count","shared":false}`)
 
 	// Validation checks.
-	for name, body := range map[string]string{
-		"empty name":        `{"name":"  ","table":"task","chartType":"number","aggregate":"count"}`,
-		"bad table":         `{"name":"X","table":"no_such_table","chartType":"number","aggregate":"count"}`,
-		"bad chart":         `{"name":"X","table":"task","chartType":"radar","aggregate":"count"}`,
-		"bad aggregate":     `{"name":"X","table":"task","chartType":"number","aggregate":"median"}`,
-		"missing metric":    `{"name":"X","table":"task","chartType":"number","aggregate":"sum"}`,
-		"non-number metric": `{"name":"X","table":"task","chartType":"number","aggregate":"sum","metricField":"short_description"}`,
-		"missing target":    `{"name":"X","table":"task_sla","chartType":"number","aggregate":"percent"}`,
-		"journal group":     `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"comments"}`,
-		"age on text":       `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"priority","bucket":"age"}`,
-		"orderby in query":  `{"name":"X","table":"task","chartType":"number","aggregate":"count","query":"active=true^ORDERBYnumber"}`,
-		"limit too high":    `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"priority","limit":101}`,
+	for name, tc := range map[string]struct{ field, body string }{
+		"empty name":        {"name", `{"name":"  ","table":"task","chartType":"number","aggregate":"count"}`},
+		"bad table":         {"table", `{"name":"X","table":"no_such_table","chartType":"number","aggregate":"count"}`},
+		"bad chart":         {"chartType", `{"name":"X","table":"task","chartType":"radar","aggregate":"count"}`},
+		"bad aggregate":     {"aggregate", `{"name":"X","table":"task","chartType":"number","aggregate":"median"}`},
+		"missing metric":    {"metricField", `{"name":"X","table":"task","chartType":"number","aggregate":"sum"}`},
+		"non-number metric": {"metricField", `{"name":"X","table":"task","chartType":"number","aggregate":"sum","metricField":"short_description"}`},
+		"missing target":    {"targetQuery", `{"name":"X","table":"task_sla","chartType":"number","aggregate":"percent"}`},
+		"journal group":     {"groupBy", `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"comments"}`},
+		"age on text":       {"bucket", `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"priority","bucket":"age"}`},
+		"orderby in query":  {"query", `{"name":"X","table":"task","chartType":"number","aggregate":"count","query":"active=true^ORDERBYnumber"}`},
+		"limit too high":    {"limit", `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"priority","limit":101}`},
+		"no groups at all":  {"limit", `{"name":"X","table":"task","chartType":"bar","aggregate":"count","groupBy":"priority","limit":0}`},
 	} {
-		ada.want(400, "POST", reportsPath, body)
-		_ = name
+		if ada.want(400, "POST", reportsPath, tc.body).at("error", "fields", tc.field) == nil {
+			t.Errorf("%s: no message for %s", name, tc.field)
+		}
 	}
 
 	// Clean up personal items.
@@ -374,19 +377,117 @@ func TestReportsOpenWorkAgeVolumeTargetsMetAndIsolation(t *testing.T) {
 	equal(t, "mei task widget count", meiDash.at("widgets", 0, "result", "totalRecords"), 2.0)
 	equal(t, "mei ci widget forbidden", meiDash.at("widgets", 1, "forbidden"), true)
 	equal(t, "mei ci widget no result", meiDash.at("widgets", 1, "result"), nil)
+	equal(t, "mei ci widget no report", meiDash.at("widgets", 1, "report"), nil)
+	if text := fmt.Sprint(meiDash.at("dashboard"), meiDash.at("widgets", 1)); strings.Contains(text, "All CIs") || strings.Contains(text, "cmdb_ci") {
+		t.Errorf("Mei learns about a report that she can't read: %s", text)
+	}
 
 	// Admin log recorded report_changed and dashboard_changed.
 	logEntries := ada.want(200, "GET", "/api/servidora/1/log", "").at("entries").([]any)
-	var sawReportLog, sawDashLog bool
+	seen := map[string]int{}
 	for _, entry := range logEntries {
-		action := entry.(map[string]any)["action"].(string)
-		if action == "report_changed" {
-			sawReportLog = true
-		}
-		if action == "dashboard_changed" {
-			sawDashLog = true
+		e := entry.(map[string]any)
+		if e["record"] == ciRepID && e["action"] == "report_changed" || e["record"] == mixedDashID && e["action"] == "dashboard_changed" {
+			equal(t, "who changed it", e["by"], "ada@example.com")
+			seen[e["action"].(string)]++
 		}
 	}
-	equal(t, "admin_log has report_changed", sawReportLog, true)
-	equal(t, "admin_log has dashboard_changed", sawDashLog, true)
+	equal(t, "admin_log has the report", seen["report_changed"], 1)
+	equal(t, "admin_log has the dashboard", seen["dashboard_changed"], 1)
+}
+
+// Nobody learns from a report or dashboard what they can't read in the records.
+func TestReportsHideWhatAPersonCantRead(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	ada.want(201, "POST", tablesPath, `{"name":"badge","label":"Badge","fields":[{"name":"name","label":"Name","type":"text"},{"name":"reason","label":"Reason","type":"text"}]}`)
+	ada.rules("badge", `{"action":"read"},{"action":"read","field":"reason","role":"agent"}`)
+	report := func(name, more string) string {
+		return ada.want(201, "POST", reportsPath, fmt.Sprintf(`{"name":%q,"table":"badge","chartType":"number","aggregate":"count","shared":true%s}`, name, more)).at("id").(string)
+	}
+	secret := report("About Bob", `,"query":"reasonLIKEfire Bob"`)
+	open := report("Everyone's", "")
+	for _, path := range []string{"", "?table=badge"} {
+		if text := fmt.Sprint(mei.want(200, "GET", reportsPath+path, "").at("reports")); strings.Contains(text, "Bob") || !strings.Contains(text, "Everyone's") {
+			t.Errorf("Mei's list: %s", text)
+		}
+	}
+	for _, path := range []string{"", "/run", "/export"} {
+		mei.want(403, "GET", reportsPath+"/"+secret+path, "")
+	}
+	dash := func(who *client, status int, body string, ids ...string) reply {
+		var widgets []string
+		for _, id := range ids {
+			widgets = append(widgets, fmt.Sprintf(`{"reportId":%q}`, id))
+		}
+		return who.want(status, "POST", dashboardsPath, fmt.Sprintf(`{"name":"D","widgets":[%s]%s}`, strings.Join(widgets, ","), body))
+	}
+	equal(t, "a widget with a hidden report", dash(mei, 400, "", secret).at("error", "fields", "widgets.0.reportId"), "There is no such report.")
+	shared := dash(ada, 201, `,"shared":true`, secret).at("id").(string)
+	own := dash(mei, 201, "", open).at("id").(string)
+
+	// Ada takes a report back that Mei uses.
+	ada.want(200, "PUT", reportsPath+"/"+open, `{"name":"Ada's plan","table":"badge","chartType":"number","aggregate":"count","shared":false}`)
+	for _, path := range []string{"", "/" + shared, "/" + shared + "/run", "/" + own, "/" + own + "/run"} {
+		text := fmt.Sprint(mei.want(200, "GET", dashboardsPath+path, "").body)
+		if strings.Contains(text, "Bob") || strings.Contains(text, "Ada's") || strings.Contains(text, "Everyone's") {
+			t.Errorf("Mei's dashboards%s: %s", path, text)
+		}
+	}
+
+	many := make([]string, 21)
+	for i := range many {
+		many[i] = "nothing"
+	}
+	equal(t, "too many widgets", len(dash(ada, 400, "", many...).at("error", "fields").(map[string]any)), 1)
+
+	// Several at a time leave one default, and a person's own comes first.
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() { dash(mei, 201, `,"isDefault":true`) })
+	}
+	all.Wait()
+	list := mei.want(200, "GET", dashboardsPath, "").at("dashboards").([]any)
+	defaults := 0
+	for _, d := range list {
+		if d := d.(map[string]any); d["isDefault"] == true && d["shared"] == false {
+			defaults++
+		}
+	}
+	equal(t, "own defaults", defaults, 1)
+	equal(t, "the first one is Mei's", list[0].(map[string]any)["shared"], false)
+}
+
+func TestReportNumbersAndLinks(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	ada.want(201, "POST", tablesPath, `{"name":"part","label":"Part","fields":[{"name":"kind","label":"Kind","type":"text"},{"name":"size","label":"Size","type":"number","decimals":2}]}`)
+	for _, v := range [][2]string{{"a", "0.1"}, {"a", "0.2"}, {"b", "-5"}, {"b", "2"}, {"x^y", "1"}, {"", "3"}} {
+		ada.add("part", fmt.Sprintf(`{"kind":%q,"size":%q}`, v[0], v[1]))
+	}
+	run := func(aggregate, query string) map[string]map[string]any {
+		groups := map[string]map[string]any{}
+		for _, row := range ada.want(200, "POST", reportsPath+"/run", fmt.Sprintf(`{"table":"part","groupBy":"kind","aggregate":%q,"metricField":"size","query":%q}`, aggregate, query)).at("rows").([]any) {
+			groups[row.(map[string]any)["key"].(string)] = row.(map[string]any)
+		}
+		return groups
+	}
+	sum, low, high := run("sum", ""), run("min", ""), run("max", "")
+	equal(t, "an exact sum", sum["a"]["value"], 0.3)
+	equal(t, "a negative sum", sum["b"]["value"], -3.0)
+	equal(t, "the smallest", low["b"]["value"], -5.0)
+	equal(t, "the largest", high["b"]["value"], 2.0)
+	equal(t, "a link that can't be written", sum["x^y"]["drillQuery"], nil)
+
+	// The records behind each group are as many as it counts, whatever the filter.
+	for _, query := range []string{"", "size>0", "size>1^ORsize<0.15", "size<0^NQsize>1", "size<0^ORsize=0.1^NQkind=b"} {
+		for key, row := range run("count", query) {
+			if link, ok := row["drillQuery"].(string); ok {
+				found := ada.want(200, "GET", nowPath+"part?sysparm_query="+url.QueryEscape(link), "").at("result").([]any)
+				equal(t, query+" for "+key, float64(len(found)), row["count"])
+			}
+		}
+	}
 }

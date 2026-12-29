@@ -271,3 +271,38 @@ func TestScheduleValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduleOpensAgain(t *testing.T) {
+	s := Schedule{Name: "Mondays", Timezone: "UTC", Windows: []Window{{1, 540, 1020}}}
+	for d := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC); d.Year() == 2024; d = d.AddDate(0, 0, 7) {
+		s.Holidays = append(s.Holidays, Holiday{Date: d.Format(time.DateOnly)})
+	}
+	c, wrong := ValidateSchedule(&s)
+	if len(wrong) > 0 {
+		t.Fatalf("holidays of one year close a schedule for good: %v", wrong)
+	}
+	if got, want := c.Add(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Hour), time.Date(2025, 1, 6, 10, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("Add = %v, want %v", got, want)
+	}
+	s.Holidays = nil
+	for d := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC); d.Year() == 2024; d = d.AddDate(0, 0, 1) {
+		s.Holidays = append(s.Holidays, Holiday{Date: d.Format(time.DateOnly), Annual: true})
+	}
+	if _, wrong := ValidateSchedule(&s); wrong["holidays"] == "" {
+		t.Error("a schedule with a holiday on each day is accepted")
+	}
+}
+
+func TestReaches(t *testing.T) {
+	minute, wrong := ValidateSchedule(&Schedule{Name: "A minute", Timezone: "UTC", Windows: []Window{{1, 0, 1}}})
+	if len(wrong) > 0 {
+		t.Fatal(wrong)
+	}
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if !minute.Reaches(now, 10*time.Minute) || minute.Reaches(now, 365*24*time.Hour) {
+		t.Error("a minute a week is enough for ten minutes and not for a year")
+	}
+	if !(*CompiledSchedule)(nil).Reaches(now, 365*24*time.Hour) {
+		t.Error("around the clock is always enough")
+	}
+}
