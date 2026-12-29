@@ -58,6 +58,7 @@ const draft = ref<EmailSettings>({
   replyTo: '',
   unknownSender: 'reject',
   allowedDomains: [],
+  verifiedBy: '',
   notifyOnCreate: true,
   notifyOnComment: true,
   notifyOnAssign: true,
@@ -259,6 +260,7 @@ const actionLabels: Record<string, string> = {
   ignored_loop: 'emailAdmin.actionIgnoredLoop',
   ignored_duplicate: 'emailAdmin.actionIgnoredDuplicate',
   ignored_disabled: 'emailAdmin.actionIgnoredDisabled',
+  rejected_unverified: 'emailAdmin.actionRejectedUnverified',
   rejected_unknown_sender: 'emailAdmin.actionRejectedUnknown',
   rejected_inactive_sender: 'emailAdmin.actionRejectedInactive',
   rejected_access: 'emailAdmin.actionRejectedAccess',
@@ -298,7 +300,7 @@ const oldestLogId = computed(() => {
         <p v-else class="text-muted">{{ t('emailAdmin.smtpMissing') }}</p>
       </section>
 
-      <form :id="settingsFormId" novalidate @submit.prevent="submitSettings">
+      <form :id="settingsFormId" novalidate :inert="saving" @submit.prevent="submitSettings">
         <div class="mb-4">
           <CheckBox
             v-model="draft.enabled"
@@ -313,6 +315,14 @@ const oldestLogId = computed(() => {
           :error="fieldErrors.replyTo"
         >
           <TextInput v-model="draft.replyTo" type="email" autocomplete="off" />
+        </FormField>
+
+        <FormField
+          :label="t('emailAdmin.verifiedBy')"
+          :hint="t('emailAdmin.verifiedByHint')"
+          :error="fieldErrors.verifiedBy"
+        >
+          <TextInput v-model="draft.verifiedBy" dir="ltr" autocomplete="off" :maxlength="253" />
         </FormField>
 
         <FormField
@@ -481,7 +491,7 @@ const oldestLogId = computed(() => {
               <td class="px-3 py-2 whitespace-nowrap font-bold">{{ t(statusLabels[entry.status] ?? 'emailAdmin.statusQueued') }}</td>
               <td class="px-3 py-2 whitespace-nowrap"><code dir="ltr">{{ entry.event }}</code></td>
               <td class="px-3 py-2 wrap-anywhere"><bdi>{{ entry.recipient }}</bdi></td>
-              <td class="max-w-72 px-3 py-2 wrap-anywhere"><bdi>{{ entry.subject }}</bdi></td>
+              <td class="max-w-72 px-3 py-2 wrap-anywhere"><bdi>{{ entry.subject || '–' }}</bdi><bdi v-if="entry.lastError" class="block text-sm text-muted">{{ entry.lastError }}</bdi></td>
               <td class="px-3 py-2 whitespace-nowrap">
                 <RouterLink
                   v-if="entry.recordId && entry.table"

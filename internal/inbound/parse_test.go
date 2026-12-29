@@ -194,3 +194,94 @@ func TestCheckLoopSuppression(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifiedSender(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		headers string
+		want    bool
+	}{
+		"nothing":                 {"", false},
+		"dmarc":                   {"Authentication-Results: mx.example.com; spf=fail; dmarc=pass (p=none) header.from=example.com\r\n", true},
+		"version and case":        {"Authentication-Results: MX.example.com 1; DMARC=Pass header.from=Example.com\r\n", true},
+		"own signature":           {"Authentication-Results: mx.example.com; dkim=fail header.d=x.org; dkim=pass header.d=example.com\r\n", true},
+		"signature of another":    {"Authentication-Results: mx.example.com; dkim=pass header.d=evil.example\r\n", false},
+		"dmarc decides":           {"Authentication-Results: mx.example.com; dkim=pass header.d=example.com; dmarc=fail header.from=example.com\r\n", false},
+		"dmarc of another domain": {"Authentication-Results: mx.example.com; dmarc=pass header.from=evil.example\r\n", false},
+		"another server":          {"Authentication-Results: mx.evil.example; dmarc=pass header.from=example.com\r\n", false},
+		"forged below":            {"Authentication-Results: mx.example.com; dmarc=fail header.from=example.com\r\nAuthentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\n", false},
+		"in quotes":               {`Authentication-Results: mx.example.com; spf=pass smtp.mailfrom="a; dmarc=pass header.from=example.com"` + "\r\n", false},
+		"in a comment":            {"Authentication-Results: mx.example.com; spf=pass (a; dmarc=pass header.from=example.com)\r\n", false},
+		"open comment":            {"Authentication-Results: mx.example.com; dmarc=pass header.from=example.com (\r\n", false},
+		"only spf":                {"Authentication-Results: mx.example.com; spf=pass smtp.mailfrom=example.com\r\n", false},
+	} {
+		msg, err := Parse([]byte(tc.headers + "From: Ada <ada@example.com>\r\n\r\nHi"))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := verified(msg, "mx.example.com"); got != tc.want {
+			t.Errorf("%s: verified = %t", name, got)
+		}
+		if verified(msg, "") {
+			t.Errorf("%s: verified without a server", name)
+		}
+	}
+}
+
+func TestOneSenderOnly(t *testing.T) {
+	t.Parallel()
+	for raw, want := range map[string]string{
+		"From: ada@example.com, eve@evil.example\r\n":                   "",
+		"From: ada@example.com\r\nFrom: eve@evil.example\r\n":           "",
+		"From: =?utf-8?q?ada=40example.com=2C?= <eve@evil.example>\r\n": "eve@evil.example",
+		"From: Ada <ADA@example.com>\r\n":                               "ada@example.com",
+	} {
+		msg, err := Parse([]byte(raw + "\r\nHi"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.From != want {
+			t.Errorf("%q is from %q, want %q", raw, msg.From, want)
+		}
+	}
+}
+
+func TestStripQuotedReply(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{
+		"On Monday Ada wrote:\n> Hello\n> there":                                                       "",
+		"On Mon, 28 Dec 2026 at 10:00, Ada Bello\n<ada@example.com> wrote:\n> Hello":                   "",
+		"Yes.\n\nOn Monday Ada wrote:\n\nHello there":                                                  "Yes.",
+		"On Monday Ada wrote:\n> Works?\n\nYes, it does.":                                              "Yes, it does.",
+		"Here are the details\nFrom: floor 3\nTo: floor 5\nRestart it":                                 "Here are the details\nFrom: floor 3\nTo: floor 5\nRestart it",
+		"Done.\n________________________________\nFrom: Ada\nSent: Monday\nTo: Mei\nSubject: X\n\nOld": "Done.",
+		"Fertig.\n\nVon: Ada\nGesendet: Montag\nAn: Mei\nBetreff: X\n\nAlt":                            "Fertig.",
+		"A\n_____\nB":              "A\n_____\nB",
+		"Thanks\n--\nMei\nFloor 3": "Thanks",
+	} {
+		if got := stripQuotedReply(body); got != want {
+			t.Errorf("%q leaves %q, want %q", body, got, want)
+		}
+	}
+}
+
+func TestMessageLimits(t *testing.T) {
+	t.Parallel()
+	// A file with text isn't the message, even if it isn't marked as attached.
+	msg, err := Parse([]byte("From: a@example.com\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		"--b\r\nContent-Type: text/html\r\n\r\n<p>The message</p>\r\n" +
+		"--b\r\nContent-Type: text/plain; name=diagnostics.txt\r\n\r\nThe file\r\n--b--\r\n"))
+	if err != nil || msg.Text != "The message" || len(msg.Attachments) != 1 {
+		t.Errorf("text %q, %d files, %v", msg.Text, len(msg.Attachments), err)
+	}
+	msg, err = Parse([]byte("From: a@example.com\r\nMessage-ID: <" + strings.Repeat("x", 5000) + "@example.com>\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+		strings.Repeat("--b\r\nContent-Type: text/plain\r\n\r\nPart\r\n", 500) + "--b--\r\n"))
+	if err != nil || strings.Count(msg.Text, "Part") != maxMIMEParts-1 || len(msg.MessageID) > maxMsgIDBytes {
+		t.Errorf("%d parts, an ID of %d bytes, %v", strings.Count(msg.Text, "Part"), len(msg.MessageID), err)
+	}
+	// Hebrew in an old encoding.
+	msg, err = Parse([]byte("From: a@example.com\r\nContent-Type: text/plain; charset=windows-1255\r\n\r\n\xf9\xec\xe5\xed"))
+	if err != nil || msg.Text != "שלום" {
+		t.Errorf("text %q, %v", msg.Text, err)
+	}
+}

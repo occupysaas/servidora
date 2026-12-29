@@ -17,7 +17,7 @@ import QuestionsDialog from './QuestionsDialog.vue'
 import StepsDialog from './StepsDialog.vue'
 
 // One item with what it asks. Someone sends it, or collects more in the basket.
-const props = defineProps<{ id?: string; /** What someone has in the basket already and changes now. */ entry?: Entry }>()
+const props = defineProps<{ id?: string; /** What someone has in the basket already and changes now. */ entry?: Entry; portal?: boolean }>()
 const emit = defineEmits<{ close: []; sent: [id: string]; /** An entry of the basket was changed. */ kept: [] }>()
 const { t } = useI18n()
 const open = computed({ get: () => !!props.id, set: (is) => { if (!is) emit('close') } })
@@ -114,7 +114,7 @@ function changed(now: Pick<Item, 'questions' | 'revision'>) {
     <EmptyState v-if="problem" :title="t('error.title')" :text="problem"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
     <LoadingSpinner v-else-if="!item" />
     <template v-else>
-      <div v-if="item.manage" class="mb-4 flex flex-wrap gap-2">
+      <div v-if="item.manage && !portal" class="mb-4 flex flex-wrap gap-2">
         <AppButton @click="arranging = true">{{ t('question.arrange') }}</AppButton>
         <AppButton @click="planning = true">{{ t('step.arrange') }}</AppButton>
         <AppButton @click="ruling = true">{{ t('approval.arrange') }}</AppButton>
@@ -125,9 +125,9 @@ function changed(now: Pick<Item, 'questions' | 'revision'>) {
       <form :id="id" novalidate @submit.prevent="entry ? collect() : send()"><QuestionForm v-model="answers" :questions="item.questions" :problems="problems" /></form>
       <p v-if="!item.questions.length" class="text-muted">{{ t('question.none') }}</p>
       <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
-      <QuestionsDialog v-model:open="arranging" :item="item" @saved="changed" @stale="refresh" />
-      <StepsDialog v-if="item.manage" v-model:open="planning" :item="item" @saved="item = { ...item, ...$event }" @stale="refresh" />
-      <RuleDialog v-if="item.manage" v-model:open="ruling" :rule="item.approval" :text="t('approval.whoText')" :nobody="t('approval.nobody')" :send="(rule) => setRule(item!.id, rule)" @saved="item = { ...item, approval: $event }" />
+      <QuestionsDialog v-if="!portal" v-model:open="arranging" :item="item" @saved="changed" @stale="refresh" />
+      <StepsDialog v-if="item.manage && !portal" v-model:open="planning" :item="item" @saved="item = { ...item, ...$event }" @stale="refresh" />
+      <RuleDialog v-if="item.manage && !portal" v-model:open="ruling" :rule="item.approval" :text="t('approval.whoText')" :nobody="t('approval.nobody')" :send="(rule) => setRule(item!.id, rule)" @saved="item = { ...item, approval: $event }" />
     </template>
     <template v-if="item && !problem" #footer>
       <AppButton :variant="entry ? 'primary' : 'secondary'" @click="collect">{{ t(entry ? 'action.save' : 'basket.add') }}</AppButton>

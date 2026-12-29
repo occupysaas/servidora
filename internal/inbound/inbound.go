@@ -3,8 +3,10 @@ package inbound
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/journal"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -21,6 +24,7 @@ const (
 	maxShortDescRunes = 255
 	maxDescRunes      = 32_000
 	maxCommentRunes   = 100_000
+	maxReferences     = 20
 )
 
 var (
@@ -32,14 +36,18 @@ var (
 
 // Settings holds the administrator-managed email integration configuration.
 type Settings struct {
-	Enabled         bool     `json:"enabled"`
-	ReplyTo         string   `json:"replyTo"`
-	UnknownSender   string   `json:"unknownSender"`
-	AllowedDomains  []string `json:"allowedDomains"`
-	NotifyOnCreate  bool     `json:"notifyOnCreate"`
-	NotifyOnComment bool     `json:"notifyOnComment"`
-	NotifyOnAssign  bool     `json:"notifyOnAssign"`
-	NotifyOnResolve bool     `json:"notifyOnResolve"`
+	Enabled        bool     `json:"enabled"`
+	ReplyTo        string   `json:"replyTo"`
+	UnknownSender  string   `json:"unknownSender"`
+	AllowedDomains []string `json:"allowedDomains"`
+	// VerifiedBy is the name that the mail server which checks senders gives
+	// itself in the Authentication-Results header. Without it, no message is
+	// accepted.
+	VerifiedBy      string `json:"verifiedBy"`
+	NotifyOnCreate  bool   `json:"notifyOnCreate"`
+	NotifyOnComment bool   `json:"notifyOnComment"`
+	NotifyOnAssign  bool   `json:"notifyOnAssign"`
+	NotifyOnResolve bool   `json:"notifyOnResolve"`
 }
 
 // Result summarizes how an incoming email was handled.
@@ -77,10 +85,10 @@ func (s *Service) siteHost() string {
 
 func loadSettingsTx(ctx context.Context, tx pgx.Tx) (Settings, error) {
 	var cfg Settings
-	err := tx.QueryRow(ctx, `SELECT enabled, reply_to, unknown_sender, allowed_domains,
+	err := tx.QueryRow(ctx, `SELECT enabled, reply_to, unknown_sender, allowed_domains, verified_by,
 		notify_on_create, notify_on_comment, notify_on_assign, notify_on_resolve
 		FROM email_settings WHERE id = 1`).Scan(
-		&cfg.Enabled, &cfg.ReplyTo, &cfg.UnknownSender, &cfg.AllowedDomains,
+		&cfg.Enabled, &cfg.ReplyTo, &cfg.UnknownSender, &cfg.AllowedDomains, &cfg.VerifiedBy,
 		&cfg.NotifyOnCreate, &cfg.NotifyOnComment, &cfg.NotifyOnAssign, &cfg.NotifyOnResolve,
 	)
 	if cfg.AllowedDomains == nil {
@@ -92,11 +100,11 @@ func loadSettingsTx(ctx context.Context, tx pgx.Tx) (Settings, error) {
 func loadSettings(ctx context.Context, db *pgxpool.Pool) (Settings, bool, error) {
 	var cfg Settings
 	var hasToken bool
-	err := db.QueryRow(ctx, `SELECT enabled, reply_to, unknown_sender, allowed_domains,
+	err := db.QueryRow(ctx, `SELECT enabled, reply_to, unknown_sender, allowed_domains, verified_by,
 		notify_on_create, notify_on_comment, notify_on_assign, notify_on_resolve,
 		inbound_token_hash IS NOT NULL
 		FROM email_settings WHERE id = 1`).Scan(
-		&cfg.Enabled, &cfg.ReplyTo, &cfg.UnknownSender, &cfg.AllowedDomains,
+		&cfg.Enabled, &cfg.ReplyTo, &cfg.UnknownSender, &cfg.AllowedDomains, &cfg.VerifiedBy,
 		&cfg.NotifyOnCreate, &cfg.NotifyOnComment, &cfg.NotifyOnAssign, &cfg.NotifyOnResolve,
 		&hasToken,
 	)
@@ -205,231 +213,211 @@ func (s *Service) Ingest(ctx context.Context, raw []byte) (Result, error) {
 	var res Result
 	err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
 		res = Result{SkippedAttachments: msg.SkippedAttachments}
-
-		// Re-read settings inside the transaction.
-		cfg, err := loadSettingsTx(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if !cfg.Enabled {
-			res.Action = "ignored_disabled"
-			res.Reason = "Inbound email processing is disabled."
-			return logInboundTx(ctx, tx, "", msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
-		}
-
-		// Deduplicate Message-ID early inside transaction.
-		if msg.MessageID != "" {
-			var exists bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM email_inbound_log WHERE message_id = $1)", msg.MessageID).Scan(&exists); err != nil {
-				return err
-			}
-			if exists {
-				res.Action = "ignored_duplicate"
-				res.Reason = "Duplicate Message-ID."
-				return nil
-			}
-		}
-
-		// Match sender against users table (case-insensitive).
-		var user auth.User
-		var active bool
-		foundUser := true
-		err = tx.QueryRow(ctx, `SELECT replace(id::text, '-', ''), email, name, administrator, active
-			FROM users WHERE lower(email) = lower($1)`, msg.From).Scan(
-			&user.ID, &user.Email, &user.Name, &user.Administrator, &active,
-		)
-		if errors.Is(err, pgx.ErrNoRows) {
-			foundUser = false
-		} else if err != nil {
-			return err
-		}
-
-		if foundUser && !active {
-			res.Action = "rejected_inactive_sender"
-			res.Reason = "Sender account is inactive."
-			return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
-		}
-
-		isGuest := false
-		var person access.Person
-		if foundUser {
-			person, err = access.LoadTx(ctx, tx, user)
-			if err != nil {
-				return err
-			}
-		} else {
-			if cfg.UnknownSender == "reject" || !domainAllowed(msg.From, cfg.AllowedDomains) {
-				res.Action = "rejected_unknown_sender"
-				res.Reason = "Unknown sender is not permitted by email policy."
-				return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
-			}
-			switch cfg.UnknownSender {
-			case "create_user":
-				name := displayNameFromEmail(msg.From, msg.FromName)
-				user = auth.User{Email: strings.ToLower(msg.From), Name: name, Administrator: false}
-				if err := tx.QueryRow(ctx, `INSERT INTO users (email, name, password_hash, administrator, active, created_by, updated_by)
-					VALUES ($1, $2, '', false, true, 'servidora', 'servidora')
-					RETURNING replace(id::text, '-', '')`, user.Email, user.Name).Scan(&user.ID); err != nil {
-					return err
-				}
-				person, err = access.LoadTx(ctx, tx, user)
-				if err != nil {
-					return err
-				}
-			case "guest_incident":
-				isGuest = true
-				person = access.System
-				person.Email = strings.ToLower(msg.From)
-				person.Name = displayNameFromEmail(msg.From, msg.FromName)
-			default:
-				res.Action = "rejected_unknown_sender"
-				res.Reason = "Unknown sender is not permitted by email policy."
-				return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
-			}
-		}
-
-		// Try to match an existing ticket by watermark, In-Reply-To/References, or subject ticket number.
-		targetID, targetOwn, err := findExistingRecord(ctx, tx, c, msg)
-		if err != nil {
-			return err
-		}
-
-		if targetID != "" && targetOwn != nil {
-			// Guest senders without an account cannot comment on existing tickets.
-			if isGuest {
-				res.Action = "rejected_access"
-				res.Reason = "Unknown senders cannot comment on existing records."
-				return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
-			}
-			// Enforce record read + public comments write access for this sender!
-			readable, err := records.Readable(ctx, tx, c, targetOwn.Name, targetID, person)
-			if err != nil {
-				return err
-			}
-			commentsField := targetOwn.Field("comments")
-			writable := false
-			if readable {
-				writable, err = records.Writable(ctx, tx, c, targetOwn.Name, targetID, person)
-				if err != nil {
-					return err
-				}
-			}
-			if !readable || commentsField == nil || commentsField.Type != tables.Journal || !journal.CanPostToField(targetOwn, commentsField, writable, person) {
-				res.Action = "rejected_access"
-				res.Reason = "Sender does not have permission to comment on this record."
-				return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
-			}
-
-			commentBody := truncateRunes(strings.TrimSpace(msg.ReplyText), maxCommentRunes)
-			if commentBody == "" {
-				commentBody = truncateRunes(strings.TrimSpace(msg.Subject), maxCommentRunes)
-			}
-			if commentBody == "" {
-				commentBody = "(Empty email reply)"
-			}
-
-			if _, err := tx.Exec(ctx, `INSERT INTO journal_entries (record_id, field_id, body, created_at, created_by)
-				VALUES ($1::uuid, $2, $3, date_trunc('second', clock_timestamp()), $4)`,
-				targetID, commentsField.ID, commentBody, person.Email); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, "UPDATE "+targetOwn.Chain()[0].SQL()+
-				" SET version = version + 1, updated_by = $2, updated_at = greatest(updated_at, date_trunc('second', clock_timestamp())) WHERE id = $1::uuid",
-				targetID, person.Email); err != nil {
-				return err
-			}
-
-			attached, skipped, err := saveInboundAttachments(ctx, tx, targetOwn, targetID, msg.Attachments, person.Email, person.ID)
-			if err != nil {
-				return err
-			}
-			res.Attachments = attached
-			res.SkippedAttachments += skipped
-
-			if err := s.OnJournalAdded(ctx, tx, c, targetOwn, targetID, "comments", commentBody, false, person); err != nil {
-				return err
-			}
-
-			var number string
-			if err := tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", targetID).Scan(&number); err != nil {
-				return err
-			}
-			res.Action = "added_comment"
-			res.RecordID = targetID
-			res.Table = targetOwn.Name
-			res.Number = number
-			return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, "", targetID, targetOwn.Name, attached)
-		}
-
-		// Create a new incident.
-		incTable := c.Table("incident")
-		if incTable == nil {
-			return errors.New("incident table is not configured")
-		}
-		shortDesc := truncateRunes(strings.TrimSpace(msg.Subject), maxShortDescRunes)
-		if shortDesc == "" {
-			shortDesc = "(No subject)"
-		}
-		desc := strings.TrimSpace(msg.Text)
-		if isGuest {
-			header := "From: " + msg.From
-			if msg.FromName != "" {
-				header = "From: " + msg.FromName + " <" + msg.From + ">"
-			}
-			if desc != "" {
-				desc = header + "\n\n" + desc
-			} else {
-				desc = header
-			}
-		}
-		desc = truncateRunes(desc, maxDescRunes)
-
-		values := map[string]any{
-			"short_description": shortDesc,
-			"description":       desc,
-			"contact_type":      "email",
-		}
-		if !isGuest {
-			values["caller_id"] = person.ID
-			values["opened_by"] = person.ID
-		} else {
-			// Explicitly empty preset="me" reference fields when no user account exists.
-			values["caller_id"] = ""
-			values["opened_by"] = ""
-		}
-
-		id, err := s.Records.Save(ctx, tx, c, incTable, "", values, false, person)
-		if err != nil {
-			return err
-		}
-		if _, err := ensureWatermark(ctx, tx, id, incTable.ID); err != nil {
-			return err
-		}
-		uploaderID := ""
-		if !isGuest {
-			uploaderID = person.ID
-		}
-		attached, skipped, err := saveInboundAttachments(ctx, tx, incTable, id, msg.Attachments, person.Email, uploaderID)
-		if err != nil {
-			return err
-		}
-		res.Attachments = attached
-		res.SkippedAttachments += skipped
-
-		var number string
-		if err := tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", id).Scan(&number); err != nil {
-			return err
-		}
-		res.Action = "created_incident"
-		res.RecordID = id
-		res.Table = incTable.Name
-		res.Number = number
-		return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, "", id, incTable.Name, attached)
+		return s.accept(ctx, tx, c, msg, &res)
 	})
 	if isDuplicateMsgID(err) {
 		return Result{Action: "ignored_duplicate", Reason: "Duplicate Message-ID."}, nil
 	}
+	// The rules for records can refuse it. Sending it again wouldn't help.
+	var refused *httpapi.Error
+	if errors.As(err, &refused) {
+		res = Result{Action: "rejected_invalid", Reason: refused.Message, SkippedAttachments: msg.SkippedAttachments + len(msg.Attachments)}
+		for _, field := range slices.Sorted(maps.Keys(refused.Fields)) {
+			res.Reason += " " + field + ": " + refused.Fields[field]
+		}
+		err = pgx.BeginFunc(ctx, s.DB, func(tx pgx.Tx) error { return log(ctx, tx, msg, res) })
+		if isDuplicateMsgID(err) {
+			return Result{Action: "ignored_duplicate", Reason: "Duplicate Message-ID."}, nil
+		}
+	}
 	return res, err
+}
+
+func log(ctx context.Context, tx pgx.Tx, msg *Parsed, res Result) error {
+	return logInboundTx(ctx, tx, msg.MessageID, msg.From, msg.To, msg.Subject, res.Action, res.Reason, res.RecordID, res.Table, res.Attachments)
+}
+
+// accept decides what to do with a message, does it and logs it.
+func (s *Service) accept(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg *Parsed, res *Result) error {
+	not := func(action, reason string) error {
+		res.Action, res.Reason = action, reason
+		return log(ctx, tx, msg, *res)
+	}
+	cfg, err := loadSettingsTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !cfg.Enabled {
+		res.Action, res.Reason = "ignored_disabled", "Inbound email processing is disabled."
+		return logInboundTx(ctx, tx, "", msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
+	}
+	if msg.MessageID != "" {
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM email_inbound_log WHERE message_id = $1)", msg.MessageID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			res.Action, res.Reason = "ignored_duplicate", "Duplicate Message-ID."
+			return nil
+		}
+	}
+	if !verified(msg, cfg.VerifiedBy) {
+		reason := "The mail server didn't confirm the sender."
+		if cfg.VerifiedBy == "" {
+			reason = "No mail server is set that checks senders."
+		}
+		// Without the ID, so that a forged message can't keep the real one out.
+		res.Action, res.Reason = "rejected_unverified", reason
+		return logInboundTx(ctx, tx, "", msg.From, msg.To, msg.Subject, res.Action, res.Reason, "", "", 0)
+	}
+
+	person, isGuest, action, err := sender(ctx, tx, cfg, msg)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "rejected_inactive_sender":
+		return not(action, "Sender account is inactive.")
+	case "rejected_unknown_sender":
+		return not(action, "Unknown sender is not permitted by email policy.")
+	}
+
+	id, own, err := findExistingRecord(ctx, tx, c, msg)
+	if err != nil {
+		return err
+	}
+	if own != nil {
+		if isGuest {
+			return not("rejected_access", "Unknown senders cannot comment on existing records.")
+		}
+		return s.comment(ctx, tx, c, own, id, msg, person, res)
+	}
+
+	incident := c.Table("incident")
+	if incident == nil {
+		return errors.New("incident table is not configured")
+	}
+	values := map[string]any{"contact_type": "email", "caller_id": person.ID, "opened_by": person.ID}
+	short := truncateRunes(msg.Subject, maxShortDescRunes)
+	if short == "" {
+		short = "(No subject)"
+	}
+	text := msg.Text
+	if isGuest {
+		from := msg.From
+		if msg.FromName != "" {
+			from = msg.FromName + " <" + msg.From + ">"
+		}
+		text = strings.TrimSpace("From: " + from + "\n\n" + text)
+	}
+	values["short_description"], values["description"] = short, truncateRunes(text, maxDescRunes)
+	if id, err = s.Records.Save(ctx, tx, c, incident, "", values, false, person); err != nil {
+		return err
+	}
+	attached, skipped, err := saveInboundAttachments(ctx, tx, incident, id, msg.Attachments, person)
+	if err != nil {
+		return err
+	}
+	return done(ctx, tx, msg, res, "created_incident", incident, id, attached, skipped)
+}
+
+// done logs what became of a message.
+func done(ctx context.Context, tx pgx.Tx, msg *Parsed, res *Result, action string, own *tables.Table, id string, attached, skipped int) error {
+	res.Action, res.Table, res.RecordID, res.Attachments = action, own.Name, id, attached
+	res.SkippedAttachments += skipped
+	if err := tx.QueryRow(ctx, "SELECT coalesce(number, '') FROM records.task WHERE id = $1::uuid", id).Scan(&res.Number); err != nil {
+		return err
+	}
+	return log(ctx, tx, msg, *res)
+}
+
+// sender finds out who sent a message and what they may do, or why they can't
+// send any.
+func sender(ctx context.Context, tx pgx.Tx, cfg Settings, msg *Parsed) (p access.Person, guest bool, action string, err error) {
+	var u auth.User
+	var active bool
+	find := func() error {
+		return tx.QueryRow(ctx, "SELECT replace(id::text, '-', ''), email, name, administrator, active FROM users WHERE email = lower($1)", msg.From).
+			Scan(&u.ID, &u.Email, &u.Name, &u.Administrator, &active)
+	}
+	err = find()
+	if errors.Is(err, pgx.ErrNoRows) {
+		if cfg.UnknownSender == "reject" || !domainAllowed(msg.From, cfg.AllowedDomains) {
+			return p, false, "rejected_unknown_sender", nil
+		}
+		name := displayNameFromEmail(msg.From, msg.FromName)
+		if cfg.UnknownSender == "guest_incident" {
+			p = access.System
+			p.Email, p.Name = msg.From, name
+			return p, true, "", nil
+		}
+		// Another message of theirs may do the same right now.
+		if _, err := tx.Exec(ctx, `INSERT INTO users (email, name, password_hash, administrator, active, created_by, updated_by)
+			VALUES (lower($1), $2, '', false, true, 'servidora', 'servidora') ON CONFLICT (email) DO NOTHING`, msg.From, name); err != nil {
+			return p, false, "", err
+		}
+		err = find()
+	}
+	if err != nil {
+		return p, false, "", err
+	}
+	if !active {
+		return p, false, "rejected_inactive_sender", nil
+	}
+	p, err = access.Load(ctx, tx, u)
+	return p, false, "", err
+}
+
+// comment adds a reply to the comments of a record, and never to the notes of the
+// staff.
+func (s *Service) comment(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, id string, msg *Parsed, p access.Person, res *Result) error {
+	refuse := func(action, reason string) error {
+		res.Action, res.Reason = action, reason
+		return log(ctx, tx, msg, *res)
+	}
+	const denied = "Sender does not have permission to comment on this record."
+	_, err := journal.ResolveRecord(ctx, tx, c, own, id, p, true)
+	var known *httpapi.Error
+	if errors.As(err, &known) {
+		return refuse("rejected_access", denied)
+	} else if err != nil {
+		return err
+	}
+	writable, err := records.Writable(ctx, tx, c, own.Name, id, p)
+	if err != nil {
+		return err
+	}
+	f := own.Field("comments")
+	if f == nil || f.Type != tables.Journal || !p.Field(f, tables.Write) || !journal.CanPostToField(own, f, writable, p) {
+		return refuse("rejected_access", denied)
+	}
+	files := msg.Attachments
+	if !journal.CanUploadFiles(own, writable, p) {
+		files = nil
+		res.SkippedAttachments += len(msg.Attachments)
+	}
+	attached, skipped, err := saveInboundAttachments(ctx, tx, own, id, files, p)
+	if err != nil {
+		return err
+	}
+	text := truncateRunes(msg.ReplyText, maxCommentRunes)
+	if text == "" && attached > 0 {
+		var names []string
+		for _, file := range files {
+			names = append(names, file.FileName)
+		}
+		text = truncateRunes(strings.Join(names, ", "), maxCommentRunes)
+	}
+	if text == "" {
+		res.SkippedAttachments += skipped
+		return refuse("rejected_invalid", "The reply has no new text.")
+	}
+	// Like any other change, so that service levels, flows and notifications see
+	// it. What the sender may do was checked above.
+	if err := records.Change(ctx, tx, c, own.Name, id, map[string]any{f.Name: text}, p.Unlimited()); err != nil {
+		return err
+	}
+	return done(ctx, tx, msg, res, "added_comment", own, id, attached, skipped)
 }
 
 func findExistingRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg *Parsed) (string, *tables.Table, error) {
@@ -450,41 +438,35 @@ func findExistingRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, msg *
 		}
 	}
 
-	// 2. In-Reply-To / References header match (newest references first).
-	refIDs := make([]string, 0, len(msg.InReplyTo)+len(msg.References))
-	refIDs = append(refIDs, msg.InReplyTo...)
-	for i := len(msg.References) - 1; i >= 0; i-- {
-		refIDs = append(refIDs, msg.References[i])
+	// 2. In-Reply-To and the newest References.
+	refs := slices.Clone(msg.InReplyTo)
+	for _, ref := range slices.Backward(msg.References) {
+		refs = append(refs, ref)
 	}
-	for _, ref := range refIDs {
-		local, _, _ := strings.Cut(ref, "@")
-		var recordID string
-		var class int
-		err := tx.QueryRow(ctx, `SELECT replace(t.id::text, '-', ''), t.class
-			FROM email_outbox o
-			JOIN records.task t ON t.id = o.record_id
-			WHERE o.message_id = $1 OR o.message_id = $2 OR o.thread_id = $1 OR o.thread_id = $2
-			ORDER BY o.id DESC LIMIT 1`, ref, local).Scan(&recordID, &class)
-		if err == nil {
-			if own := c.OfID(class); own != nil {
-				return recordID, own, nil
-			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", nil, err
+	refs = refs[:min(len(refs), maxReferences)]
+	locals, threads := make([]string, len(refs)), make([]string, len(refs))
+	for i, ref := range refs {
+		locals[i], _, _ = strings.Cut(ref, "@")
+		if id, ok := strings.CutPrefix(locals[i], threadPrefix); ok && records.IsID(id) {
+			threads[i] = id
 		}
-
-		err = tx.QueryRow(ctx, `SELECT replace(t.id::text, '-', ''), t.class
-			FROM email_inbound_log l
-			JOIN records.task t ON t.id = l.record_id
-			WHERE l.message_id = $1 AND l.record_id IS NOT NULL
-			ORDER BY l.id DESC LIMIT 1`, ref).Scan(&recordID, &class)
-		if err == nil {
-			if own := c.OfID(class); own != nil {
-				return recordID, own, nil
-			}
-		} else if !errors.Is(err, pgx.ErrNoRows) {
-			return "", nil, err
+	}
+	var recordID string
+	var class int
+	err := tx.QueryRow(ctx, `SELECT replace(t.id::text, '-', ''), t.class
+		FROM unnest($1::text[], $2::text[], $3::text[]) WITH ORDINALITY AS r(ref, local, thread, n)
+		CROSS JOIN LATERAL (
+			SELECT nullif(r.thread, '')::uuid AS id
+			UNION ALL SELECT record_id FROM email_outbox WHERE message_id = r.local
+			UNION ALL SELECT record_id FROM email_inbound_log WHERE message_id = r.ref AND message_id <> ''
+		) AS found JOIN records.task t ON t.id = found.id
+		ORDER BY r.n LIMIT 1`, refs, locals, threads).Scan(&recordID, &class)
+	if err == nil {
+		if own := c.OfID(class); own != nil {
+			return recordID, own, nil
 		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, err
 	}
 
 	// 3. Subject ticket number match ([INC0000001] or Re: INC0000001).
@@ -515,16 +497,19 @@ func extractTicketNumber(subject string) string {
 	return ""
 }
 
-func saveInboundAttachments(ctx context.Context, tx pgx.Tx, own *tables.Table, recordID string, parts []AttachmentPart, byEmail, uploaderID string) (attached, skipped int, err error) {
+// saveInboundAttachments skips files that aren't safe or for which there is no room,
+// without refusing the text of the message.
+func saveInboundAttachments(ctx context.Context, tx pgx.Tx, own *tables.Table, recordID string, parts []AttachmentPart, p access.Person) (attached, skipped int, err error) {
 	for _, part := range parts {
-		fileName, contentType, digest, verr := journal.ValidateAttachment(part.FileName, part.Data)
-		if verr != nil {
-			// Drop unsafe/invalid attachments (e.g. .exe, .html, .svg, path traversal)
-			// without rejecting the legitimate text of the email.
+		file, err := journal.ValidateAttachment(part.FileName, part.Data)
+		if err == nil {
+			_, err = journal.SaveAttachment(ctx, tx, own, recordID, file, false, p)
+		}
+		var known *httpapi.Error
+		if errors.As(err, &known) {
 			skipped++
 			continue
-		}
-		if _, err := journal.SaveAttachment(ctx, tx, own, recordID, fileName, contentType, digest, part.Data, false, byEmail, uploaderID); err != nil {
+		} else if err != nil {
 			return attached, skipped, err
 		}
 		attached++

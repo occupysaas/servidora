@@ -105,3 +105,11 @@ func TestHeaderInjectionAndSSRFLinkGuards(t *testing.T) {
 		t.Errorf("sent %d messages on rejected inputs, want 0", len(server.Messages()))
 	}
 }
+
+func TestRenderTemplateHasALimit(t *testing.T) {
+	t.Parallel()
+	got := RenderTemplate(strings.Repeat("{comment}", 2000), map[string]string{"comment": strings.Repeat("é", 50_000)})
+	if len(got) > maxRendered+4 || !strings.HasSuffix(got, "é…") {
+		t.Errorf("%d bytes", len(got))
+	}
+}

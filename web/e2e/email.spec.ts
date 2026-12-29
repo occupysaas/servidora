@@ -16,6 +16,7 @@ test('administrators configure email, edit templates, ingest inbound email, and 
   await expect(page.getByRole('heading', { name: 'Email', exact: true })).toBeVisible()
   await page.getByLabel('Enable service-desk email').check()
   await page.getByLabel('Reply-To address').fill('support@example.com')
+  await page.getByLabel('Mail server that checks senders').fill('mx.example.com')
   await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.getByText('Email settings saved.')).toBeVisible()
   await checkPage(page)
@@ -27,6 +28,10 @@ test('administrators configure email, edit templates, ingest inbound email, and 
   await expect(tokenDialog).toBeVisible()
   const token = (await tokenDialog.locator('[data-inbound-token]').textContent())?.trim() ?? ''
   expect(token).toMatch(/^servidora_in_/)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await tokenDialog.getByRole('button', { name: 'Copy token' }).click()
+  await expect(tokenDialog.getByText('Copied.')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token)
   await tokenDialog.getByRole('button', { name: 'Close', exact: true }).last().click()
   await expect(tokenDialog).toBeHidden()
 
@@ -53,7 +58,7 @@ test('administrators configure email, edit templates, ingest inbound email, and 
         Authorization: `Bearer ${token}`,
         'Content-Type': 'message/rfc822',
       },
-      data: `From: Email Caller <${callerEmail}>\r\nMessage-ID: <e2e-create-${tag}@example.com>\r\nSubject: Printer jam ${tag}\r\n\r\nPaper jammed on floor 2.`,
+      data: `Authentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\nFrom: Email Caller <${callerEmail}>\r\nMessage-ID: <e2e-create-${tag}@example.com>\r\nSubject: Printer jam ${tag}\r\n\r\nPaper jammed on floor 2.`,
     })
     expect(createRes.status()).toBe(201)
     const created = (await createRes.json()) as { action: string; recordId: string; number: string }
@@ -65,7 +70,7 @@ test('administrators configure email, edit templates, ingest inbound email, and 
         Authorization: `Bearer ${token}`,
         'Content-Type': 'message/rfc822',
       },
-      data: `From: Email Caller <${callerEmail}>\r\nMessage-ID: <e2e-reply-${tag}@example.com>\r\nSubject: Re: [${created.number}] Printer jam ${tag}\r\n\r\nStill blinking red.\r\n\r\nOn Mon someone wrote:\r\n> Old quote`,
+      data: `Authentication-Results: mx.example.com; dmarc=pass header.from=example.com\r\nFrom: Email Caller <${callerEmail}>\r\nMessage-ID: <e2e-reply-${tag}@example.com>\r\nSubject: Re: [${created.number}] Printer jam ${tag}\r\n\r\nStill blinking red.\r\n\r\nOn Mon someone wrote:\r\n> Old quote`,
     })
     expect(replyRes.status()).toBe(200)
     const replied = (await replyRes.json()) as { action: string; recordId: string }
@@ -78,7 +83,8 @@ test('administrators configure email, edit templates, ingest inbound email, and 
     await checkPage(page)
 
     await page.getByRole('button', { name: 'Outbound', exact: true }).click()
-    await expect(page.getByText(callerEmail).first()).toBeVisible()
+    // This site has no mail server, so nothing waits to be sent.
+    await expect(page.getByText('No email activity')).toBeVisible()
     await checkPage(page)
 
     // 6. Open the created incident and verify the emailed reply appears as a public comment.

@@ -305,7 +305,19 @@ func TestJournalPaginationAndCascade(t *testing.T) {
 	equal(t, "sha256", uploaded.at("sha256"), hex.EncodeToString(sum[:]))
 	equal(t, "contentType", uploaded.at("contentType"), "text/plain")
 
+	// An imported record of another table can have the same ID. Its files stay apart.
+	var foreign string
+	if err := s.db.QueryRow(t.Context(), `INSERT INTO record_attachments (record_id, table_id, file_name, content_type, size_bytes, sha256, created_by)
+		SELECT $1::uuid, id, 'other.txt', 'text/plain', 1, '', 'x' FROM tables WHERE name = 'sys_user_group' RETURNING replace(id::text, '-', '')`, id).Scan(&foreign); err != nil {
+		t.Fatal(err)
+	}
+	s.exec("INSERT INTO record_attachment_data SELECT id, 'x' FROM record_attachments WHERE file_name = 'other.txt'")
+	equal(t, "files of the task", len(ada.want(200, "GET", appPath+"/task/"+id+"/files", "").at("files").([]any)), 1)
+	ada.want(404, "GET", appPath+"/task/"+id+"/files/"+foreign, "")
+	ada.want(404, "DELETE", appPath+"/task/"+id+"/files/"+foreign, "")
+
 	ada.want(204, "DELETE", nowPath+"task/"+id, "")
+	s.exec("DELETE FROM record_attachments WHERE id = '" + foreign + "' AND table_id = (SELECT id FROM tables WHERE name = 'sys_user_group')")
 
 	var jCount, aCount, dCount int
 	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM journal_entries WHERE record_id = $1::uuid", id).Scan(&jCount); err != nil {
@@ -384,4 +396,48 @@ func TestCustomTableJournalRules(t *testing.T) {
 	equal(t, "mei sees 0 fields", len(meiList.at("fields").([]any)), 0)
 	mei.want(403, "GET", appPath+"/job/"+id+"/journal?field=notes", "")
 	mei.want(403, "POST", appPath+"/job/"+id+"/journal", `{"field":"notes","body":"blocked"}`)
+
+	// Mei may change the record, but she isn't staff.
+	file := ada.uploadRaw(201, appPath+"/job/"+id+"/files", "secret.txt", []byte("secret"), map[string]string{"internal": "true"}).at("id").(string)
+	files := mei.want(200, "GET", appPath+"/job/"+id+"/files", "")
+	equal(t, "mei sees no files", len(files.at("files").([]any)), 0)
+	equal(t, "mei may attach", files.at("canUpload"), true)
+	equal(t, "mei may not attach for staff", files.at("canUploadInternal"), false)
+	mei.download(404, appPath+"/job/"+id+"/files/"+file)
+	mei.want(404, "DELETE", appPath+"/job/"+id+"/files/"+file, "")
+	mei.uploadRaw(403, appPath+"/job/"+id+"/files", "x.txt", []byte("x"), map[string]string{"internal": "true"})
+
+	// Once everyone may read the notes, nothing says that they are for staff, and
+	// only administrators see the file.
+	ada.rules("job", `{"action":"read"},{"action":"write"}`)
+	equal(t, "open to all", mei.want(200, "GET", appPath+"/job/"+id+"/journal", "").at("entries", 0, "internal"), false)
+	mei.download(404, appPath+"/job/"+id+"/files/"+file)
+	ada.download(200, appPath+"/job/"+id+"/files/"+file)
+}
+
+// The name of a field doesn't say who reads it. Its rules do.
+func TestWorkNotesForEveryone(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	ada.want(201, "POST", tablesPath, `{"name":"visit","label":"Visit","fields":[{"name":"title","label":"Title","type":"text"},{"name":"work_notes","label":"Notes","type":"journal"}]}`)
+	ada.rules("visit", `{"action":"read"},{"action":"write"}`)
+	id := ada.add("visit", `{"title":"Monday","work_notes":"Everyone reads this"}`)
+	entry := mei.want(200, "GET", appPath+"/visit/"+id+"/journal", "")
+	equal(t, "Mei reads it", entry.at("entries", 0, "body"), "Everyone reads this")
+	equal(t, "internal", entry.at("entries", 0, "internal"), false)
+	equal(t, "field", entry.at("fields", 0, "internal"), false)
+}
+
+// A comment is a change of the record, also for flows.
+func TestCommentsStartFlows(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	flow := ada.flow("Look at it", "incident", "update", "short_description=Slow", `{"id":"u","name":"Urgent","kind":"update_record","field":"urgency","value":"1"}`)
+	id := mei.want(201, "POST", nowPath+"incident", `{"short_description":"Slow"}`).at("result", "sys_id").(string)
+	comment := mei.want(201, "POST", appPath+"/incident/"+id+"/journal", `{"field":"comments","body":"Still slow"}`)
+	equal(t, "body", comment.at("body"), "Still slow")
+	equal(t, "ID", mei.want(200, "GET", appPath+"/incident/"+id+"/journal", "").at("entries", 0, "id"), comment.at("id"))
+	equal(t, "ran", len(ada.runs(flow, "completed")), 1)
 }

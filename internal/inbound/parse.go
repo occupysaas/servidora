@@ -5,7 +5,9 @@ package inbound
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"html"
 	"io"
@@ -18,7 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/occupysaas/servidora/internal/journal"
-	"golang.org/x/text/encoding/charmap"
+	"golang.org/x/text/encoding/htmlindex"
 )
 
 const (
@@ -27,6 +29,7 @@ const (
 	maxMIMEParsing   = 10 // maximum multipart nesting depth
 	maxMIMEParts     = 50
 	maxAttachments   = 10
+	maxMsgIDBytes    = 500
 )
 
 // AttachmentPart is one candidate file extracted from an incoming MIME email
@@ -59,16 +62,7 @@ type Parsed struct {
 var (
 	wordDecoder = mime.WordDecoder{
 		CharsetReader: func(charset string, input io.Reader) (io.Reader, error) {
-			switch strings.ToLower(strings.TrimSpace(charset)) {
-			case "utf-8", "utf8", "us-ascii", "ascii":
-				return input, nil
-			case "iso-8859-1", "latin1", "latin-1":
-				return charmap.ISO8859_1.NewDecoder().Reader(input), nil
-			case "windows-1252", "cp1252":
-				return charmap.Windows1252.NewDecoder().Reader(input), nil
-			default:
-				return input, nil
-			}
+			return decodeCharset(charset, input), nil
 		},
 	}
 	msgIDPattern     = regexp.MustCompile(`<([^<>\s]+)>`)
@@ -76,7 +70,13 @@ var (
 	scriptStyleRe    = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
 	blockBreakRe     = regexp.MustCompile(`(?i)</?(p|div|br|li|tr|h[1-6]|blockquote)[^>]*>`)
 	htmlTagRe        = regexp.MustCompile(`<[^>]+>`)
-	quoteHeaderRe    = regexp.MustCompile(`(?i)^(on .+ wrote:|am .+ schrieb .+:?|le .+ a écrit\s*:?|em .+ escreveu\s*:?|----+ ?original message ?----+|_{5,}|from:\s+.+|sent:\s+.+)`)
+	wroteRe          = regexp.MustCompile(`(?i)^(on .+ wrote\s*:|am .+ schrieb .+:|le .+ a écrit\s*:|em .+ escreveu\s*:|.+ כתב(?:/ה|ה)?\s*:)$`)
+	wroteStartRe     = regexp.MustCompile(`(?i)^(on|am|le|em) .*\d`)
+	originalRe       = regexp.MustCompile(`(?i)^-{4,} ?original message ?-{4,}$`)
+	lineRe           = regexp.MustCompile(`^_{5,}$`)
+	fromLineRe       = regexp.MustCompile(`(?i)^\*?(from|von|de|מאת)\s*:\*?\s*\S`)
+	dateLineRe       = regexp.MustCompile(`(?i)^\*?(sent|date|gesendet|datum|envoyé|enviad[ao]( em)?|data|נשלח)\s*:\*?\s*\S`)
+	aboutLineRe      = regexp.MustCompile(`(?i)^\*?(to|subject|an|betreff|à|objet|para|assunto|אל|נושא)\s*:\*?\s*\S`)
 )
 
 // Parse decodes a raw RFC 5322 email message into normalized fields.
@@ -96,14 +96,13 @@ func Parse(raw []byte) (*Parsed, error) {
 		ReturnPath:  strings.TrimSpace(msg.Header.Get("Return-Path")),
 		ContentType: strings.TrimSpace(msg.Header.Get("Content-Type")),
 	}
-	if fromRaw := strings.TrimSpace(msg.Header.Get("From")); fromRaw != "" {
-		decoded, _ := decodeHeader(fromRaw)
-		if addr, err := netmail.ParseAddress(decoded); err == nil {
-			p.From = strings.ToLower(strings.TrimSpace(addr.Address))
-			p.FromName = strings.TrimSpace(addr.Name)
-		} else if list, err := netmail.ParseAddressList(decoded); err == nil && len(list) > 0 {
+	// One sender only: the check of the domain is about one. Names are decoded
+	// after the address is taken apart, so that they can't become part of it.
+	if from := msg.Header["From"]; len(from) == 1 {
+		addresses := netmail.AddressParser{WordDecoder: &wordDecoder}
+		if list, err := addresses.ParseList(from[0]); err == nil && len(list) == 1 {
 			p.From = strings.ToLower(strings.TrimSpace(list[0].Address))
-			p.FromName = strings.TrimSpace(list[0].Name)
+			p.FromName = sanitizeLine(list[0].Name)
 		}
 	}
 	if toRaw := strings.TrimSpace(msg.Header.Get("To")); toRaw != "" {
@@ -123,7 +122,8 @@ func Parse(raw []byte) (*Parsed, error) {
 
 	var walk func(ct, cte, disp string, r io.Reader, depth int) error
 	walk = func(ct, cte, disp string, r io.Reader, depth int) error {
-		if depth > maxMIMEParsing || seenParts >= maxMIMEParts {
+		if depth > maxMIMEParsing {
+			p.SkippedAttachments++
 			return nil
 		}
 		seenParts++
@@ -144,6 +144,10 @@ func Parse(raw []byte) (*Parsed, error) {
 			}
 			mr := multipart.NewReader(r, boundary)
 			for {
+				if seenParts >= maxMIMEParts {
+					p.SkippedAttachments++
+					return nil
+				}
 				part, err := mr.NextPart()
 				if errors.Is(err, io.EOF) {
 					break
@@ -174,7 +178,7 @@ func Parse(raw []byte) (*Parsed, error) {
 			fileName = strings.TrimSpace(mustDecodeHeader(params["name"]))
 		}
 
-		isAttachment := dispType == "attachment" || (fileName != "" && mediaType != "text/plain" && mediaType != "text/html")
+		isAttachment := dispType == "attachment" || fileName != ""
 		if isAttachment {
 			if fileName == "" {
 				p.SkippedAttachments++
@@ -259,14 +263,11 @@ func decodeTransfer(encoding string, r io.Reader) io.Reader {
 }
 
 func decodeCharset(charset string, r io.Reader) io.Reader {
-	switch strings.ToLower(strings.TrimSpace(charset)) {
-	case "iso-8859-1", "latin1", "latin-1":
-		return charmap.ISO8859_1.NewDecoder().Reader(r)
-	case "windows-1252", "cp1252":
-		return charmap.Windows1252.NewDecoder().Reader(r)
-	default:
+	known, err := htmlindex.Get(strings.TrimSpace(charset))
+	if err != nil {
 		return r
 	}
+	return known.NewDecoder().Reader(r)
 }
 
 func normalizeMsgID(raw string) string {
@@ -275,13 +276,23 @@ func normalizeMsgID(raw string) string {
 		return ""
 	}
 	if m := msgIDPattern.FindStringSubmatch(raw); len(m) == 2 {
-		return strings.ToLower(strings.TrimSpace(m[1]))
+		return shortMsgID(strings.ToLower(strings.TrimSpace(m[1])))
 	}
 	raw = strings.Trim(raw, "<>")
 	if strings.ContainsAny(raw, " \t\r\n") {
 		return ""
 	}
-	return strings.ToLower(raw)
+	return shortMsgID(strings.ToLower(raw))
+}
+
+// shortMsgID keeps an ID that is too long for the index recognizable.
+func shortMsgID(id string) string {
+	id = strings.ToValidUTF8(strings.ReplaceAll(id, "\x00", ""), "")
+	if len(id) <= maxMsgIDBytes {
+		return id
+	}
+	sum := sha256.Sum256([]byte(id))
+	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
 func extractMsgIDs(raw string) []string {
@@ -289,7 +300,7 @@ func extractMsgIDs(raw string) []string {
 	out := make([]string, 0, len(matches))
 	seen := map[string]bool{}
 	for _, m := range matches {
-		id := strings.ToLower(strings.TrimSpace(m[1]))
+		id := shortMsgID(strings.ToLower(strings.TrimSpace(m[1])))
 		if id != "" && !seen[id] {
 			seen[id] = true
 			out = append(out, id)
@@ -354,35 +365,62 @@ func sanitizeText(s string) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// stripQuotedReply removes common email reply quote chains and signature blocks
-// so ticket comments contain only the sender's new message.
+// stripQuotedReply leaves only what the sender wrote: no quoted messages and no
+// signature. If there is nothing else, it returns nothing.
 func stripQuotedReply(body string) string {
-	if body == "" {
+	lines := strings.Split(body, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSpace(lines[i])
+	}
+	// next is the first line with text from i on.
+	next := func(i int) string {
+		for ; i < len(lines); i++ {
+			if lines[i] != "" {
+				return lines[i]
+			}
+		}
 		return ""
 	}
-	lines := strings.Split(body, "\n")
 	kept := make([]string, 0, len(lines))
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "--" || line == "-- " {
-			break
+scan:
+	for i := 0; i < len(lines); i++ {
+		line := lines[i]
+		wrote := wroteRe.MatchString(line)
+		if !wrote && wroteStartRe.MatchString(line) && i+1 < len(lines) && wroteRe.MatchString(line+" "+lines[i+1]) {
+			wrote = true // broken into two lines
+			i++
 		}
-		if quoteHeaderRe.MatchString(trimmed) {
-			break
+		switch {
+		case line == "--", originalRe.MatchString(line), quotedHead(lines[i:]):
+			break scan
+		case lineRe.MatchString(line) && quotedHead(lines[i+1:]):
+			break scan
+		case wrote && !strings.HasPrefix(next(i+1), ">"):
+			break scan
+		case wrote, strings.HasPrefix(line, ">"):
+		case watermarkPattern.MatchString(line) && strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]"):
+		default:
+			kept = append(kept, line)
 		}
-		if strings.HasPrefix(trimmed, ">") {
-			continue
-		}
-		if watermarkPattern.MatchString(trimmed) && strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
-			continue
-		}
-		kept = append(kept, line)
 	}
-	res := strings.TrimSpace(strings.Join(kept, "\n"))
-	if res == "" {
-		return strings.TrimSpace(body)
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+// quotedHead says whether the lines start with the head of a quoted message, as
+// Outlook writes it. A single line like "From: floor 3" isn't one.
+func quotedHead(lines []string) bool {
+	for len(lines) > 0 && lines[0] == "" {
+		lines = lines[1:]
 	}
-	return res
+	if len(lines) == 0 || !fromLineRe.MatchString(lines[0]) {
+		return false
+	}
+	date, about := false, false
+	for _, line := range lines[1:min(len(lines), 6)] {
+		date = date || dateLineRe.MatchString(line)
+		about = about || aboutLineRe.MatchString(line)
+	}
+	return date && about
 }
 
 func truncateRunes(s string, maxRunes int) string {

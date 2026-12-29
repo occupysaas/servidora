@@ -4,6 +4,8 @@ import (
 	"strings"
 )
 
+const maxRendered = 256 << 10
+
 // TemplatePlaceholders lists the supported variable names in customizable
 // notification templates.
 var TemplatePlaceholders = []string{
@@ -23,6 +25,7 @@ var TemplatePlaceholders = []string{
 
 // RenderTemplate substitutes {name} placeholders from values without executing
 // any template code. Unknown placeholders are kept literal.
+// The result has a limit, because a template can name a long text many times.
 func RenderTemplate(tmpl string, values map[string]string) string {
 	if tmpl == "" || len(values) == 0 {
 		return tmpl
@@ -30,6 +33,9 @@ func RenderTemplate(tmpl string, values map[string]string) string {
 	var out strings.Builder
 	end := 0
 	for _, at := range place.FindAllStringIndex(tmpl, -1) {
+		if out.Len() > maxRendered {
+			break
+		}
 		out.WriteString(tmpl[end:at[0]])
 		key := tmpl[at[0]+1 : at[1]-1]
 		if v, ok := values[key]; ok {
@@ -40,6 +46,9 @@ func RenderTemplate(tmpl string, values map[string]string) string {
 		end = at[1]
 	}
 	out.WriteString(tmpl[end:])
+	if out.Len() > maxRendered {
+		return strings.ToValidUTF8(out.String()[:maxRendered], "") + "…"
+	}
 	return out.String()
 }
 

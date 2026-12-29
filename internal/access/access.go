@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/tables"
 )
@@ -25,23 +24,12 @@ type Person struct {
 // System is Servidora itself, which may do everything.
 var System = Person{system: true}
 
-type querier interface {
-	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-}
-
 // Load finds out which roles and groups a person has. A role can come from a group.
-func Load(ctx context.Context, db *pgxpool.Pool, u auth.User) (Person, error) {
-	return loadFrom(ctx, db, u)
-}
-
-// LoadTx is Load inside an existing transaction.
-func LoadTx(ctx context.Context, tx pgx.Tx, u auth.User) (Person, error) {
-	return loadFrom(ctx, tx, u)
-}
-
-func loadFrom(ctx context.Context, q querier, u auth.User) (Person, error) {
+func Load(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, u auth.User) (Person, error) {
 	p := Person{User: u, roles: map[string]bool{}}
-	rows, err := q.Query(ctx, `SELECT replace(group_id::text, '-', ''), false FROM records.sys_user_grmember m
+	rows, err := db.Query(ctx, `SELECT replace(group_id::text, '-', ''), false FROM records.sys_user_grmember m
 			JOIN records.sys_user_group g ON g.id = m.group_id AND g.active WHERE user_id = $1::uuid
 		UNION SELECT replace(role_id::text, '-', ''), true FROM records.sys_user_has_role WHERE user_id = $1::uuid
 		UNION SELECT replace(r.role_id::text, '-', ''), true FROM records.sys_group_has_role r

@@ -35,6 +35,9 @@ type User struct {
 	Email         string `json:"email"`
 	Name          string `json:"name"`
 	Administrator bool   `json:"administrator"`
+	// Staff is true for administrators and accounts with a staff role
+	// (agent, catalog_admin, or change_manager).
+	Staff bool `json:"staff"`
 }
 
 // Service signs people in and checks requests.
@@ -130,11 +133,21 @@ func (s *Service) userByToken(ctx context.Context, email, token string) (User, b
 }
 
 // columns are the columns of users, as u, that one reads.
-const columns = "replace(u.id::text, '-', ''), u.email, u.name, u.administrator"
+const columns = `replace(u.id::text, '-', ''), u.email, u.name, u.administrator, (u.administrator OR EXISTS (
+	SELECT 1 FROM records.sys_user_has_role ur
+	JOIN records.sys_user_role r ON r.id = ur.role_id
+	WHERE ur.user_id = u.id AND r.name IN ('agent', 'catalog_admin', 'change_manager')
+	UNION ALL
+	SELECT 1 FROM records.sys_user_grmember m
+	JOIN records.sys_user_group g ON g.id = m.group_id AND g.active
+	JOIN records.sys_group_has_role gr ON gr.group_id = g.id
+	JOIN records.sys_user_role r ON r.id = gr.role_id
+	WHERE m.user_id = u.id AND r.name IN ('agent', 'catalog_admin', 'change_manager')
+))`
 
 func (s *Service) one(ctx context.Context, sql string, args ...any) (User, bool, error) {
 	var u User
-	err := s.DB.QueryRow(ctx, sql, args...).Scan(&u.ID, &u.Email, &u.Name, &u.Administrator)
+	err := s.DB.QueryRow(ctx, sql, args...).Scan(&u.ID, &u.Email, &u.Name, &u.Administrator, &u.Staff)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, false, nil
 	}

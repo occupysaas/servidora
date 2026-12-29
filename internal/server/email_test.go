@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/occupysaas/servidora/internal/inbound"
@@ -35,7 +37,15 @@ func drainOutbox(t *testing.T, s *site, smtp *mailtest.Server) {
 	}
 }
 
+// postRawEmail sends a message as mx.example.com would, which confirms the domain
+// of the sender.
 func postRawEmail(t *testing.T, c *client, status int, raw string) reply {
+	t.Helper()
+	from := regexp.MustCompile(`(?m)^From: .*?@([^>\s]+)`).FindStringSubmatch(raw)
+	return postUnchecked(t, c, status, "Authentication-Results: mx.example.com; dmarc=pass header.from="+from[1]+"\r\n"+raw)
+}
+
+func postUnchecked(t *testing.T, c *client, status int, raw string) reply {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), "POST", c.site.url+"/api/servidora/1/email/inbound", strings.NewReader(raw))
 	if err != nil {
@@ -99,6 +109,7 @@ func TestEmailSettingsTemplatesTokensAndAdminLog(t *testing.T) {
 		"replyTo": "support@example.com",
 		"unknownSender": "reject",
 		"allowedDomains": ["example.com"],
+		"verifiedBy": "mx.example.com",
 		"notifyOnCreate": true,
 		"notifyOnComment": true,
 		"notifyOnAssign": true,
@@ -171,6 +182,7 @@ func TestEmailInboundCreateReplyThreadingAndWorkNotesIsolation(t *testing.T) {
 		"replyTo": "support@example.com",
 		"unknownSender": "reject",
 		"allowedDomains": [],
+		"verifiedBy": "mx.example.com",
 		"notifyOnCreate": true,
 		"notifyOnComment": true,
 		"notifyOnAssign": true,
@@ -325,6 +337,7 @@ func TestEmailLoopSuppressionUnknownSendersAndAttachments(t *testing.T) {
 		"replyTo": "support@example.com",
 		"unknownSender": "reject",
 		"allowedDomains": [],
+		"verifiedBy": "mx.example.com",
 		"notifyOnCreate": true,
 		"notifyOnComment": true,
 		"notifyOnAssign": true,
@@ -359,6 +372,7 @@ func TestEmailLoopSuppressionUnknownSendersAndAttachments(t *testing.T) {
 	rReject := postRawEmail(t, ada, 200, "From: stranger@outside.example\r\nMessage-ID: <str-1@ex>\r\nSubject: Help\r\n\r\nHi.")
 	equal(t, "unknown rejected", rReject.at("action"), "rejected_unknown_sender")
 
+	equal(t, "incidents after suppressed/rejected", len(ada.want(200, "GET", "/api/now/table/incident", "").at("result").([]any)), 0)
 	drainOutbox(t, s, smtp)
 	equal(t, "zero outbound after suppressed/rejected", len(smtp.Messages()), 0)
 
@@ -368,6 +382,7 @@ func TestEmailLoopSuppressionUnknownSendersAndAttachments(t *testing.T) {
 		"replyTo": "support@example.com",
 		"unknownSender": "create_user",
 		"allowedDomains": ["partner.example"],
+		"verifiedBy": "mx.example.com",
 		"notifyOnCreate": true,
 		"notifyOnComment": true,
 		"notifyOnAssign": true,
@@ -392,6 +407,7 @@ func TestEmailLoopSuppressionUnknownSendersAndAttachments(t *testing.T) {
 		"replyTo": "support@example.com",
 		"unknownSender": "guest_incident",
 		"allowedDomains": [],
+		"verifiedBy": "mx.example.com",
 		"notifyOnCreate": true,
 		"notifyOnComment": true,
 		"notifyOnAssign": true,
@@ -410,7 +426,15 @@ func TestEmailLoopSuppressionUnknownSendersAndAttachments(t *testing.T) {
 	// Guest cannot comment on an existing ticket.
 	rGuestReply := postRawEmail(t, ada, 200, fmt.Sprintf("From: guest@visitor.example\r\nMessage-ID: <guest-2@ex>\r\nSubject: Re: [%s] Guest bug\r\n\r\nReply.", guestIncNum))
 	equal(t, "guest cannot comment on existing ticket", rGuestReply.at("action"), "rejected_access")
-	_ = guestIncID
+	guestInc := ada.want(200, "GET", "/api/now/table/incident/"+guestIncID, "")
+	equal(t, "guest's caller", guestInc.at("result", "caller_id"), "")
+	equal(t, "guest's opener", guestInc.at("result", "opened_by"), "")
+	equal(t, "guest's text", guestInc.at("result", "description"), "From: Guest <guest@visitor.example>\n\nSomething broke.")
+	var toGuest int
+	if err := s.db.QueryRow(t.Context(), "SELECT count(*) FROM email_outbox WHERE record_id = $1::uuid", guestIncID).Scan(&toGuest); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "nothing is sent to a guest", toGuest, 0)
 
 	// Safe vs unsafe attachment filtering reusing S5's validator.
 	pngBytes := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0x0d, 'I', 'H', 'D', 'R'}
@@ -476,4 +500,109 @@ func TestEmailLoopSuppressionUnknownSendersAndAttachments(t *testing.T) {
 	if strings.Contains(string(rawFiles), "phish.html") || strings.Contains(string(rawFiles), "malware.bin") || strings.Contains(string(rawFiles), "passwd") {
 		t.Fatalf("unsafe attachment leaked into record_attachments: %s", rawFiles)
 	}
+}
+
+const emailOn = `{"enabled":true,"replyTo":"support@example.com","unknownSender":"create_user","allowedDomains":[],"verifiedBy":"mx.example.com",
+	"notifyOnCreate":true,"notifyOnComment":true,"notifyOnAssign":true,"notifyOnResolve":true}`
+
+// Anyone can write any address as the sender.
+func TestEmailNeedsAVerifiedSender(t *testing.T) {
+	t.Parallel()
+	s := newSiteWith(t, Config{URL: "https://servidora.example.com"})
+	ada := s.signIn("ada@example.com")
+	settings := "/api/servidora/1/email/settings"
+	ada.want(400, "PUT", settings, `{"unknownSender":"reject"}`)
+	equal(t, "still off", ada.want(200, "GET", settings, "").at("settings", "enabled"), false)
+	ada.want(200, "PUT", settings, strings.Replace(emailOn, "mx.example.com", "", 1))
+	message := "From: ada@example.com\r\nMessage-ID: <1@example.com>\r\nSubject: Hello\r\n\r\nHello"
+	equal(t, "without a server", postRawEmail(t, ada, 200, message).at("action"), "rejected_unverified")
+	ada.want(200, "PUT", settings, emailOn)
+	equal(t, "forged", postUnchecked(t, ada, 200, message).at("action"), "rejected_unverified")
+	equal(t, "forged header", postUnchecked(t, ada, 200, "Authentication-Results: mx.evil.example; dmarc=pass header.from=example.com\r\n"+message).at("action"), "rejected_unverified")
+	// The forged ones don't keep out the real one with the same ID.
+	equal(t, "real", postRawEmail(t, ada, 201, message).at("action"), "created_incident")
+}
+
+// What a message says depends on what its recipient may read when it is sent.
+func TestEmailFollowsTheRules(t *testing.T) {
+	t.Parallel()
+	smtp := mailtest.New(t)
+	s := newSiteWith(t, Config{URL: "https://servidora.example.com", Email: true, SMTPFrom: "servidora@example.com", SMTPServer: smtp.Addr})
+	ada := s.signIn("ada@example.com")
+	ada.want(200, "PUT", "/api/servidora/1/email/settings", emailOn)
+	bob, group := s.addUser("bob@example.com", "Bob", false), ""
+	group = ada.want(201, "POST", "/api/now/table/sys_user_group", `{"name":"Network"}`).at("result", "sys_id").(string)
+	ada.want(201, "POST", "/api/now/table/sys_user_grmember", fmt.Sprintf(`{"group":%q,"user":%q}`, group, bob))
+	sent := func() int { drainOutbox(t, s, smtp); return len(smtp.Messages()) }
+	state := func(event string) (status string) {
+		t.Helper()
+		if err := s.db.QueryRow(t.Context(), "SELECT status FROM email_outbox WHERE event = $1 ORDER BY id DESC LIMIT 1", event).Scan(&status); err != nil {
+			t.Fatal(event, err)
+		}
+		return status
+	}
+
+	// Bob is in the group, but can't read incidents of others.
+	id := ada.want(201, "POST", "/api/now/table/incident", fmt.Sprintf(`{"short_description":"Secret","caller_id":%q,"assignment_group":%q}`, s.mei, group)).at("result", "sys_id").(string)
+	equal(t, "sent to the caller only", sent(), 1)
+	equal(t, "to", smtp.Messages()[0].To, "mei@example.com")
+	equal(t, "to who can't read it", state("incident_assigned"), "suppressed")
+
+	// Someone loses the account while a message waits.
+	comment := func(text string) {
+		t.Helper()
+		ada.want(201, "POST", "/api/servidora/1/records/incident/"+id+"/journal", fmt.Sprintf(`{"field":"comments","body":%q}`, text))
+	}
+	comment("While it waits")
+	s.exec("UPDATE users SET active = false WHERE id = $1::uuid", s.mei)
+	equal(t, "after the account ended", sent(), 1)
+	equal(t, "comment", state("incident_commented"), "suppressed")
+	s.exec("UPDATE users SET active = true WHERE id = $1::uuid", s.mei)
+	ada.want(200, "PUT", "/api/servidora/1/email/templates/incident_commented", `{"name":"Comment","enabled":true,"subject":"News about {number}","body":"{actor} wrote."}`)
+	comment("Now")
+	equal(t, "to an active account", sent(), 2)
+	if subject := smtp.Messages()[1].Data; !strings.Contains(string(subject), "Subject: News about INC") {
+		t.Errorf("the message doesn't follow its template: %s", subject)
+	}
+
+	// Turned off while it waits.
+	comment("Turned off")
+	ada.want(200, "PUT", "/api/servidora/1/email/settings", strings.Replace(emailOn, `"notifyOnComment":true`, `"notifyOnComment":false`, 1))
+	equal(t, "after it was turned off", sent(), 2)
+}
+
+// Replies that have nothing new, many references, and a reply with only a file.
+func TestEmailReplies(t *testing.T) {
+	t.Parallel()
+	s := newSiteWith(t, Config{URL: "https://servidora.example.com"})
+	ada, mei := s.signIn("ada@example.com"), s.signIn("mei@example.com")
+	ada.want(200, "PUT", "/api/servidora/1/email/settings", emailOn)
+	made := postRawEmail(t, ada, 201, "From: mei@example.com\r\nMessage-ID: <first@example.com>\r\nSubject: Printer\r\n\r\nNo paper")
+	id := made.at("recordId").(string)
+	again := postRawEmail(t, ada, 200, "From: mei@example.com\r\nMessage-ID: <second@example.com>\r\nIn-Reply-To: <first@example.com>\r\nSubject: Re\r\n\r\nOn Monday Ada wrote:\r\n> Old text")
+	equal(t, "only a quote", again.at("action"), "rejected_invalid")
+	var refs strings.Builder
+	for i := range 3000 {
+		fmt.Fprintf(&refs, " <%d@example.com>\r\n", i)
+	}
+	many := postRawEmail(t, ada, 200, "From: mei@example.com\r\nMessage-ID: <third@example.com>\r\nReferences:"+refs.String()+" <first@example.com>\r\nSubject: Re\r\n\r\nStill none")
+	equal(t, "the newest reference", many.at("recordId"), id)
+	file := postRawEmail(t, ada, 200, "From: mei@example.com\r\nMessage-ID: <fourth@example.com>\r\nIn-Reply-To: <first@example.com>\r\nSubject: Re\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"+
+		"--b\r\nContent-Type: text/plain; name=photo.txt\r\n\r\nA photo\r\n--b--\r\n")
+	equal(t, "only a file", file.at("attachments"), float64(1))
+	seen, _ := json.Marshal(mei.want(200, "GET", "/api/servidora/1/records/incident/"+id+"/journal", "").body)
+	for text, want := range map[string]bool{"Old text": false, "Still none": true, "photo.txt": true} {
+		if strings.Contains(string(seen), text) != want {
+			t.Errorf("%q in the comments: %t", text, !want)
+		}
+	}
+
+	// Two first messages of one new person at the same time.
+	var both sync.WaitGroup
+	for i := range 4 {
+		both.Go(func() {
+			postRawEmail(t, ada, 201, fmt.Sprintf("From: new@example.com\r\nMessage-ID: <new-%d@example.com>\r\nSubject: Hi\r\n\r\nHi", i))
+		})
+	}
+	both.Wait()
 }

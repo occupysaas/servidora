@@ -7,6 +7,9 @@ CREATE TABLE email_settings (
     reply_to           text NOT NULL DEFAULT '',
     unknown_sender     text NOT NULL DEFAULT 'reject' CHECK (unknown_sender IN ('reject', 'create_user', 'guest_incident')),
     allowed_domains    text[] NOT NULL DEFAULT '{}',
+    -- The mail server whose Authentication-Results header says whether a sender is
+    -- who the message says. Without it, no message is accepted.
+    verified_by        text NOT NULL DEFAULT '',
     notify_on_create   boolean NOT NULL DEFAULT true,
     notify_on_comment  boolean NOT NULL DEFAULT true,
     notify_on_assign   boolean NOT NULL DEFAULT true,
@@ -52,25 +55,20 @@ CREATE TABLE email_watermarks (
     table_id   integer NOT NULL REFERENCES tables,
     created_at timestamptz NOT NULL DEFAULT date_trunc('second', now())
 );
-CREATE INDEX email_watermarks_record ON email_watermarks (record_id);
 
--- Transactional outbound notification queue and delivery log.
+-- Outbound notification queue and delivery log. The text is written when a
+-- message is sent, from what the recipient may read then.
 CREATE TABLE email_outbox (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     record_id   uuid,
     table_name  text NOT NULL DEFAULT '',
     event       text NOT NULL,
+    recipient_id uuid NOT NULL REFERENCES users ON DELETE CASCADE,
     recipient   text NOT NULL,
-    language    text NOT NULL DEFAULT 'en',
-    subject     text NOT NULL,
-    body_text   text NOT NULL,
-    quote       text NOT NULL DEFAULT '',
-    title       text NOT NULL DEFAULT '',
-    link        text NOT NULL DEFAULT '',
-    watermark   text NOT NULL DEFAULT '',
+    actor       text NOT NULL DEFAULT '',
+    entry_id    bigint, -- the comment
+    subject     text NOT NULL DEFAULT '',
     message_id  text NOT NULL,
-    thread_id   text NOT NULL DEFAULT '',
-    reply_to    text NOT NULL DEFAULT '',
     status      text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'sent', 'failed', 'suppressed')),
     last_error  text NOT NULL DEFAULT '',
     tries       integer NOT NULL DEFAULT 0,
@@ -81,7 +79,8 @@ CREATE TABLE email_outbox (
 CREATE INDEX email_outbox_next ON email_outbox (next_at, id) WHERE status = 'queued';
 CREATE INDEX email_outbox_record ON email_outbox (record_id, id DESC) WHERE record_id IS NOT NULL;
 CREATE INDEX email_outbox_message_id ON email_outbox (message_id);
-CREATE INDEX email_outbox_thread_id ON email_outbox (thread_id) WHERE thread_id <> '';
+CREATE INDEX email_outbox_recipient ON email_outbox (recipient_id);
+CREATE UNIQUE INDEX email_outbox_entry ON email_outbox (entry_id, recipient_id) WHERE entry_id IS NOT NULL;
 
 -- Audit log and Message-ID deduplication for inbound email.
 CREATE TABLE email_inbound_log (
@@ -97,6 +96,7 @@ CREATE TABLE email_inbound_log (
         'ignored_loop',
         'ignored_duplicate',
         'ignored_disabled',
+        'rejected_unverified',
         'rejected_unknown_sender',
         'rejected_inactive_sender',
         'rejected_access',

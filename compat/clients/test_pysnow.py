@@ -81,3 +81,45 @@ def test_pysnow_enforces_access_rules_for_non_admin():
     finally:
         admin_devs.delete(query={"sys_id": active_id})
         admin_devs.delete(query={"sys_id": retired_id})
+
+
+def test_pysnow_stats_import_and_attachments(tmp_path):
+    admin = _client("ADMIN_EMAIL", "ADMIN_TOKEN")
+    user = _client("USER_EMAIL", "USER_TOKEN")
+
+    # 1. Import Set API via pysnow resource
+    imp = admin.resource(api_path="/import/x_device")
+    row = imp.create(payload={"tag": "PYSNOW-IMP-01", "retired": False}).one()
+    assert row["status"] == "inserted"
+    dev_id = row["sys_id"]
+
+    try:
+        # 2. Aggregate API (/api/now/stats/x_device) via pysnow resource
+        stats = admin.resource(api_path="/stats/x_device")
+        stats.parameters.add_custom({"sysparm_count": "true"})
+        res = stats.get(query={"tag": "PYSNOW-IMP-01"}).one()
+        assert res["stats"]["count"] == "1"
+
+        # 3. Attachment API via pysnow Attachment helper
+        sample = tmp_path / "notes.txt"
+        sample.write_text("pysnow attachment body")
+        devs = admin.resource(api_path="/table/x_device")
+        uploaded = devs.attachments.upload(sys_id=dev_id, file_path=str(sample))
+        att_id = uploaded["sys_id"]
+        assert uploaded["file_name"] == "notes.txt"
+
+        listed = devs.attachments.get(sys_id=dev_id)
+        assert [a["sys_id"] for a in listed] == [att_id]
+
+        # Non-admin cannot import into x_device (403)
+        user_imp = user.resource(api_path="/import/x_device")
+        with pytest.raises((ResponseError, HTTPError)) as exc_info:
+            user_imp.create(payload={"tag": "PYSNOW-IMP-DENY", "retired": False}).one()
+        if isinstance(exc_info.value, HTTPError):
+            assert exc_info.value.response.status_code == 403
+        assert list(devs.get(query={"tag": "PYSNOW-IMP-DENY"}).all()) == []
+
+        devs.attachments.delete(sys_id=att_id)
+        assert list(devs.attachments.get(sys_id=dev_id)) == []
+    finally:
+        admin.resource(api_path="/table/x_device").delete(query={"sys_id": dev_id})

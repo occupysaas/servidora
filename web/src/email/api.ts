@@ -7,6 +7,8 @@ export interface EmailSettings {
   replyTo: string
   unknownSender: UnknownSenderPolicy
   allowedDomains: string[]
+  /** The mail server that checks senders. */
+  verifiedBy: string
   notifyOnCreate: boolean
   notifyOnComment: boolean
   notifyOnAssign: boolean

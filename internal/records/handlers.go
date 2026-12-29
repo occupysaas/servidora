@@ -26,6 +26,8 @@ const (
 	// apiPath is where programs written for ServiceNow look.
 	apiPath   = "/api/now"
 	tablePath = apiPath + "/table/"
+	// TablePath is the prefix for Table API record links.
+	TablePath = tablePath
 )
 
 // Service answers requests for records.
@@ -35,13 +37,12 @@ type Service struct {
 	// Changed goes on after someone changed fields of a record or made a new one,
 	// in the same transaction. The key is the topmost table.
 	Changed map[string]func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, id string, fields []string, isNew bool, p access.Person) error
-	// OnJournal runs in the same transaction when journal entries are written
-	// through the Table API or Save.
-	OnJournal func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, own *tables.Table, id, field, body string, p access.Person) error
 }
 
 // Routes adds the operations. They also work with a version in the path.
-func (s *Service) Routes(site *http.ServeMux) {
+// Additional /api/now handlers may be registered via extra so they share the
+// same /v1 and /v2 version prefix handling and X-HTTP-Method-Override rules.
+func (s *Service) Routes(site *http.ServeMux, extra ...func(*http.ServeMux)) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+tablePath+"{table}", s.handle(s.list))
 	mux.HandleFunc("POST "+tablePath+"{table}", s.handle(s.create))
@@ -54,6 +55,11 @@ func (s *Service) Routes(site *http.ServeMux) {
 	})
 	mux.HandleFunc(tablePath+"{table}", wrongMethod)
 	mux.HandleFunc(tablePath+"{table}/{id}", wrongMethod)
+	for _, register := range extra {
+		if register != nil {
+			register(mux)
+		}
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, httpapi.Fail(http.StatusNotFound, "There is nothing at this address."))
 	})
@@ -112,6 +118,19 @@ func (s *Service) handle(h func(http.ResponseWriter, *http.Request, access.Perso
 			refuse(w, r, err)
 		}
 	}
+}
+
+// RequestedPath returns the original URL path before /v1 or /v2 normalization.
+func RequestedPath(r *http.Request) string {
+	if a, ok := r.Context().Value(askedKey{}).(asked); ok && a.path != "" {
+		return a.path
+	}
+	return r.URL.Path
+}
+
+// Refuse answers with an error in the form that ServiceNow-compatible programs expect.
+func Refuse(w http.ResponseWriter, r *http.Request, err error) {
+	refuse(w, r, err)
 }
 
 // refuse answers with an error in the form that programs expect.
@@ -488,6 +507,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, p access.Person
 	}
 	if t.Chain()[0].Name == "sysapproval_approver" {
 		return httpapi.Fail(http.StatusConflict, "Approvals can't be deleted. They go with what they are for.")
+	}
+	if t.Chain()[0].Name == "task_sla" {
+		return httpapi.Fail(http.StatusConflict, "Service level targets can't be deleted. They go with their task.")
 	}
 	if err := writing(r.Context(), s.Tables.DB, func(tx pgx.Tx) error { return remove(r.Context(), tx, c, t, id, p) }); err != nil {
 		return err

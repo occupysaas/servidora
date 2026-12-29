@@ -14,7 +14,13 @@ loops and internal `work_notes` never leave Servidora over email.
 ### 1. Sender matching and unknown senders
 
 Inbound emails identify the sender from the parsed `From` header (lowercased,
-matching `users.email`).
+matching `users.email`). Anyone can write any address there, so it counts only if
+the mail server named in the settings (`verified_by`) confirms its domain in the
+topmost `Authentication-Results` header with its name: `dmarc=pass` for that
+domain, or `dkim=pass` with a signature of exactly that domain if there is no
+DMARC result. That server must remove such headers that come from outside (RFC
+8601, section 5). Everything else is refused as `rejected_unverified`, also if no
+server is named.
 
 - **Active user match:** When `lower(users.email) = lower(from)` and
   `users.active = true`, the email acts as that person under Servidora's normal
@@ -102,9 +108,12 @@ message body.
 
 Notifications use a transactional PostgreSQL outbox (`email_outbox`) drained by
 a background worker (`inbound.Deliver`) using `FOR UPDATE SKIP LOCKED` with
-exponential backoff, mirroring Q3's `approvals.Deliver`:
+exponential backoff, mirroring Q3's `approvals.Deliver`. The queue holds only who
+hears about which change. The text is written when a message is sent, from what
+the recipient may read then, and nothing is sent if the account ended, the
+record can't be read any more or the notification was turned off:
 
-- Five built-in templates seeded in `0019_email.sql` and editable by
+- Five built-in templates seeded in `0026_email.sql` and editable by
   administrators: `incident_created`, `incident_commented`,
   `incident_assigned`, `incident_resolved`, and `task_commented`.
 - Safe `{placeholder}` substitution (`{number}`, `{short_description}`,

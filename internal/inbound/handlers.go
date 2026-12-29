@@ -60,8 +60,51 @@ func (s *Service) getSettings(w http.ResponseWriter, r *http.Request, _ auth.Use
 	return nil
 }
 
+// settingsUpdate has all settings. One that is missing isn't the same as false.
+type settingsUpdate struct {
+	Enabled         *bool     `json:"enabled"`
+	ReplyTo         *string   `json:"replyTo"`
+	UnknownSender   *string   `json:"unknownSender"`
+	AllowedDomains  *[]string `json:"allowedDomains"`
+	VerifiedBy      *string   `json:"verifiedBy"`
+	NotifyOnCreate  *bool     `json:"notifyOnCreate"`
+	NotifyOnComment *bool     `json:"notifyOnComment"`
+	NotifyOnAssign  *bool     `json:"notifyOnAssign"`
+	NotifyOnResolve *bool     `json:"notifyOnResolve"`
+}
+
+func (u settingsUpdate) settings() (Settings, error) {
+	var cfg Settings
+	wrong := map[string]string{}
+	take(wrong, "enabled", u.Enabled, &cfg.Enabled)
+	take(wrong, "replyTo", u.ReplyTo, &cfg.ReplyTo)
+	take(wrong, "unknownSender", u.UnknownSender, &cfg.UnknownSender)
+	take(wrong, "allowedDomains", u.AllowedDomains, &cfg.AllowedDomains)
+	take(wrong, "verifiedBy", u.VerifiedBy, &cfg.VerifiedBy)
+	take(wrong, "notifyOnCreate", u.NotifyOnCreate, &cfg.NotifyOnCreate)
+	take(wrong, "notifyOnComment", u.NotifyOnComment, &cfg.NotifyOnComment)
+	take(wrong, "notifyOnAssign", u.NotifyOnAssign, &cfg.NotifyOnAssign)
+	take(wrong, "notifyOnResolve", u.NotifyOnResolve, &cfg.NotifyOnResolve)
+	if len(wrong) > 0 {
+		return cfg, httpapi.Invalid(wrong)
+	}
+	return cfg, nil
+}
+
+func take[T any](wrong map[string]string, name string, from, to *T) {
+	if from == nil {
+		wrong[name] = "Send all settings."
+		return
+	}
+	*to = *from
+}
+
 func validateSettings(cfg *Settings) error {
 	wrong := map[string]string{}
+	cfg.VerifiedBy = strings.ToLower(strings.TrimSpace(cfg.VerifiedBy))
+	if cfg.VerifiedBy != "" && (len(cfg.VerifiedBy) > 253 || !domainRe.MatchString(cfg.VerifiedBy)) {
+		wrong["verifiedBy"] = "Enter the name of a server like mx.example.com."
+	}
 	cfg.ReplyTo = strings.TrimSpace(cfg.ReplyTo)
 	if cfg.ReplyTo != "" {
 		if strings.ContainsAny(cfg.ReplyTo, "\r\n\x00") {
@@ -105,7 +148,11 @@ func validateSettings(cfg *Settings) error {
 }
 
 func (s *Service) putSettings(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	req, err := httpapi.Read[Settings](w, r)
+	sent, err := httpapi.Read[settingsUpdate](w, r)
+	if err != nil {
+		return err
+	}
+	req, err := sent.settings()
 	if err != nil {
 		return err
 	}
@@ -114,6 +161,10 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request, u auth.Use
 	}
 	var hasToken bool
 	err = pgx.BeginFunc(r.Context(), s.DB, func(tx pgx.Tx) error {
+		// One after another, so that the log knows what each replaced.
+		if _, err := tx.Exec(r.Context(), "SELECT FROM email_settings WHERE id = 1 FOR UPDATE"); err != nil {
+			return err
+		}
 		oldCfg, err := loadSettingsTx(r.Context(), tx)
 		if err != nil {
 			return err
@@ -121,12 +172,12 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request, u auth.Use
 		if err := tx.QueryRow(r.Context(), `UPDATE email_settings SET
 			enabled = $1, reply_to = $2, unknown_sender = $3, allowed_domains = $4,
 			notify_on_create = $5, notify_on_comment = $6, notify_on_assign = $7, notify_on_resolve = $8,
-			updated_at = date_trunc('second', now()), updated_by = $9
+			updated_at = date_trunc('second', now()), updated_by = $9, verified_by = $10
 			WHERE id = 1
 			RETURNING inbound_token_hash IS NOT NULL`,
 			req.Enabled, req.ReplyTo, req.UnknownSender, req.AllowedDomains,
 			req.NotifyOnCreate, req.NotifyOnComment, req.NotifyOnAssign, req.NotifyOnResolve,
-			u.Email,
+			u.Email, req.VerifiedBy,
 		).Scan(&hasToken); err != nil {
 			return err
 		}
