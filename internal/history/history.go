@@ -20,6 +20,7 @@ import (
 const (
 	TableCreated  = "table_created"
 	TableChanged  = "table_changed"
+	FormChanged   = "form_changed"
 	FieldAdded    = "field_added"
 	FieldChanged  = "field_changed"
 	RulesChanged  = "rules_changed"

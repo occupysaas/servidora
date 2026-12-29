@@ -17,7 +17,8 @@ func (s *Service) Routes(mux *http.ServeMux, a *auth.Service) {
 	mux.HandleFunc("GET "+auth.Path+"/tables", a.RequireAdministrator(s.list))
 	mux.HandleFunc("POST "+auth.Path+"/tables", a.RequireAdministrator(s.create))
 	mux.HandleFunc("GET "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.get))
-	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.relabel))
+	mux.HandleFunc("PATCH "+auth.Path+"/tables/{table}", a.RequireAdministrator(s.changeTable))
+	mux.HandleFunc("PUT "+auth.Path+"/tables/{table}/form", a.RequireAdministrator(s.setForm))
 	mux.HandleFunc("GET "+auth.Path+"/tables/{table}/rules", a.RequireAdministrator(s.rules))
 	mux.HandleFunc("PUT "+auth.Path+"/tables/{table}/rules", a.RequireAdministrator(s.setRules))
 	mux.HandleFunc("POST "+auth.Path+"/tables/{table}/fields", a.RequireAdministrator(s.addField))
@@ -28,6 +29,7 @@ type summary struct {
 	Name    string `json:"name"`
 	Label   string `json:"label"`
 	Extends string `json:"extends,omitempty"`
+	Hidden  bool   `json:"hidden,omitempty"`
 	Fields  int    `json:"fields"`
 }
 
@@ -66,7 +68,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) erro
 			continue
 		}
 		if total >= offset && len(found) < limit {
-			found = append(found, summary{t.Name, t.Label, t.Extends, len(t.Fields)})
+			found = append(found, summary{t.Name, t.Label, t.Extends, t.Hidden, len(t.Fields)})
 		}
 		total++
 	}
@@ -95,12 +97,23 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, u auth.User) er
 	return answer(w, http.StatusCreated)(s.Create(r.Context(), u.Email, in))
 }
 
-func (s *Service) relabel(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	in, err := httpapi.Read[struct{ Label string }](w, r)
+func (s *Service) changeTable(w http.ResponseWriter, r *http.Request, u auth.User) error {
+	in, err := httpapi.Read[TableChange](w, r)
 	if err != nil {
 		return err
 	}
-	return answer(w, http.StatusOK)(s.Relabel(r.Context(), u.Email, r.PathValue("table"), in.Label))
+	return answer(w, http.StatusOK)(s.ChangeTable(r.Context(), u.Email, r.PathValue("table"), in))
+}
+
+func (s *Service) setForm(w http.ResponseWriter, r *http.Request, u auth.User) error {
+	in, err := httpapi.Read[Form](w, r)
+	if err != nil {
+		return err
+	}
+	if in.Sections == nil {
+		return httpapi.Invalid(map[string]string{"sections": "Send all sections of the form, or an empty list."})
+	}
+	return answer(w, http.StatusOK)(s.SetForm(r.Context(), u.Email, r.PathValue("table"), in))
 }
 
 func (s *Service) addField(w http.ResponseWriter, r *http.Request, u auth.User) error {
@@ -121,6 +134,12 @@ func (s *Service) changeField(w http.ResponseWriter, r *http.Request, u auth.Use
 
 type ruleList struct {
 	Rules []Rule `json:"rules"`
+}
+
+type newRules struct {
+	ruleList
+	// Was are the rules that someone saw before they changed them.
+	Was *[]Rule `json:"was"`
 }
 
 func sendRules(w http.ResponseWriter, t *Table) {
@@ -145,14 +164,14 @@ func (s *Service) rules(w http.ResponseWriter, r *http.Request, _ auth.User) err
 }
 
 func (s *Service) setRules(w http.ResponseWriter, r *http.Request, u auth.User) error {
-	in, err := httpapi.Read[ruleList](w, r)
+	in, err := httpapi.Read[newRules](w, r)
 	if err != nil {
 		return err
 	}
 	if in.Rules == nil {
 		return httpapi.Invalid(map[string]string{"rules": "Send all rules of the table, or an empty list."})
 	}
-	t, err := s.SetRules(r.Context(), u.Email, r.PathValue("table"), in.Rules)
+	t, err := s.SetRules(r.Context(), u.Email, r.PathValue("table"), in.Rules, in.Was)
 	if err != nil {
 		return err
 	}

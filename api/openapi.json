@@ -703,7 +703,7 @@
       },
       "patch": {
         "operationId": "changeTable",
-        "summary": "Change a table's label",
+        "summary": "Change a table's label, or hide it",
         "parameters": [
           {
             "name": "table",
@@ -2058,7 +2058,27 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Rules"
+                "type": "object",
+                "required": [
+                  "rules"
+                ],
+                "properties": {
+                  "rules": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "$ref": "#/components/schemas/Rule"
+                    }
+                  },
+                  "was": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "$ref": "#/components/schemas/Rule"
+                    },
+                    "description": "The rules that the person saw. If the table has others by now, the answer is 409."
+                  }
+                }
               }
             }
           }
@@ -2115,7 +2135,7 @@
             }
           },
           "409": {
-            "description": "The table is busy.",
+            "description": "Someone else changed the rules, or the table is busy.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2863,6 +2883,104 @@
           }
         }
       }
+    },
+    "/api/servidora/1/tables/{table}/form": {
+      "put": {
+        "operationId": "setForm",
+        "summary": "Arrange the form of a table",
+        "parameters": [
+          {
+            "name": "table",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableForm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The table.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Table"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Nobody is signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only administrators can do this.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "There is no such table or field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The table is busy, or there would be too many.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many attempts. Retry-After says how many seconds to wait.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3173,6 +3291,12 @@
             "type": "string",
             "readOnly": true,
             "description": "The value of a new record that comes without one. Only fields that Servidora brings along have it. \"now\" is the current time, and \"me\" is who creates the record."
+          },
+          "hidden": {
+            "type": "boolean",
+            "default": false,
+            "description": "The pages leave it out. Its records and values stay, and programs still reach them.",
+            "readOnly": true
           }
         }
       },
@@ -3202,6 +3326,10 @@
               "$ref": "#/components/schemas/Choice"
             },
             "description": "All of them. A choice can become inactive but can't be left out."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "A field that needs a value can't be hidden."
           }
         }
       },
@@ -3275,19 +3403,27 @@
             "type": "string",
             "pattern": "^[A-Z]{1,10}$",
             "description": "What the numbers of new records start with. The table needs a text field called number. Without a prefix, a table uses that of the table it extends."
+          },
+          "hidden": {
+            "type": "boolean",
+            "default": false,
+            "description": "The pages leave it out. Its records and values stay, and programs still reach them."
+          },
+          "form": {
+            "$ref": "#/components/schemas/TableForm"
           }
         }
       },
       "TableChange": {
         "type": "object",
-        "required": [
-          "label"
-        ],
         "properties": {
           "label": {
             "type": "string",
             "minLength": 1,
             "maxLength": 100
+          },
+          "hidden": {
+            "type": "boolean"
           }
         }
       },
@@ -3319,6 +3455,9 @@
                 },
                 "extends": {
                   "type": "string"
+                },
+                "hidden": {
+                  "type": "boolean"
                 }
               }
             }
@@ -3456,6 +3595,10 @@
             "type": "string",
             "maxLength": 2000,
             "description": "An encoded query that a record must fit. Not for fields."
+          },
+          "roleId": {
+            "type": "string",
+            "description": "The ID of the role. If both are sent, it counts, so that a role with another name by now is still the right one."
           }
         }
       },
@@ -3566,7 +3709,9 @@
           "fields",
           "related",
           "lists",
-          "numbers"
+          "numbers",
+          "sections",
+          "hidden"
         ],
         "properties": {
           "name": {
@@ -3626,6 +3771,20 @@
           "numbers": {
             "type": "boolean",
             "description": "Whether new records get a number by themselves."
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FormSection"
+            },
+            "description": "The parts of the form. Fields that aren't in any are only for lists and filters."
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields that an administrator has hidden. Lists leave them out."
           }
         }
       },
@@ -3786,6 +3945,7 @@
             "enum": [
               "table_created",
               "table_changed",
+              "form_changed",
               "field_added",
               "field_changed",
               "rules_changed",
@@ -3803,6 +3963,49 @@
           "detail": {
             "type": "object",
             "description": "What was changed, depending on the action."
+          }
+        }
+      },
+      "FormSection": {
+        "type": "object",
+        "required": [
+          "label",
+          "fields"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "Can be empty."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TableForm": {
+        "type": "object",
+        "required": [
+          "sections"
+        ],
+        "properties": {
+          "sections": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/FormSection"
+            },
+            "description": "Without any, the table goes back to the form of the table that it extends, or to all fields one after another."
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Fields that the form leaves out. Ones that need a value are shown anyway. Fields that are in no list come at the end."
           }
         }
       }

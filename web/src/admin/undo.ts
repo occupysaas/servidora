@@ -1,0 +1,40 @@
+import type { Reply } from '../api/client'
+import { changeField, changeTable, getTable, setForm, setRules, type Arrangement, type Own, type Rule } from './api'
+
+export interface Entry {
+  id: number
+  at: string
+  by: string
+  action: 'table_created' | 'table_changed' | 'form_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'record_created' | 'record_changed' | 'record_deleted'
+  table: string
+  record?: string
+  detail: Record<string, unknown>
+}
+
+/** Changes of records are in the records themselves. A deleted one is gone. */
+export const canUndo = (e: Entry) => !e.action.startsWith('record_')
+
+/** Puts back what an entry of the log changed. Something new is hidden,
+ * because tables and fields are never deleted. */
+export async function undo(e: Entry): Promise<Reply<unknown>> {
+  switch (e.action) {
+    case 'table_created': return changeTable(e.table, { hidden: true })
+    case 'table_changed': return changeTable(e.table, e.detail.old as { label?: string; hidden?: boolean })
+    case 'form_changed': return setForm(e.table, (e.detail.old as Arrangement | null) ?? { sections: [], hidden: [] })
+    case 'rules_changed': return setRules(e.table, e.detail.old as Rule[])
+    case 'field_added': return changeField(e.table, e.detail.field as string, { hidden: true, mandatory: false })
+    case 'field_changed': {
+      const old = e.detail.old as Own
+      const now = await getTable(e.table)
+      const field = now.data?.fields.find((f) => f.name === e.detail.field)
+      if (!field) return now
+      // Text never gets shorter and choices never go away. Later ones become inactive.
+      const before = new Set(old.choices?.map((c) => c.value))
+      const later = (field.choices ?? []).filter((c) => !before.has(c.value)).map((c) => ({ ...c, active: false }))
+      return changeField(e.table, old.name, {
+        label: old.label, mandatory: old.mandatory, hidden: !!old.hidden, ...(old.type === 'choice' ? { choices: [...(old.choices ?? []), ...later] } : {}),
+      })
+    }
+  }
+  throw new Error(e.action)
+}

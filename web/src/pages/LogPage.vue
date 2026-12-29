@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { canUndo, undo, type Entry } from '../admin/undo'
 import { call } from '../api/client'
 import { useFields } from '../records/fields'
 import AppButton from '../ui/AppButton.vue'
@@ -9,16 +10,6 @@ import EmptyState from '../ui/EmptyState.vue'
 import LoadingSpinner from '../ui/LoadingSpinner.vue'
 import PageHeader from '../ui/PageHeader.vue'
 import StepControl from '../ui/StepControl.vue'
-
-interface Entry {
-  id: number
-  at: string
-  by: string
-  action: 'table_created' | 'table_changed' | 'field_added' | 'field_changed' | 'rules_changed' | 'record_created' | 'record_changed' | 'record_deleted'
-  table: string
-  record?: string
-  detail: Record<string, unknown>
-}
 
 const { t } = useI18n()
 const { moment } = useFields()
@@ -39,7 +30,7 @@ async function load() {
 watch(before, load, { immediate: true })
 
 const names = {
-  table_created: 'log.tableCreated', table_changed: 'log.tableChanged', field_added: 'log.fieldAdded', field_changed: 'log.fieldChanged',
+  table_created: 'log.tableCreated', table_changed: 'log.tableChanged', form_changed: 'log.formChanged', field_added: 'log.fieldAdded', field_changed: 'log.fieldChanged',
   rules_changed: 'log.rulesChanged', record_created: 'log.recordCreated', record_changed: 'log.recordChanged', record_deleted: 'log.recordDeleted',
 }
 const linked = (e: Entry) => (e.detail.names as Record<string, string> | undefined) ?? {}
@@ -47,6 +38,22 @@ const linked = (e: Entry) => (e.detail.names as Record<string, string> | undefin
 const about = (e: Entry) => (e.detail.name && e.detail.name === e.record ? Object.values(linked(e)) : [String(e.detail.name ?? e.detail.field ?? e.detail.label ?? '')].filter(Boolean))
 const chosen = ref<Entry>()
 const open = computed({ get: () => !!chosen.value, set: (is) => { if (!is) chosen.value = undefined } })
+const asking = ref(false)
+const busy = ref(false)
+const failure = ref('')
+watch(asking, () => (failure.value = ''))
+async function putBack() {
+  if (busy.value || !chosen.value) return
+  busy.value = true
+  const { ok, error } = await undo(chosen.value)
+  busy.value = false
+  if (!ok) return void (failure.value = [error?.message ?? t('error.connection'), ...Object.values(error?.fields ?? {})].join(' '))
+  asking.value = false
+  chosen.value = undefined
+  // The undoing is the newest entry.
+  if (before.value === undefined) void load()
+  else before.value = undefined
+}
 const text = (value: unknown) => JSON.stringify(value, null, 2)
 </script>
 
@@ -78,6 +85,7 @@ const text = (value: unknown) => JSON.stringify(value, null, 2)
   </div>
   <StepControl v-model="before" :busy="loading" :older="!problem && found?.more ? found.entries.at(-1)!.id : undefined" />
   <AppDialog v-model:open="open" large :title="chosen ? t(names[chosen.action]) : ''">
+    <AppButton v-if="chosen && canUndo(chosen)" class="mb-4" variant="primary" @click="asking = true">{{ t('undo.action') }}</AppButton>
     <dl v-if="chosen" class="grid gap-4 sm:grid-cols-3">
       <div><dt class="text-muted">{{ t('log.table') }}</dt><dd><bdi>{{ chosen.table }}</bdi></dd></div>
       <div><dt class="text-muted">{{ t('log.who') }}</dt><dd class="wrap-anywhere"><bdi>{{ chosen.by }}</bdi></dd></div>
@@ -90,5 +98,13 @@ const text = (value: unknown) => JSON.stringify(value, null, 2)
         <div v-if="chosen.detail[part] !== undefined" class="sm:col-span-3"><dt class="text-muted">{{ t(name) }}</dt><dd><pre dir="ltr" class="rounded bg-tag p-3 wrap-anywhere whitespace-pre-wrap">{{ text(chosen.detail[part]) }}</pre></dd></div>
       </template>
     </dl>
+    <AppDialog v-model:open="asking" :busy="busy" :title="t('undo.question')">
+      <p>{{ t(chosen && ['table_created', 'field_added'].includes(chosen.action) ? 'undo.hides' : 'undo.text') }}</p>
+      <div role="alert"><p v-if="failure" class="mt-2 font-bold text-accent">{{ failure }}</p></div>
+      <template #footer="{ close }">
+        <AppButton @click="close">{{ t('action.cancel') }}</AppButton>
+        <AppButton variant="primary" :aria-busy="busy" @click="putBack">{{ t(busy ? 'state.saving' : 'undo.action') }}</AppButton>
+      </template>
+    </AppDialog>
   </AppDialog>
 </template>
