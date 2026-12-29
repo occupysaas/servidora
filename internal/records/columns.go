@@ -346,6 +346,14 @@ func (b *builder) display(c column) string {
 // its number, or else its first text.
 func (b *builder) title(t *tables.Table, alias string) string {
 	id := "replace(" + alias + ".id::text, '-', '')"
+	best := titleField(t)
+	if best == nil || !b.who.Field(best, tables.Read) {
+		return id
+	}
+	return "coalesce(" + fieldSQL(best, alias) + ", " + id + ")"
+}
+
+func titleField(t *tables.Table) *tables.Field {
 	var best *tables.Field
 	for _, f := range t.All() {
 		if f.Type != tables.Text {
@@ -359,8 +367,5 @@ func (b *builder) title(t *tables.Table, alias string) string {
 			best = f
 		}
 	}
-	if best == nil || !b.who.Field(best, tables.Read) {
-		return id
-	}
-	return "coalesce(" + fieldSQL(best, alias) + ", " + id + ")"
+	return best
 }

@@ -120,8 +120,11 @@ func refuse(w http.ResponseWriter, r *http.Request, err error) {
 	for _, name := range slices.Sorted(maps.Keys(known.Fields)) {
 		detail = append(detail, name+": "+known.Fields[name])
 	}
-	httpapi.JSON(w, known.Status, map[string]any{
-		"error": map[string]string{"message": known.Message, "detail": strings.Join(detail, " ")}, "status": "failure"})
+	about := map[string]any{"message": known.Message, "detail": strings.Join(detail, " ")}
+	if len(known.Fields) > 0 {
+		about["fields"] = known.Fields // our own addition, for forms
+	}
+	httpapi.JSON(w, known.Status, map[string]any{"error": about, "status": "failure"})
 }
 
 func (s *Service) table(r *http.Request) (*tables.Catalog, *tables.Table, error) {
