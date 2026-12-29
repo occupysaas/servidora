@@ -105,6 +105,13 @@ func TestImports(t *testing.T) {
 	delete(mapping, "note")
 	equal(t, "two records", counts(send("task", "csv", "sys_id,title,other\nt1,Changed,t2\n", mapping, []string{"sys_id", "other"}, false)),
 		"0 0 1 [map[row:1 text:The columns that say which record it is belong to different records.]]")
+	email := map[string]string{"email": "email"}
+	var meiID string
+	if err := s.db.QueryRow(t.Context(), "SELECT replace(id::text, '-', '') FROM users WHERE email = 'mei@example.com'").Scan(&meiID); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "another person's ID", counts(send("sys_user", "csv", "email,sys_id\nada@example.com,"+meiID+"\n", email, []string{"email", "sys_id"}, false)),
+		"0 0 1 [map[row:1 text:The columns that say which record it is belong to different records.]]")
 	equal(t, "another table", counts(send("incident", "csv", "sys_id,title\nt1,Changed\n", mapping, []string{"sys_id"}, false)),
 		"0 0 1 [map[row:1 text:This record is there already, but in another table.]]")
 	equal(t, "long key", send("task", "csv", "sys_id,title\n"+strings.Repeat("x", 501)+",Long\n", mapping, []string{"sys_id"}, false).at("failed"), 1.0)
@@ -129,6 +136,7 @@ func TestImports(t *testing.T) {
 		{`{"table":"task","format":"csv","content":"a\n"}`, "content"},
 		{`{"table":"task","format":"json","content":"{}"}`, "content"},
 		{`{"table":"task","format":"json","content":"[null]"}`, "content"},
+		{`{"table":"sys_user_grmember","format":"csv","content":"user,group\na,b","mapping":{"user":"user","group":"group"},"match":["user"]}`, "match"},
 		{`{"table":"task","format":"json","content":"[{\"a\":{\"b\":1}}]"}`, "content"},
 		{`{"table":"task","format":"xml","content":"x"}`, "content"},
 		{`{"table":"task","format":"csv","content":"a\nb"}`, "mapping"},

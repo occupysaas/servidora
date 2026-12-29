@@ -74,13 +74,14 @@ async function check() {
   if (data) checked.value = data
   else say(error)
 }
+const unfinished = computed(() => !!done.value && done.value.next < done.value.rows)
 async function run() {
   if (busy.value) return
   failure.value = ''
-  done.value = undefined
   busy.value = 'importing'
   const chosen = choice()
-  const sum: Part = { rows: preview.value!.rows, next: 0, created: 0, updated: 0, failed: 0, problems: [] }
+  // After an interruption it goes on, and doesn't bring the first rows again.
+  const sum: Part = unfinished.value ? { ...done.value! } : { rows: preview.value!.rows, next: 0, created: 0, updated: 0, failed: 0, problems: [] }
   while (!gone && sum.next < sum.rows) {
     const { data, error } = await runImport(source.value!, chosen, sum.next)
     if (!data) {
@@ -122,8 +123,8 @@ async function run() {
     <p v-if="missing.length" class="mt-4">{{ t('imports.missing', { fields: missing.join(', ') }) }}</p>
     <p v-if="!lines.some((l) => l.match)" class="mt-4 font-bold">{{ t('imports.always') }}</p>
     <div class="mt-4 flex flex-wrap gap-2">
-      <AppButton :variant="checked ? 'secondary' : 'primary'" :disabled="!!busy" @click="check">{{ t('imports.check') }}</AppButton>
-      <AppButton v-if="checked" variant="primary" :disabled="!!busy" @click="run">{{ t('imports.run', { count: n(preview.rows) }) }}</AppButton>
+      <AppButton :variant="checked ? 'secondary' : 'primary'" :disabled="!!busy || unfinished" @click="check">{{ t('imports.check') }}</AppButton>
+      <AppButton v-if="checked" variant="primary" :disabled="!!busy" @click="run">{{ t('imports.run', { count: n(preview.rows - (unfinished ? done!.next : 0)) }) }}</AppButton>
     </div>
   </section>
   <LoadingSpinner v-if="busy === 'checking' || busy === 'importing'" />

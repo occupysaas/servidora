@@ -63,3 +63,4 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | X2 | An import can't empty a field. | Empty it by hand or through the API. |
 | X2 | If two systems call different records the same, for example 1, 2 and 3, a file from the second one finds the records of the first. | Mark a column that goes into a field, or make the values different first. |
 | X2 | Requests and changes that are closed already may be refused, because their own checks count for imports too. | The report says which rows. |
+| X2 | If the connection breaks during an import, up to 8 seconds of rows may be saved without the page knowing. Going on imports them again. | Mark a column that says which record a row is. Then they only change. |
