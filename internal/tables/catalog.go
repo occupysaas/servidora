@@ -46,10 +46,20 @@ type Table struct {
 	Fields []Field `json:"fields"`
 	// Rules say who may do what, besides administrators.
 	Rules []Rule `json:"-"`
+	// Lookups derive a target field's value when matching fields hold given values.
+	Lookups []Lookup `json:"-"`
 
 	parent  *Table
 	storage string
 	link    bool
+}
+
+// Lookup sets Target to Value whenever every field in Match holds its value on
+// a record of the table.
+type Lookup struct {
+	Match  map[string]string
+	Target *Field
+	Value  string
 }
 
 // Field is one field of a table.
@@ -115,6 +125,15 @@ func (t *Table) All() []*Field {
 		for i := range level.Fields {
 			all = append(all, &level.Fields[i])
 		}
+	}
+	return all
+}
+
+// AllLookups returns all field lookups along t's inheritance chain, topmost first.
+func (t *Table) AllLookups() []Lookup {
+	var all []Lookup
+	for _, level := range t.Chain() {
+		all = append(all, level.Lookups...)
 	}
 	return all
 }
@@ -276,5 +295,37 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := readLookups(ctx, tx, byID); err != nil {
+		return nil, err
+	}
 	return c, readRules(ctx, tx, byID)
+}
+
+func readLookups(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
+	fieldByID := map[int]*Field{}
+	for _, t := range byID {
+		for i := range t.Fields {
+			fieldByID[t.Fields[i].ID] = &t.Fields[i]
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT table_id, match_values, target_field, target_value FROM field_lookups ORDER BY position, id`)
+	if err != nil {
+		return err
+	}
+	var tableID, targetID int
+	var matchRaw []byte
+	var targetVal string
+	_, err = pgx.ForEachRow(rows, []any{&tableID, &matchRaw, &targetID, &targetVal}, func() error {
+		t, f := byID[tableID], fieldByID[targetID]
+		if t == nil || f == nil {
+			return nil
+		}
+		var m map[string]string
+		if err := json.Unmarshal(matchRaw, &m); err != nil {
+			return err
+		}
+		t.Lookups = append(t.Lookups, Lookup{Match: m, Target: f, Value: targetVal})
+		return nil
+	})
+	return err
 }

@@ -26,8 +26,9 @@ const maxEntry = 100_000
 
 // change is what a request writes to a record.
 type change struct {
-	sets    []set
-	entries []set // for journals
+	sets     []set
+	entries  []set // for journals
+	explicit map[string]bool
 }
 
 type set struct {
@@ -48,12 +49,15 @@ func (s set) sql(placeholder string) string {
 // leaves out what isn't a field. Programs also send standard fields back, and
 // those only the server changes.
 func read(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, body map[string]any, shown, isNew bool, p access.Person) (change, error) {
-	var ch change
+	ch := change{explicit: map[string]bool{}}
 	wrong, forbidden := map[string]string{}, map[string]string{}
 	for _, f := range t.All() {
 		sent, ok := body[f.Name]
 		if !ok && !isNew {
 			continue
+		}
+		if ok {
+			ch.explicit[f.Name] = true
 		}
 		s, fine := text(sent, shown)
 		if !fine {
@@ -281,6 +285,9 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			return "", explain(err, level)
 		}
 	}
+	if err := applyLookups(ctx, tx, t, id, ch.explicit, true, nil); err != nil {
+		return "", err
+	}
 	// The conditions of a rule are about the record as it would be.
 	if yes, err := allowed(ctx, tx, c, t, id, p, tables.Create); err != nil || !yes {
 		return "", errors.Join(err, map[bool]error{true: httpapi.Fail(http.StatusForbidden, "You can't create this record.")}[err == nil])
@@ -291,6 +298,84 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		}
 	}
 	return id, write(ctx, tx, id, ch.entries, who)
+}
+
+// applyLookups evaluates any data-driven field_lookups configured on t (or a
+// table it extends) and writes derived target values unless explicitly sent by
+// the caller. On update, a lookup fires only when at least one of its matched
+// fields actually changed.
+func applyLookups(ctx context.Context, tx pgx.Tx, t *tables.Table, id string, explicit map[string]bool, isNew bool, changedFields map[string]bool) error {
+	lookups := t.AllLookups()
+	if len(lookups) == 0 {
+		return nil
+	}
+	// Gather every unique match field across lookups so we read the row once.
+	need := map[string]*tables.Field{}
+	var order []string
+	for _, lk := range lookups {
+		for name := range lk.Match {
+			if _, ok := need[name]; !ok {
+				if f := t.Field(name); f != nil {
+					need[name] = f
+					order = append(order, name)
+				}
+			}
+		}
+	}
+	if len(order) == 0 {
+		return nil
+	}
+	cols := make([]string, len(order))
+	for i, name := range order {
+		cols[i] = "coalesce(" + fieldSQL(need[name], "a") + "::text, '')"
+	}
+	dest := make([]string, len(order))
+	ptrs := make([]any, len(order))
+	for i := range dest {
+		ptrs[i] = &dest[i]
+	}
+	if err := tx.QueryRow(ctx, "SELECT "+strings.Join(cols, ", ")+" FROM "+source(t, "a")+" WHERE a.id = $1::uuid", id).Scan(ptrs...); err != nil {
+		return err
+	}
+	current := make(map[string]string, len(order))
+	for i, name := range order {
+		current[name] = dest[i]
+	}
+	applied := map[string]bool{}
+	for _, lk := range lookups {
+		if lk.Target == nil || explicit[lk.Target.Name] || applied[lk.Target.Name] {
+			continue
+		}
+		if !isNew {
+			touched := false
+			for name := range lk.Match {
+				if changedFields[name] {
+					touched = true
+					break
+				}
+			}
+			if !touched {
+				continue
+			}
+		}
+		matched := true
+		for name, want := range lk.Match {
+			if current[name] != want {
+				matched = false
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		val := lk.Value
+		s := set{field: lk.Target, value: &val}
+		if _, err := tx.Exec(ctx, "UPDATE "+lk.Target.Owner().SQL()+" SET "+lk.Target.Column()+" = "+s.sql("$2")+" WHERE id = $1::uuid", id, val); err != nil {
+			return explain(err, lk.Target.Owner())
+		}
+		applied[lk.Target.Name] = true
+	}
+	return nil
 }
 
 // of is what the change writes to the columns of one table.
@@ -403,6 +488,13 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		if err := logged(ctx, tx, c, t, []string{id}, history.RecordChanged, changed.values(), who); err != nil {
 			return err
 		}
+	}
+	changedNames := make(map[string]bool, len(changed.sets))
+	for _, s := range changed.sets {
+		changedNames[s.field.Name] = true
+	}
+	if err := applyLookups(ctx, tx, t, id, ch.explicit, false, changedNames); err != nil {
+		return err
 	}
 	for _, s := range changed.sets {
 		if s.field.Name == "name" && s.field.Owner().Name == "sys_user_role" {

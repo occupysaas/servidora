@@ -23,8 +23,8 @@ func TestForms(t *testing.T) {
 	mei := s.signIn("mei@example.com")
 	s.anonymous().want(401, "GET", appPath, "")
 	equal(t, "Ada's tables", names(ada.want(200, "GET", appPath, "").at("tables"), "name"),
-		"job person place sys_group_has_role sys_user sys_user_grmember sys_user_group sys_user_has_role sys_user_role task")
-	equal(t, "Mei's tables", names(mei.want(200, "GET", appPath, "").at("tables"), "name"), "sys_user sys_user_grmember sys_user_group task")
+		"incident job person place sys_group_has_role sys_user sys_user_grmember sys_user_group sys_user_has_role sys_user_role task")
+	equal(t, "Mei's tables", names(mei.want(200, "GET", appPath, "").at("tables"), "name"), "incident sys_user sys_user_grmember sys_user_group task")
 	mei.want(403, "GET", appPath+"/job", "")
 	mei.want(404, "GET", appPath+"/nothing", "")
 
