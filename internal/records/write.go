@@ -619,7 +619,7 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 		}
 		return err
 	}
-	for _, table := range []string{"journal_entries", "record_history"} {
+	for _, table := range []string{"journal_entries", "record_history", "record_attachments"} {
 		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[])", ids); err != nil {
 			return err
 		}

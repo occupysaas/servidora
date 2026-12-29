@@ -11,7 +11,9 @@ import SelectInput from '../ui/SelectInput.vue'
 import TabPanel from '../ui/TabPanel.vue'
 import { deleteRecord, getActions, getForm, getRecord, type Actions, type Field, type Form, type Row } from './api'
 import { isLong, partsOf, useFields, usualColumns } from './fields'
+import FilesSection from './FilesSection.vue'
 import HistoryList from './HistoryList.vue'
+import JournalSection from './JournalSection.vue'
 import RecordEditor from './RecordEditor.vue'
 import RecordList from './RecordList.vue'
 
@@ -36,6 +38,7 @@ const problem = ref<string>()
 
 const editing = ref(false)
 const deleting = ref(false)
+const activityVersion = ref(0)
 let request = 0
 async function load() {
   const now = ++request
@@ -63,9 +66,10 @@ const tabs = computed(() => (loaded.value ? [
   ...(loaded.value.form.related.length ? [{ key: 'related', label: t('record.related') }] : []),
   { key: 'history', label: t('history.title') },
 ] : []))
+const hasJournal = computed(() => !!loaded.value?.form.fields.some((f) => f.type === 'journal'))
 const parts = computed(() => {
   if (!loaded.value) return []
-  return [...partsOf(loaded.value.form), { label: '', fields: standard.value }]
+  return [...partsOf(loaded.value.form, (f) => f.type !== 'journal'), { label: '', fields: standard.value }]
 })
 const target = (f: Field) => (f.type === 'reference' && f.table && loaded.value?.row[f.name]?.display_value ? { table: f.table, id: loaded.value.row[f.name]!.value } : undefined)
 
@@ -92,6 +96,7 @@ watch([source, tab], loadRelated, { immediate: true })
 const relatedColumns = computed(() => usualColumns(related.value!).map((name) => [...related.value!.fields, ...standard.value].find((f) => f.name === name)).filter((f) => f !== undefined))
 
 function saved() {
+  activityVersion.value++
   emit('changed')
   void load()
 }
@@ -135,6 +140,8 @@ async function remove() {
         </dl>
         </section>
         <RequestDetails v-if="['sc_request', 'sc_req_item', 'sc_task'].includes(loaded.can.table)" :id="record!.id" inside @open="(table, id) => emit('open', table, id)" />
+        <JournalSection v-if="hasJournal" :table="loaded.form.name" :id="record!.id" :version="activityVersion" @changed="emit('changed')" />
+        <FilesSection :table="loaded.form.name" :id="record!.id" :version="activityVersion" @changed="emit('changed')" />
       </TabPanel>
       <TabPanel v-if="mapped" tab="map"><ItemMap v-if="tab === 'map'" :id="record!.id" @open="(table, id) => emit('open', table, id)" /></TabPanel>
       <TabPanel v-if="loaded.form.related.length" tab="related">

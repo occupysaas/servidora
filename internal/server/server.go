@@ -21,6 +21,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
+	"github.com/occupysaas/servidora/internal/journal"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/tables"
@@ -110,6 +111,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	}}
 	data.Routes(mux)
 	data.AppRoutes(mux)
+	(&journal.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&items.Service{Tables: catalog, Auth: accounts}).Routes(mux)
 	asked.Routes(mux)
 	answers.Routes(mux)
