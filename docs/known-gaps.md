@@ -77,3 +77,6 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S6 | Before Sophidora adds full-text search (`/api/sophidora/1/search`), suggestions fall back to matching titles among the 50 most recently modified current pages. | Type a title keyword in the suggestion search box, or link by URL. |
 | S6 | An agent can find every page that Servidora's account may read in Sophidora, also ones that they couldn't open there themselves. | Give that account only the spaces that all agents may read. |
 | S6 | An article that is started from an incident has English headings. | Change them in Sophidora. |
+| G1 | Comments are not copied between Servidora and Gidora. | Open the linked Gidora issue from the incident or problem. |
+| G1 | Existing Gidora issues cannot be linked manually by key from Servidora; only issues created from an incident or problem are tracked. | Create the bug from the incident or problem in Servidora. |
+| G1 | When Gidora moves to another address, the issues that were linked before keep their last status. | Open them in Gidora. |

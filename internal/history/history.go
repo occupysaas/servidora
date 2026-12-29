@@ -30,6 +30,7 @@ const (
 	StepsChanged           = "steps_changed"
 	ApprovalChanged        = "approval_changed" // of an item in the catalog
 	Imported               = "imported"         // a part of a file
+	GidoraChanged          = "gidora_changed"   // settings for the Gidora connection
 	RecordCreated          = "record_created"   // these two only where records decide who can do what
 	RecordChanged          = "record_changed"
 	RecordDeleted          = "record_deleted"

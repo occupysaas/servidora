@@ -18,6 +18,7 @@ import (
 	items "github.com/occupysaas/servidora/internal/catalog"
 	"github.com/occupysaas/servidora/internal/changes"
 	"github.com/occupysaas/servidora/internal/cmdb"
+	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
@@ -44,6 +45,8 @@ type Config struct {
 	Sophidora sophidora.Config
 	// SophidoraClient overrides the HTTP client created from Sophidora, for tests.
 	SophidoraClient sophidora.API
+	// GidoraNetworks are extra private networks allowed for outbound Gidora calls.
+	GidoraNetworks gidora.Networks
 }
 
 // New returns the handler for the whole site.
@@ -144,6 +147,7 @@ func routes(c Config) (*http.ServeMux, error) {
 		DefaultSpace: strings.TrimSpace(wikiCfg.DefaultSpace),
 		Origin:       accounts.Origin,
 	}).Routes(mux)
+	(&gidora.Service{DB: c.DB, Tables: catalog, Auth: accounts, URL: c.URL, Networks: c.GidoraNetworks}).Routes(mux)
 	// API paths never fall back to the web app: a program that asks for a
 	// missing operation must not get a page with status 200.
 	mux.HandleFunc("/api/", httpapi.Handle(func(http.ResponseWriter, *http.Request) error {

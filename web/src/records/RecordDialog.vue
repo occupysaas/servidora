@@ -22,6 +22,7 @@ const RequestDetails = defineAsyncComponent(() => import('../requests/RequestDet
 const ChangeDetails = defineAsyncComponent(() => import('../changes/ChangeDetails.vue'))
 const ItemMap = defineAsyncComponent(() => import('../cmdb/ItemMap.vue'))
 const IncidentArticles = defineAsyncComponent(() => import('../sophidora/IncidentArticles.vue'))
+const GidoraIssues = defineAsyncComponent(() => import('../gidora/GidoraIssues.vue'))
 const emit = defineEmits<{ close: []; open: [table: string, id: string]; changed: [] }>()
 const { t } = useI18n()
 const { show, standard } = useFields()
@@ -58,7 +59,8 @@ watch(() => props.record && `${props.record.table}/${props.record.id}`, () => {
 const title = computed(() => (loaded.value ? `${loaded.value.form.label}: ${loaded.value.can.title}` : t('record.title')))
 /** Only items have relationships. */
 const mapped = computed(() => !!loaded.value?.form.related.some((r) => r.table === 'cmdb_rel_ci' && r.field === 'parent'))
-const isIncident = computed(() => loaded.value?.can.table === 'incident')
+const isA = (name: string) => !!loaded.value && [loaded.value.can.table, ...loaded.value.can.extends].includes(name)
+const isIncident = computed(() => isA('incident'))
 const tabs = computed(() => (loaded.value ? [
   { key: 'details', label: t('record.details') },
   ...(mapped.value ? [{ key: 'map', label: t('map.title') }] : []),
@@ -128,6 +130,7 @@ async function remove() {
           <AppButton v-if="loaded.can.delete" variant="danger" @click="deleting = true">{{ t('action.delete') }}</AppButton>
         </div>
         <ChangeDetails v-if="loaded.can.table === 'change_request'" :id="record!.id" :form="loaded.form" @moved="saved" @open="(table, id) => emit('open', table, id)" />
+        <GidoraIssues v-if="isA('incident') || isA('problem')" :table="loaded.can.table" :id="record!.id" :row="loaded.row" />
         <section v-for="(part, i) in parts" :key="i">
         <h3 v-if="part.label" class="mb-3 border-b border-hair pb-1 text-lg font-bold"><bdi>{{ part.label }}</bdi></h3>
         <dl class="mb-6 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
