@@ -24,8 +24,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
+	"github.com/occupysaas/servidora/internal/gidora"
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/server"
+	"github.com/occupysaas/servidora/internal/sla"
+	"github.com/occupysaas/servidora/internal/sophidora"
 	"github.com/occupysaas/servidora/internal/store"
 	"github.com/occupysaas/servidora/internal/tables"
 	"github.com/occupysaas/servidora/web"
@@ -68,6 +71,12 @@ Settings, from the environment:
   SERVIDORA_SMTP_OAUTH_SCOPES         scopes to ask for, separated by spaces
   SERVIDORA_SMTP_OAUTH_REFRESH_TOKEN  refresh token, when one was got elsewhere; without it the client
                                       credentials grant is used
+  SERVIDORA_SOPHIDORA_URL             Sophidora wiki address, such as https://wiki.example.com
+  SERVIDORA_SOPHIDORA_TOKEN           API token for Sophidora, paired with SERVIDORA_SOPHIDORA_URL
+  SERVIDORA_SOPHIDORA_EMAIL           optional account email for Basic auth instead of a Bearer token
+  SERVIDORA_SOPHIDORA_SPACE           optional default Sophidora space key or ID for new articles
+  SERVIDORA_GIDORA_NETWORKS           extra networks that Servidora may reach when connecting to Gidora,
+                                      such as 10.0.0.0/8,fd00:1::/64
 `
 
 func main() {
@@ -175,6 +184,15 @@ func sender(site string) (*mail.Sender, error) {
 	}, site)
 }
 
+func knowledge() (sophidora.Config, error) {
+	return (sophidora.Config{
+		URL:          os.Getenv("SERVIDORA_SOPHIDORA_URL"),
+		Token:        os.Getenv("SERVIDORA_SOPHIDORA_TOKEN"),
+		Email:        os.Getenv("SERVIDORA_SOPHIDORA_EMAIL"),
+		DefaultSpace: os.Getenv("SERVIDORA_SOPHIDORA_SPACE"),
+	}).Validate()
+}
+
 // run serves until ctx is cancelled, then lets open requests finish. It calls
 // ready with the site's address once requests are accepted.
 func run(ctx context.Context, ready func(address string)) error {
@@ -197,6 +215,14 @@ func run(ctx context.Context, ready func(address string)) error {
 	if err != nil {
 		return err
 	}
+	wiki, err := knowledge()
+	if err != nil {
+		return err
+	}
+	gidoraNetworks, err := gidora.ReadNetworks(os.Getenv("SERVIDORA_GIDORA_NETWORKS"))
+	if err != nil {
+		return fmt.Errorf("SERVIDORA_GIDORA_NETWORKS: %w", err)
+	}
 	addr := os.Getenv("SERVIDORA_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
@@ -211,7 +237,8 @@ func run(ctx context.Context, ready func(address string)) error {
 		return err
 	}
 	defer db.Close()
-	handler, err := server.New(server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, Email: emails != nil})
+	config := server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil, Sophidora: wiki}
+	handler, err := server.New(config)
 	if err != nil {
 		return err
 	}
@@ -233,9 +260,11 @@ func run(ctx context.Context, ready func(address string)) error {
 			}
 		}
 	})
+	work.Go(func() { server.Work(working, config) })
 	if emails != nil {
 		work.Go(func() { approvals.Deliver(working, db, emails, site) })
 	}
+	work.Go(func() { (&sla.Service{DB: db, Tables: &tables.Service{DB: db}}).Run(working) })
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
 	address := "http://" + ln.Addr().String()
 	slog.Info("servidora is ready", "address", address, "version", version)

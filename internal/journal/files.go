@@ -238,7 +238,7 @@ func (s *Service) listFiles(w http.ResponseWriter, r *http.Request, p access.Per
 		if err != nil {
 			return err
 		}
-		readInternal := canReadInternal(own, writable, p)
+		readInternal := canReadInternal(own, p)
 		writeInternal := canWriteInternal(own, writable, p)
 		allowUpload = canUploadFiles(own, writable, p)
 		allowInternalUpload = writeInternal
@@ -472,27 +472,15 @@ func (s *Service) downloadFile(w http.ResponseWriter, r *http.Request, p access.
 		if err != nil {
 			return err
 		}
-		writable, err := records.Writable(ctx, tx, c, t.Name, id, p)
-		if err != nil {
-			return err
-		}
-		readInternal := canReadInternal(own, writable, p)
-
-		var internal bool
-		err = tx.QueryRow(ctx, `SELECT a.file_name, a.content_type, a.internal, d.content
+		// The bytes stay in the database if the person can't have them.
+		err = tx.QueryRow(ctx, `SELECT a.file_name, a.content_type, d.content
 			FROM record_attachments a
 			JOIN record_attachment_data d ON d.attachment_id = a.id
-			WHERE a.id = $1::uuid AND a.record_id = $2::uuid`, fileID, id).Scan(&fileName, &contentType, &internal, &content)
+			WHERE a.id = $1::uuid AND a.record_id = $2::uuid AND (NOT a.internal OR $3)`, fileID, id, canReadInternal(own, p)).Scan(&fileName, &contentType, &content)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNoFile
 		}
-		if err != nil {
-			return err
-		}
-		if internal && !readInternal {
-			return errNoFile
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return err
@@ -534,7 +522,7 @@ func (s *Service) deleteFile(w http.ResponseWriter, r *http.Request, p access.Pe
 		if err != nil {
 			return err
 		}
-		readInternal := canReadInternal(own, writable, p)
+		readInternal := canReadInternal(own, p)
 		writeInternal := canWriteInternal(own, writable, p)
 		allowUpload := canUploadFiles(own, writable, p)
 

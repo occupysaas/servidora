@@ -14,6 +14,8 @@ import { addJournalEntry, defaultJournalField, getJournal, type JournalPage } fr
 // visually distinct composer so staff never post an internal note as a comment.
 const props = defineProps<{ table: string; id: string; version?: number }>()
 const emit = defineEmits<{ changed: [] }>()
+/** What isn't posted yet, by field, so that a note never turns into a comment. */
+const drafts = defineModel<Record<string, string>>('drafts', { default: () => ({}) })
 const { t } = useI18n()
 const { moment } = useFields()
 const composerId = useId()
@@ -25,10 +27,20 @@ const loading = ref(false)
 const failed = ref(false)
 
 const selectedField = ref('')
-const draft = ref('')
+const draft = computed({
+  get: () => drafts.value[selectedField.value] ?? '',
+  set: (text) => (drafts.value = { ...drafts.value, [selectedField.value]: text }),
+})
 const draftError = ref('')
 const postError = ref('')
 const posting = ref(false)
+
+/** Counts how often the list started again, because the way back is another one then. */
+const walk = ref(0)
+function newest() {
+  before.value = undefined
+  walk.value++
+}
 
 let request = 0
 async function load() {
@@ -55,20 +67,20 @@ watch(
   () => `${props.table}/${props.id}/${props.version ?? 0}`,
   () => {
     filterField.value = ''
-    before.value = undefined
-    draft.value = ''
+    newest()
     draftError.value = ''
     postError.value = ''
     void load()
   },
   { immediate: true },
 )
+watch(() => `${props.table}/${props.id}`, () => (drafts.value = {}))
 
 watch([filterField, before], () => void load())
 
 function chooseFilter(name: string) {
   if (filterField.value === name) return
-  before.value = undefined
+  newest()
   filterField.value = name
 }
 
@@ -87,21 +99,26 @@ async function submit() {
   if (posting.value || !activeField.value) return
   draftError.value = ''
   postError.value = ''
-  const text = draft.value.trim()
+  const { name } = activeField.value
+  const written = draft.value
+  const at = `${props.table}/${props.id}`
+  const text = written.trim()
   if (!text) {
     draftError.value = t('journal.missing')
     return
   }
   posting.value = true
-  const { data, error } = await addJournalEntry(props.table, props.id, activeField.value.name, text)
+  const { data, error } = await addJournalEntry(props.table, props.id, name, text)
   posting.value = false
+  if (at !== `${props.table}/${props.id}`) return
   if (!data) {
     draftError.value = error?.fields?.body ?? ''
     postError.value = draftError.value ? '' : error?.message ?? t('error.connection')
     return
   }
-  draft.value = ''
-  before.value = undefined
+  // What was written meanwhile stays.
+  if (drafts.value[name] === written) drafts.value = { ...drafts.value, [name]: '' }
+  newest()
   emit('changed')
   await load()
 }
@@ -211,6 +228,7 @@ async function submit() {
         </ol>
       </div>
       <StepControl
+        :key="walk"
         v-model="before"
         :busy="loading"
         :older="!failed && page.more && page.entries.length ? page.entries.at(-1)!.id : undefined"

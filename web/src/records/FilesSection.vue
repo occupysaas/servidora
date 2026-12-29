@@ -30,6 +30,7 @@ const { moment } = useFields()
 
 const list = ref<AttachmentList>()
 const failed = ref(false)
+const loading = ref(false)
 const chosen = ref<File>()
 const internal = ref(false)
 const inputKey = ref(0)
@@ -44,8 +45,10 @@ let request = 0
 async function load() {
   const now = ++request
   failed.value = false
+  loading.value = true
   const { data } = await getFiles(props.table, props.id)
   if (now !== request) return
+  loading.value = false
   if (data) list.value = data
   else failed.value = true
 }
@@ -103,6 +106,7 @@ async function attach() {
   chosen.value = undefined
   internal.value = false
   inputKey.value++
+  list.value = { ...list.value, files: [data, ...list.value.files] }
   emit('changed')
   await load()
 }
@@ -117,6 +121,8 @@ async function confirmDelete() {
     deleteError.value = error?.message ?? t('error.connection')
     return
   }
+  const { id } = deleting.value
+  if (list.value) list.value = { ...list.value, files: list.value.files.filter((f) => f.id !== id) }
   deleting.value = undefined
   emit('changed')
   await load()
@@ -154,6 +160,8 @@ async function confirmDelete() {
         />
       </form>
 
+      <EmptyState v-if="failed" :title="t('error.title')" :text="t('error.text')"><AppButton @click="load">{{ t('error.retry') }}</AppButton></EmptyState>
+      <LoadingSpinner v-if="loading" />
       <EmptyState v-if="!list.files.length" :title="t('files.none')" quiet />
       <ul v-else class="grid gap-2">
         <li

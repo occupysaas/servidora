@@ -73,13 +73,15 @@ same transaction.
   files only; strict filename validation rejecting path separators (`/`, `\`),
   `..`, NUL bytes, control characters and names over 255 characters; server-side
   content sniffing (`http.DetectContentType` + magic byte checks) blocking
-  HTML, SVG, JavaScript and executable binaries even if renamed; safe download
+  HTML, SVG and executable binaries even if renamed (JavaScript only by its
+  extension, because its text can't be told from any other); safe download
   headers (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`,
   `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: no-store`).
 - **Access:** anyone who can read the record sees and downloads non-internal
   files. Internal files (`internal=true`) are only visible and downloadable to
-  staff who can read internal notes (e.g., `work_notes` on tasks, or record
-  `write` elsewhere); requesters receive `404` on direct access so existence is
+  staff: whoever may read the `work_notes`, or in tables without them, every
+  journal that only some roles read. Without such a journal, only administrators
+  are staff; requesters receive `404` on direct access so existence is
   never revealed. Uploading requires record `write` access (or `comments` write
   on a readable `task` record for non-internal files); protected tables allow
   administrators only. Deleting requires record `write` access (or being the
