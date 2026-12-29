@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -302,6 +303,21 @@ func TestWrongRules(t *testing.T) {
 	s := newSite(t)
 	ada := s.signIn("ada@example.com")
 	ada.want(201, "POST", tablesPath, `{"name":"case","label":"Case","extends":"task"}`)
+	// Conditions about the person who asks are fine, and so are the rules that
+	// Servidora starts with.
+	ada.rules("case", `{"action":"read","condition":"opened_by=javascript:gs.getUserID()"},{"action":"read","condition":"opened_by!=javascript:gs.getUserID()^active=true"},
+		{"action":"read","condition":"assignment_groupINjavascript:gs.getUser().getMyGroups()"}`)
+	for _, table := range []string{"task", "sys_user", "sys_user_group", "sys_user_grmember"} {
+		var own []string
+		for _, r := range ada.want(200, "GET", tablesPath+"/"+table+"/rules", "").at("rules").([]any) {
+			rule, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			own = append(own, string(rule))
+		}
+		ada.rules(table, strings.Join(own, ","))
+	}
 	before := fmt.Sprint(ada.want(200, "GET", tablesPath+"/task/rules", "").body)
 	for rule, part := range map[string]string{
 		`{"action":"look"}`:                                                    "action",

@@ -136,23 +136,43 @@ func (b *builder) permit(t *tables.Table, alias, action string) string {
 // fits is true if the record under the name alias fits any of the conditions,
 // which are about fields of t.
 func (b *builder) fits(t *tables.Table, alias string, conditions []string) string {
-	var any []string
-	for _, c := range conditions {
-		// Each on its own, as when it was saved: the limits hold for one condition.
+	fresh := func() *builder {
 		rule := newBuilder(b.catalog, t, access.System)
 		rule.me, rule.strict, rule.names, rule.args, rule.base = b.me, true, b.names, b.args, b.name("r")
+		return rule
+	}
+	var tests, any []string
+	rule := fresh()
+	done := func() {
+		if len(any) > 0 {
+			tests = append(tests, "EXISTS (SELECT"+rule.from()+" WHERE "+rule.base+".id = "+alias+".id AND ("+strings.Join(any, " OR ")+"))")
+		}
+		any = nil
+	}
+	for _, c := range conditions {
+		joins, args := len(rule.joins), len(rule.args)
 		sql, err := rule.condition1(c)
+		if err != nil && len(any) > 0 {
+			// The limits hold for each condition, as when it was saved. All together
+			// may follow too many references. One test for all is faster, though.
+			rule.joins, rule.args = rule.joins[:joins], rule.args[:args]
+			b.args = rule.args
+			done()
+			rule = fresh()
+			sql, err = rule.condition1(c)
+		}
 		if err != nil {
 			b.err = errors.Join(b.err, err)
 			continue
 		}
 		b.args = rule.args
-		any = append(any, "EXISTS (SELECT"+rule.from()+" WHERE "+rule.base+".id = "+alias+".id AND ("+sql+"))")
+		any = append(any, "("+sql+")")
 	}
-	if len(any) == 0 {
+	done()
+	if len(tests) == 0 {
 		return "FALSE"
 	}
-	return "(" + strings.Join(any, " OR ") + ")"
+	return "(" + strings.Join(tests, " OR ") + ")"
 }
 
 // condition1 reads the whole condition of a rule, or fails.
@@ -171,6 +191,7 @@ func (b *builder) condition1(encoded string) (string, error) {
 func CheckCondition(c *tables.Catalog, t *tables.Table, condition string) error {
 	b := newBuilder(c, t, access.System)
 	b.strict = true
+	b.me.ID = strings.Repeat("0", 32) // nobody yet, for conditions about the person who asks
 	_, err := b.condition1(condition)
 	return err
 }

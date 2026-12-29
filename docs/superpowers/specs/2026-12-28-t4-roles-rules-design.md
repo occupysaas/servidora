@@ -53,6 +53,7 @@ and change which fields. The same check holds for everything that reads records.
 
 ## Speed
 
-With 400,000 tasks in two tables and 5,000 people, a page of 100 took 2 to 50 ms for most
-lists. The slowest were 185 ms (an agent's list of all tasks, with shown values) and 394 ms
-(a list with two rules in which nothing was found).
+With 400,000 tasks in two tables and 5,000 people, a page of 100 took 4 to 100 ms for most
+lists. A list of all tasks with shown values took up to 370 ms. The slowest took 0.8 s: a list
+with two rules in which nothing was found. All conditions of a table's rules are tested
+together, because one test for each took 2.9 s there.
