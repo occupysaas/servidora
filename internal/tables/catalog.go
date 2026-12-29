@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/jackc/pgx/v5"
@@ -50,6 +51,8 @@ type Table struct {
 	parent  *Table
 	storage string
 	link    bool
+	// own are the fields of tables above that have other choices here.
+	own map[string]*Field
 }
 
 // Field is one field of a table.
@@ -73,6 +76,7 @@ type Field struct {
 
 	owner   *Table
 	storage string
+	below   []Option // what tables that extend this one have instead
 }
 
 const (
@@ -113,7 +117,7 @@ func (t *Table) All() []*Field {
 	var all []*Field
 	for _, level := range t.Chain() {
 		for i := range level.Fields {
-			all = append(all, &level.Fields[i])
+			all = append(all, t.version(&level.Fields[i]))
 		}
 	}
 	return all
@@ -133,11 +137,59 @@ func (f *Field) Column() string {
 // Field finds a field by name, also one of a table that t extends. It is nil if
 // there is none.
 func (t *Table) Field(name string) *Field {
-	for ; t != nil; t = t.parent {
-		for i := range t.Fields {
-			if t.Fields[i].Name == name {
-				return &t.Fields[i]
+	for level := t; level != nil; level = level.parent {
+		for i := range level.Fields {
+			if level.Fields[i].Name == name {
+				return t.version(&level.Fields[i])
 			}
+		}
+	}
+	return nil
+}
+
+// version is the field as the records of t have it. A table can have other
+// choices for a field than the table that it extends.
+func (t *Table) version(f *Field) *Field {
+	for level := t; level != nil && level != f.owner; level = level.parent {
+		if own := level.own[f.Name]; own != nil {
+			return own
+		}
+	}
+	return f
+}
+
+// Varies says whether tables below have other choices for the field.
+func (f *Field) Varies() bool { return len(f.below) > 0 }
+
+// Possible says whether a record of the table, or of one that extends it, can
+// have a choice.
+func (f *Field) Possible(value string) bool {
+	is := func(o Option) bool { return o.Value == value }
+	return slices.ContainsFunc(f.Choices, is) || slices.ContainsFunc(f.below, is)
+}
+
+// Versions are the choices of a field in t and the tables below, where they are
+// not those that f has in t itself. The key is the table.
+func (c *Catalog) Versions(t *Table, name string) map[*Table]*Field {
+	versions, here := map[*Table]*Field{}, t.Field(name)
+	if here == nil || !here.Varies() {
+		return versions
+	}
+	for _, other := range c.Tables {
+		if slices.Contains(other.Chain(), t) {
+			if f := other.Field(name); f != here {
+				versions[other] = f
+			}
+		}
+	}
+	return versions
+}
+
+// OfID finds a table by the number that its records have as their class.
+func (c *Catalog) OfID(id int) *Table {
+	for _, t := range c.Tables {
+		if t.ID == id {
+			return t
 		}
 	}
 	return nil
@@ -276,5 +328,43 @@ func read(ctx context.Context, tx pgx.Tx) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := readOwnChoices(ctx, tx, byID); err != nil {
+		return nil, err
+	}
 	return c, readRules(ctx, tx, byID)
+}
+
+// readOwnChoices reads what tables have instead of the choices of a table above.
+func readOwnChoices(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
+	rows, err := tx.Query(ctx, `SELECT o.table_id, f.name, o.preset, o.choices FROM own_choices o JOIN fields f ON f.id = o.field_id ORDER BY o.table_id, f.id`)
+	if err != nil {
+		return err
+	}
+	var table int
+	var name, preset string
+	var choices []Option
+	_, err = pgx.ForEachRow(rows, []any{&table, &name, &preset, &choices}, func() error {
+		t := byID[table]
+		var above *Field
+		for level := t.parent; level != nil && above == nil; level = level.parent {
+			for i := range level.Fields {
+				if level.Fields[i].Name == name {
+					above = &level.Fields[i]
+				}
+			}
+		}
+		if above == nil {
+			return fmt.Errorf("the table %q has choices for %q, which no table above has", t.Name, name)
+		}
+		own := *above
+		own.Choices, own.Default, own.below = choices, preset, nil
+		if t.own == nil {
+			t.own = map[string]*Field{}
+		}
+		t.own[name] = &own
+		above.below = append(above.below, choices...)
+		choices = nil // the next one gets its own memory
+		return nil
+	})
+	return err
 }
