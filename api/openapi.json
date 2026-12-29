@@ -3134,7 +3134,27 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Questions"
+                "type": "object",
+                "required": [
+                  "questions"
+                ],
+                "properties": {
+                  "questions": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "$ref": "#/components/schemas/Question"
+                    }
+                  },
+                  "was": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "$ref": "#/components/schemas/Question"
+                    },
+                    "description": "The questions that the person saw. If the item has others by now, the answer is 409."
+                  }
+                }
               }
             }
           }
@@ -3182,6 +3202,16 @@
           },
           "404": {
             "description": "There is no such item, or the person can't see it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone else changed the questions.",
             "content": {
               "application/json": {
                 "schema": {

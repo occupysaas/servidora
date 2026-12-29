@@ -12,19 +12,21 @@ import QuestionEditor from './QuestionEditor.vue'
 // The questions of an item, in order. All of them are saved together.
 const props = defineProps<{ item: Item }>()
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ saved: [questions: Question[]] }>()
+const emit = defineEmits<{ saved: [questions: Question[]]; stale: [] }>()
 const { t } = useI18n()
 const session = useSessionStore()
 const id = useId()
 const { busy, failure, reset, save } = useSave(id, [])
 const list = ref<Question[]>([])
+let seen: Question[] = []
 const dirty = computed(() => JSON.stringify(list.value) !== JSON.stringify(props.item.questions))
 const editing = ref<number>()
 const editorOpen = computed({ get: () => editing.value !== undefined, set: (is) => { if (!is) editing.value = undefined } })
 watch(open, (is) => {
   if (!is) return
   reset()
-  list.value = [...props.item.questions]
+  seen = props.item.questions
+  list.value = [...seen]
 }, { immediate: true })
 const at = ref(0)
 function edit(i: number) {
@@ -46,7 +48,11 @@ function remove(i: number) {
   void focus(`li:nth-child(${Math.min(i + 1, list.value.length)}) [data-remove]`)
 }
 async function submit() {
-  const answer = await save({}, () => setQuestions(props.item.id, list.value))
+  const answer = await save({}, async () => {
+    const reply = await setQuestions(props.item.id, list.value, seen)
+    if (reply.status === 409) emit('stale')
+    return reply
+  })
   if (!answer) return
   open.value = false
   emit('saved', answer.questions)

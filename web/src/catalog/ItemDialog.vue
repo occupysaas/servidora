@@ -32,6 +32,11 @@ async function load() {
   answers.value = start(data?.questions ?? [])
 }
 watch(() => props.id, load, { immediate: true })
+/** Someone else changed the questions. The next look at them shows theirs. */
+async function refresh() {
+  const { data } = await getItem(props.id!)
+  if (data && data.id === props.id) changed(data.questions)
+}
 function changed(questions: Item['questions']) {
   item.value!.questions = questions
   answers.value = start(questions)
@@ -52,7 +57,7 @@ function changed(questions: Item['questions']) {
       <p v-if="item.description" class="mb-6 wrap-anywhere whitespace-pre-wrap" dir="auto">{{ item.description }}</p>
       <form novalidate @submit.prevent><QuestionForm v-model="answers" :questions="item.questions" /></form>
       <p v-if="!item.questions.length" class="text-muted">{{ t('question.none') }}</p>
-      <QuestionsDialog v-model:open="arranging" :item="item" @saved="changed" />
+      <QuestionsDialog v-model:open="arranging" :item="item" @saved="changed" @stale="refresh" />
     </template>
   </AppDialog>
 </template>

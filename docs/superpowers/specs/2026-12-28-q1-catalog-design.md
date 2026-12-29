@@ -16,7 +16,8 @@ Whoever runs the service desk sets that up without code. Sending the request is
 - Both are records, in the tables `sc_category` and `sc_cat_item`. So they have forms, lists, access
   rules, a history and the Table API already.
 - An item is for everyone who is signed in, or only for people with one role, also through a group.
-  Items that someone can't ask for don't exist for them, in the catalog and in the Table API.
+  Items that someone can't ask for don't exist for them. The Table API only shows them those for everyone.
+- A role that items name can't be deleted, because they would be for everyone then.
 - Inactive items, and all items of an inactive category, are hidden from the catalog.
 - The new role `catalog_admin` manages all of this. Those people also see inactive items.
 
@@ -28,6 +29,7 @@ Whoever runs the service desk sets that up without code. Sending the request is
 - An item has its questions in one list in `catalog_questions`. They are saved together, in order.
 - Each question has a name that stays when its label changes, so that Q2 can store answers under it.
 - A question that points to records only offers those that the person can read.
+- If someone else changed the questions in the meantime, saving is refused.
 - Changes are in the administration log and can be undone there.
 
 ## API
@@ -45,8 +47,11 @@ Whoever runs the service desk sets that up without code. Sending the request is
 
 ## Clean room
 
-The names `sc_category` and `sc_cat_item` are the public names of these tables in ServiceNow's
-documentation. Fields, labels, questions and pages are our own.
+The table names `sc_category` and `sc_cat_item` and the role `catalog_admin` are in ServiceNow's public
+documentation. We read them on 2026-12-28 in
+[ServiceNowDocs](https://github.com/ServiceNow/ServiceNowDocs) at commit
+`cdde164fcb10e84de911fd1c1d9d598efd6a30f3`, on the pages `CatItem`, `CatCategory` and the list of access
+rules that a new instance starts with. Nothing is copied. Questions, texts and pages are our own.
 
 ## Tests
 

@@ -179,6 +179,8 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, p access.Person) e
 func (s *Service) setQuestions(w http.ResponseWriter, r *http.Request, p access.Person) error {
 	in, err := httpapi.Read[struct {
 		Questions []Question `json:"questions"`
+		// Was are the questions that someone saw before they changed them.
+		Was *[]Question `json:"was"`
 	}](w, r)
 	if err != nil {
 		return err
@@ -213,6 +215,9 @@ func (s *Service) setQuestions(w http.ResponseWriter, r *http.Request, p access.
 		err = tx.QueryRow(r.Context(), "SELECT questions FROM catalog_questions WHERE item_id = $1::uuid", id).Scan(&old)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if in.Was != nil && !reflect.DeepEqual(old, *in.Was) {
+			return httpapi.Fail(http.StatusConflict, "Someone else has changed the questions meanwhile. Open them again to see theirs.")
 		}
 		if reflect.DeepEqual(old, in.Questions) {
 			return nil

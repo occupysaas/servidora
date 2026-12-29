@@ -3,6 +3,7 @@ package catalog
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -100,6 +101,9 @@ func check(c *tables.Catalog, questions []Question) error {
 				}
 				values[o.Value] = true
 				q.Choices = append(q.Choices, o)
+			}
+			if q.Mandatory && !slices.ContainsFunc(q.Choices, func(o tables.Option) bool { return o.Active }) {
+				bad("choices", "A question that needs an answer needs an active choice.")
 			}
 		default:
 			bad("type", "Choose text, number, date, date_time, yes_no, choice or reference.")

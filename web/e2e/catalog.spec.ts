@@ -50,7 +50,7 @@ test('someone sets up what an item asks', async ({ page }) => {
   await expect(dialog(page).getByLabel('Why do you need it? (required)', { exact: true })).toBeVisible()
   await dialog(page).getByLabel('Size', { exact: true }).selectOption('Small')
   await dialog(page).getByLabel('Who agreed?', { exact: true }).fill('ada')
-  await dialog(page).getByRole('option').first().click()
+  await dialog(page).getByRole('option', { name: /ada/i }).first().click()
   await checkPage(page)
   await page.reload()
   await expect(dialog(page).getByLabel('Size', { exact: true })).toBeVisible()
@@ -60,6 +60,23 @@ test('someone sets up what an item asks', async ({ page }) => {
   await expect(page.getByText('Things with a plug')).toBeVisible()
   await page.goto('/catalog?item=00000000000000000000000000000000')
   await expect(dialog(page).getByText('This item doesn\'t exist, or you can\'t see it.')).toBeVisible()
+})
+
+test('two people change questions at once', async ({ page }) => {
+  const id = await add(page, 'sc_cat_item', { name: `Chair ${unique()}` })
+  const path = `/api/servidora/1/catalog/${id}/questions`
+  const ask = (label: string) => ({ name: label.toLowerCase(), label, type: 'text' })
+  await page.request.put(path, { data: { questions: [ask('Colour')] } })
+  await open(page, `/catalog?item=${id}`)
+  await button(page, 'Change the questions').click()
+  await button(page, 'Remove: Colour').click()
+  await expect(button(page, 'Add a question')).toBeFocused()
+  await page.request.put(path, { data: { questions: [ask('Colour'), ask('Height')] } })
+  await button(page, 'Save').click()
+  await expect(dialog(page).getByText('Someone else has changed the questions')).toBeVisible()
+  await button(page, 'Save').click()
+  await expect(dialog(page).getByText('Someone else has changed the questions')).toBeVisible()
+  expect((await (await page.request.get(`/api/servidora/1/catalog/${id}`)).json()).questions).toHaveLength(2)
 })
 
 for (const [locale, theme] of [['de', 'dark'], ['he', 'light']] as const) {

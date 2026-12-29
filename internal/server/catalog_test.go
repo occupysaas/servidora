@@ -65,21 +65,30 @@ func TestCatalog(t *testing.T) {
 	equal(t, "about", entries.at("entries", 0, "detail", "name"), "Laptop")
 
 	for what, bad := range map[string]string{
-		"nothing":         `{}`,
-		"name":            `{"questions":[{"name":"A","label":"A","type":"date"}]}`,
-		"twice":           `{"questions":[{"name":"a","label":"A","type":"date"},{"name":"a","label":"B","type":"date"}]}`,
-		"no label":        `{"questions":[{"name":"a","label":" ","type":"date"}]}`,
-		"journal":         `{"questions":[{"name":"a","label":"A","type":"journal"}]}`,
-		"no such table":   `{"questions":[{"name":"a","label":"A","type":"reference","table":"x"}]}`,
-		"no choices":      `{"questions":[{"name":"a","label":"A","type":"choice"}]}`,
-		"choice twice":    `{"questions":[{"name":"a","label":"A","type":"choice","choices":[{"value":"1","label":"A"},{"value":"1","label":"B"}]}]}`,
-		"too long a text": `{"questions":[{"name":"a","label":"A","type":"text","maxLength":10001}]}`,
+		"nothing":           `{}`,
+		"name":              `{"questions":[{"name":"A","label":"A","type":"date"}]}`,
+		"twice":             `{"questions":[{"name":"a","label":"A","type":"date"},{"name":"a","label":"B","type":"date"}]}`,
+		"no label":          `{"questions":[{"name":"a","label":" ","type":"date"}]}`,
+		"journal":           `{"questions":[{"name":"a","label":"A","type":"journal"}]}`,
+		"no such table":     `{"questions":[{"name":"a","label":"A","type":"reference","table":"x"}]}`,
+		"no choices":        `{"questions":[{"name":"a","label":"A","type":"choice"}]}`,
+		"choice twice":      `{"questions":[{"name":"a","label":"A","type":"choice","choices":[{"value":"1","label":"A"},{"value":"1","label":"B"}]}]}`,
+		"nothing to choose": `{"questions":[{"name":"a","label":"A","type":"choice","mandatory":true,"choices":[{"value":"1","label":"A","active":false}]}]}`,
+		"too long a text":   `{"questions":[{"name":"a","label":"A","type":"text","maxLength":10001}]}`,
 	} {
 		if a := ada.want(400, "PUT", catalogPath+"/"+laptop+"/questions", bad); a.at("error") == nil {
 			t.Error(what)
 		}
 	}
 	ada.want(404, "PUT", catalogPath+"/00000000000000000000000000000000/questions", questions)
+
+	// Someone else changed them meanwhile.
+	ada.want(409, "PUT", catalogPath+"/"+laptop+"/questions", `{"was":[],"questions":[]}`)
+	ada.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"was":[],"questions":[{"name":"a","label":"A","type":"date"}]}`)
+	ada.want(200, "PUT", catalogPath+"/"+draft+"/questions", `{"was":[{"name":"a","label":"A","type":"date","mandatory":false}],"questions":[]}`)
+
+	// Without its role, an item would be for everyone.
+	ada.want(409, "DELETE", nowPath+"sys_user_role/"+role, "")
 
 	// Someone with the role for it manages the catalog, and nothing else.
 	admin := ada.want(200, "GET", nowPath+"sys_user_role?sysparm_query=name=catalog_admin", "").at("result", 0, "sys_id").(string)

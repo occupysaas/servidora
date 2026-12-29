@@ -14,4 +14,5 @@ export interface Catalog {
 export const getCatalog = (text: string, category: string, offset: number, signal?: AbortSignal) =>
   call<Catalog>('GET', `/catalog?${new URLSearchParams({ text, category, offset: String(offset) })}`, undefined, signal)
 export const getItem = (id: string) => call<Item>('GET', `/catalog/${encodeURIComponent(id)}`)
-export const setQuestions = (id: string, questions: Question[]) => call<{ questions: Question[] }>('PUT', `/catalog/${encodeURIComponent(id)}/questions`, { questions })
+/** With `was`, it is refused with 409 if someone else changed them meanwhile. */
+export const setQuestions = (id: string, questions: Question[], was?: Question[]) => call<{ questions: Question[] }>('PUT', `/catalog/${encodeURIComponent(id)}/questions`, { questions, was })
