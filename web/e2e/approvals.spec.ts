@@ -69,6 +69,13 @@ test('an item waits until someone approves it', async ({ page, playwright, baseU
   await page.goto(`/requests?open=${approved}`)
   await expect(dialog(page).getByText('Approved')).toBeVisible()
   await bo.dispose()
+
+  await page.goto('/log')
+  await page.getByRole('row').filter({ hasText: name }).getByRole('button').first().click()
+  await expect(dialog(page).getByRole('heading')).toHaveText('Who approves changed')
+  await button(page, 'Undo').click()
+  await button(page, 'Undo').click()
+  await expect(page.locator('dialog[open]')).toHaveCount(0)
 })
 
 test('a link from an email works without signing in', async ({ browser, baseURL }) => {

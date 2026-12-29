@@ -188,6 +188,7 @@
   "list.shared": "Für alle",
   "list.sharedHint": "Alle, die diese Tabelle lesen können, sehen die Liste. Jede Person sieht nur die Datensätze, die sie lesen darf.",
   "log.about": "Name",
+  "log.approvalChanged": "Genehmigung geändert",
   "log.extends": "Erweitert",
   "log.fieldAdded": "Feld hinzugefügt",
   "log.fieldChanged": "Feld geändert",
