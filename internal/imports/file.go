@@ -67,6 +67,10 @@ func parseCSV(content string) (file, error) {
 	// Spreadsheets in some languages write semicolons.
 	r.Comma = separator(content)
 	var f file
+	if tooWide(content, r.Comma) {
+		return f, errColumns
+	}
+	cells := 0
 	for {
 		row, err := r.Read()
 		if err == io.EOF {
@@ -84,10 +88,10 @@ func parseCSV(content string) (file, error) {
 			if len(f.rows) > maxRows {
 				return f, errRows
 			}
+			if cells += len(row); cells > maxCells {
+				return f, errCells
+			}
 			continue
-		}
-		if len(row) > maxColumns {
-			return f, errColumns
 		}
 		for i, name := range row {
 			if name = strings.TrimSpace(name); name == "" {
@@ -104,7 +108,7 @@ func parseCSV(content string) (file, error) {
 // separator is what stands most often between the names of the columns.
 func separator(content string) rune {
 	counts, quoted := map[rune]int{}, false
-	for _, c := range content {
+	for _, c := range strings.TrimLeft(content, "\r\n") {
 		if c == '"' {
 			quoted = !quoted
 		} else if !quoted && c == '\n' {
@@ -122,80 +126,123 @@ func separator(content string) rune {
 	return best
 }
 
+// tooWide says whether a line has more columns than a file can have. It finds
+// that out without taking the line apart, which takes far more memory.
+func tooWide(content string, comma rune) bool {
+	columns, quoted := 1, false
+	for _, c := range content {
+		switch {
+		case c == '"':
+			quoted = !quoted
+		case quoted:
+		case c == '\n':
+			columns = 1
+		case c == comma:
+			if columns++; columns > maxColumns {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var errJSON = errors.New("The file isn't a JSON list of records.")
+
 // parseJSON reads a list of records, also as the Table API answers with it.
 func parseJSON(content string) (file, error) {
 	var f file
-	wrong := errors.New("The file isn't a JSON list of records.")
-	decode := func(data []byte, into any) error {
-		d := json.NewDecoder(bytes.NewReader(data))
-		d.UseNumber()
-		if err := d.Decode(into); err != nil {
-			return wrong
-		}
-		if _, err := d.Token(); err != io.EOF {
-			return wrong
-		}
-		return nil
-	}
 	data := []byte(content)
 	if strings.HasPrefix(strings.TrimSpace(content), "{") {
 		var wrapped map[string]json.RawMessage
-		if err := decode(data, &wrapped); err != nil {
-			return f, err
+		if err := json.Unmarshal(data, &wrapped); err != nil {
+			return f, errJSON
 		}
 		if data = wrapped["result"]; data == nil {
 			data = wrapped["records"]
 		}
 	}
-	var records []map[string]any
-	if err := decode(data, &records); err != nil {
-		return f, err
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if start, err := d.Token(); err != nil || start != json.Delim('[') {
+		return f, errJSON
 	}
-	if len(records) > maxRows {
-		return f, errRows
-	}
-	at := map[string]int{}
-	for i, record := range records {
-		if record == nil {
-			return f, fmt.Errorf("Record %d is empty.", i+1)
+	at, cells := map[string]int{}, 0
+	for d.More() {
+		if len(f.rows) == maxRows {
+			return f, errRows
 		}
-		for name := range record {
-			if _, ok := at[name]; !ok {
-				at[name] = 0
-				f.columns = append(f.columns, name)
-			}
+		row, err := f.record(d, at)
+		if err != nil {
+			return f, err
 		}
-		if len(f.columns) > maxColumns {
-			return f, errColumns
-		}
-	}
-	if len(records)*len(f.columns) > maxCells {
-		return f, errCells
-	}
-	slices.Sort(f.columns)
-	for i, name := range f.columns {
-		at[name] = i
-	}
-	for i, record := range records {
-		row := make([]string, len(f.columns))
-		for name, value := range record {
-			// A reference is an object with a value.
-			if object, ok := value.(map[string]any); ok {
-				if value, ok = object["value"]; !ok {
-					return f, fmt.Errorf("Record %d has an object without a value in %q.", i+1, name)
-				}
-			}
-			switch v := value.(type) {
-			case nil:
-			case string:
-				row[at[name]] = v
-			case json.Number, bool:
-				row[at[name]] = fmt.Sprint(v)
-			default:
-				return f, fmt.Errorf("Record %d has a list or an object in %q.", i+1, name)
-			}
+		if cells += len(row); cells > maxCells {
+			return f, errCells
 		}
 		f.rows = append(f.rows, row)
 	}
+	if _, err := d.Token(); err != nil {
+		return f, errJSON
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return f, errJSON
+	}
 	return f, nil
+}
+
+// record reads the next object. at has the places of the columns so far.
+func (f *file) record(d *json.Decoder, at map[string]int) ([]string, error) {
+	n := len(f.rows) + 1
+	start, err := d.Token()
+	if err != nil {
+		return nil, errJSON
+	}
+	if start == nil {
+		return nil, fmt.Errorf("Record %d is empty.", n)
+	}
+	if start != json.Delim('{') {
+		return nil, errJSON
+	}
+	row, seen := make([]string, len(f.columns)), map[string]bool{}
+	for d.More() {
+		token, err := d.Token()
+		name, ok := token.(string)
+		if err != nil || !ok {
+			return nil, errJSON
+		}
+		if seen[name] {
+			return nil, fmt.Errorf("Record %d has %q twice.", n, name)
+		}
+		seen[name] = true
+		var value any
+		if err := d.Decode(&value); err != nil {
+			return nil, errJSON
+		}
+		column, ok := at[name]
+		if !ok {
+			if len(f.columns) == maxColumns {
+				return nil, errColumns
+			}
+			column = len(f.columns)
+			at[name], f.columns, row = column, append(f.columns, name), append(row, "")
+		}
+		// A reference is an object with a value.
+		if object, ok := value.(map[string]any); ok {
+			if value, ok = object["value"]; !ok {
+				return nil, fmt.Errorf("Record %d has an object without a value in %q.", n, name)
+			}
+		}
+		switch v := value.(type) {
+		case nil:
+		case string:
+			row[column] = v
+		case json.Number, bool:
+			row[column] = fmt.Sprint(v)
+		default:
+			return nil, fmt.Errorf("Record %d has a list or an object in %q.", n, name)
+		}
+	}
+	if _, err := d.Token(); err != nil {
+		return nil, errJSON
+	}
+	return row, nil
 }

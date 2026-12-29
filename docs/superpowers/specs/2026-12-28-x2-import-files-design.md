@@ -32,8 +32,9 @@ addresses and other programs that have it still find it. Empty values don't empt
 a field of a record that is there already, and an entry of a journal isn't added
 twice. The page puts `sys_id` first, and the others in the order of the file.
 
-Group members and the like are found by both references together. If the columns
-belong to different records, the row is refused. Imports into the same table wait
+Group members and the like are found by all their references together, so all of
+them have to be marked. If the IDs in a row belong to another record than the one
+that was found, the row is refused. Imports into the same table wait
 for each other row by row, so that two at once don't make a record twice.
 
 ### How references between files are matched
@@ -47,8 +48,8 @@ again after that completes it.
 
 A file has up to 10 MiB and 50,000 rows. One request goes on for about 8 seconds
 and says where to go on, and the page sends the next one and shows how far it is.
-The check tries the first 50 rows in a transaction that is then rolled back. It uses up numbers, as
-any record that isn't saved in the end does.
+The check tries the first rows, up to 50, in a transaction that is then rolled
+back. It uses up numbers, as any record that isn't saved in the end does.
 
 ### Safety
 

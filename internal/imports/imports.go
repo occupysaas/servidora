@@ -226,9 +226,12 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 			return err
 		}
 		defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+		if _, err := tx.Exec(ctx, lockPatience); err != nil {
+			return err
+		}
 		for i := in.From; i < min(len(j.file.rows), in.From+maxChecked) && (i == in.From || time.Since(start) < patience); i++ {
 			if err := row(tx, i); err != nil {
-				return err
+				return busy(err)
 			}
 		}
 		httpapi.JSON(w, http.StatusOK, res)
@@ -239,6 +242,9 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 		// Each row by itself, so that one that fails doesn't take others along.
 		if err := records.Writing(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 			res = before // for another try
+			if _, err := tx.Exec(ctx, lockPatience); err != nil {
+				return err
+			}
 			// Two imports at once would both find nothing and make the record twice.
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, $2)", lockSpace, j.t.Chain()[0].ID); err != nil {
 				return err
@@ -246,7 +252,7 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 			return row(tx, i)
 		}); err != nil {
 			if i == in.From {
-				return err
+				return busy(err)
 			}
 			// What is saved is told. The next request meets the problem again.
 			res = before
@@ -259,11 +265,24 @@ func (s *Service) run(w http.ResponseWriter, r *http.Request, u auth.User) error
 		if err := pgx.BeginFunc(ctx, s.Tables.DB, func(tx pgx.Tx) error {
 			return history.Log(ctx, tx, u.Email, history.Imported, j.t.Name, "", map[string]any{"created": res.Created, "updated": res.Updated, "failed": res.Failed})
 		}); err != nil {
-			return err
+			// The answer has to say what is saved, or it is imported again.
+			slog.Error("import not logged", "table", j.t.Name, "error", err)
 		}
 	}
 	httpapi.JSON(w, http.StatusOK, res)
 	return nil
+}
+
+// lockPatience is how long a row waits for others that save the same.
+const lockPatience = "SET LOCAL lock_timeout = '10s'"
+
+// busy says so if a row waited too long.
+func busy(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "55P03" {
+		return httpapi.Fail(http.StatusServiceUnavailable, "Someone else is saving in this table. Try again in a moment.")
+	}
+	return err
 }
 
 // choose checks which columns go where.
@@ -299,6 +318,17 @@ func (j *job) choose(in request) error {
 		} else if !slices.Contains(j.match, at) {
 			j.match = append(j.match, at)
 		}
+	}
+	// Half of a membership would find another one, and change it.
+	var marked, left bool
+	for _, f := range j.t.All() {
+		if f.Joins() {
+			is := slices.ContainsFunc(j.match, func(at int) bool { return j.to[at] == f })
+			marked, left = marked || is, left || !is
+		}
+	}
+	if marked && left {
+		wrong["match"] = "Mark the columns of everything that this table joins, or none of them."
 	}
 	if in.From < 0 || in.From > len(j.file.rows) {
 		wrong["from"] = "The file has no such row."
@@ -362,6 +392,8 @@ func (j *job) row(ctx context.Context, tx pgx.Tx, row []string) (isNew bool, err
 	return isNew, nil
 }
 
+var errDifferent = httpapi.Fail(http.StatusConflict, "The columns that say which record it is belong to different records.")
+
 // find looks for the record that a row is. keep is the ID that a new one gets,
 // and keys are what the file calls the record.
 func (j *job) find(ctx context.Context, tx pgx.Tx, top *tables.Table, row []string) (id, keep string, keys []string, err error) {
@@ -388,9 +420,12 @@ func (j *job) find(ctx context.Context, tx pgx.Tx, top *tables.Table, row []stri
 			if err != nil {
 				return "", "", nil, err
 			}
-			if there && id == "" {
+			switch {
+			case there && id != "" && id != text:
+				return "", "", nil, errDifferent
+			case there:
 				id = text
-			} else if keep == "" {
+			case keep == "":
 				keep = text
 			}
 		}
@@ -406,7 +441,7 @@ func (j *job) find(ctx context.Context, tx pgx.Tx, top *tables.Table, row []stri
 			case id == "":
 				id = other
 			case other != "" && other != id:
-				return "", "", nil, httpapi.Fail(http.StatusConflict, "The columns that say which record it is belong to different records.")
+				return "", "", nil, errDifferent
 			}
 			continue
 		}
