@@ -26,11 +26,11 @@ func TestValidateTag(t *testing.T) {
 func TestRenderReleaseNotes(t *testing.T) {
 	cl := `# Changelog
 
-## 0.1.0-rc.1
+## [0.1.0-rc.1]
 
 - Added [table guide](docs/tables.md) and [external](https://example.com).
 
-## 0.0.1
+## [0.0.1]
 
 - Old entry
 `

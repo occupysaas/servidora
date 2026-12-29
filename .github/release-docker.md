@@ -13,7 +13,7 @@ docker compose run --rm servidora add-user -email you@example.com -name "Your na
 ```
 
 Then open <http://127.0.0.1:8080>. Only your computer can reach it by default.
-See the [README](https://github.com/@REPOSITORY@/blob/@TAG@/README.md#try-it) for
+See the [README](https://github.com/@REPOSITORY@/blob/@TAG@/README.md#upgrade) for
 upgrading and restoring backups.
 
 ## Run the binary directly
