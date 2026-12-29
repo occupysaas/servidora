@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -42,11 +43,22 @@ func Change(ctx context.Context, tx pgx.Tx, c *tables.Catalog, table, id string,
 // follows from the change. With shown, values are what people see. It returns the
 // ID.
 func (s *Service) Save(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, values map[string]any, shown bool, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, id, "", values, shown, p)
+}
+
+// Import is Save for a new record that keeps the ID it had elsewhere, if there is
+// one. Nobody else may have it here.
+func (s *Service) Import(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, keep string, values map[string]any, p access.Person) (string, error) {
+	return s.put(ctx, tx, c, t, "", keep, values, true, p)
+}
+
+func (s *Service) put(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id, keep string, values map[string]any, shown bool, p access.Person) (string, error) {
 	isNew := id == ""
 	ch, err := read(ctx, tx, c, t, values, shown, isNew, p)
 	if err != nil {
 		return "", err
 	}
+	ch.id = keep
 	var changed []string
 	if isNew {
 		id, changed, err = insert(ctx, tx, c, t, ch, p)
@@ -57,6 +69,53 @@ func (s *Service) Save(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tab
 		err = follow(ctx, tx, c, id, changed, isNew, p)
 	}
 	return id, err
+}
+
+// IsID says whether s looks like the ID of a record.
+func IsID(s string) bool {
+	_, ok := recordID(s)
+	return ok
+}
+
+// WithID says whether a record of t, or of a table that extends it, has the ID.
+func WithID(ctx context.Context, tx pgx.Tx, t *tables.Table, id string) (there bool, err error) {
+	err = tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM "+source(t, "a")+" WHERE a.id = $1::uuid)", id).Scan(&there)
+	return there, err
+}
+
+// With finds up to two records of t that the person may read and that have the
+// values in the fields. Values are what people see. One that its field can't have
+// finds none.
+func (s *Service) With(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, fields []*tables.Field, values []string, p access.Person) ([]string, error) {
+	b := newBuilder(c, t, p)
+	where := []string{b.permit(t, "a", tables.Read)}
+	for i, f := range fields {
+		if f.Type == tables.Journal || !p.Field(f, tables.Read) {
+			return nil, nil
+		}
+		value, wrong, err := stored(ctx, tx, c, f, values[i], p)
+		if err != nil {
+			return nil, err
+		}
+		if f.Name == "email" && f.Owner().Name == "sys_user" {
+			value = strings.ToLower(value)
+		}
+		if wrong == "" {
+			value, wrong = check(f, value)
+		}
+		if wrong != "" {
+			return nil, nil
+		}
+		where = append(where, fieldSQL(f, "a")+" = "+set{field: f}.sql(b.arg(value)))
+	}
+	if b.err != nil {
+		return nil, b.err
+	}
+	rows, err := tx.Query(ctx, "SELECT replace(a.id::text, '-', '')"+b.from()+" WHERE "+strings.Join(where, " AND ")+" LIMIT 2", b.args...)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Readable says whether the person may read a record.

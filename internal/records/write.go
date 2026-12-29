@@ -34,6 +34,8 @@ type change struct {
 	// own is a step that Servidora takes by itself. Save rules are for people and
 	// programs, and would get in the way of what the step belongs to.
 	own bool
+	// id is the one that a new record gets. Without it, it gets the next one.
+	id string
 }
 
 type set struct {
@@ -319,6 +321,8 @@ func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		args := []any{t.ID, who}
 		if i > 0 {
 			columns, values, args = []string{"id"}, []string{"$1::uuid"}, []any{id}
+		} else if ch.id != "" {
+			columns, values, args = append(columns, "id"), append(values, "$3::uuid"), append(args, ch.id)
 		}
 		for _, s := range ch.of(level) {
 			args = append(args, s.value)
