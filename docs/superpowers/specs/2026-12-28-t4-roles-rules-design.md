@@ -29,12 +29,16 @@ and change which fields. The same check holds for everything that reads records.
 - **Names that follow references** find nothing where the person can't read the record on
   the way. The name of a record is only shown to who can read it.
 - **A condition is strict.** A query leaves out a condition on a field that doesn't exist.
-  In a rule that would allow more than was meant, so saving the rule is refused. If a rule
+  In a rule that would allow more than was meant, so saving the rule is refused. So is a
+  value that a field of the type can't have. If a rule
   can't be read later, it allows nothing and the request fails.
 - **A new record is checked after it was written and before it is saved,** so that
   conditions also see the values that Servidora filled in.
-- **A hidden field can't be sent back,** because the answer would tell whether the value
-  was different.
+- **An answer doesn't tell whether a hidden field was different.** Who can neither read nor
+  change a field can't send it. If someone can change it but not read it, every value that
+  they send counts as a change.
+- **References can only point to records that the person can read.** For others the answer is
+  the same as for records that don't exist.
 - **A role that rules name can't be deleted.** A field without its rule would be free for
   everyone.
 
@@ -45,7 +49,7 @@ and change which fields. The same check holds for everything that reads records.
   answers.
 - Each way to write, for records and fields.
 - Six tables that give rights can't be changed by others, even with a rule in the database.
-- 14 kinds of wrong rule are refused, and the old rules stay.
+- 17 kinds of wrong rule are refused, and the old rules stay.
 
 ## Speed
 

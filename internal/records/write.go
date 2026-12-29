@@ -177,6 +177,28 @@ func may(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id 
 	return err
 }
 
+// reachable refuses references to records that the person can't read, with the
+// same answer as for records that don't exist.
+func reachable(ctx context.Context, tx pgx.Tx, c *tables.Catalog, ch change, p access.Person) error {
+	me, _ := recordID(p.ID)
+	for _, s := range ch.sets {
+		if s.field.Type != tables.Reference || s.value == nil {
+			continue
+		}
+		if id, _ := recordID(*s.value); id == me {
+			continue // everyone knows themselves
+		}
+		yes, err := allowed(ctx, tx, c, c.Table(s.field.Table), *s.value, p, tables.Read)
+		if err != nil {
+			return err
+		}
+		if !yes {
+			return httpapi.Invalid(map[string]string{s.field.Name: "There is no such record."})
+		}
+	}
+	return nil
+}
+
 // nextNumber counts on for the nearest table that has numbers. It is empty if
 // none has. A number isn't used again if saving the record fails.
 func nextNumber(ctx context.Context, tx pgx.Tx, t *tables.Table) (string, error) {
@@ -235,6 +257,9 @@ func stored(ctx context.Context, tx pgx.Tx, c *tables.Catalog, f *tables.Field, 
 
 // insert adds a record and returns its ID.
 func insert(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, ch change, p access.Person) (string, error) {
+	if err := reachable(ctx, tx, c, ch, p); err != nil {
+		return "", err
+	}
 	var id string
 	who := p.Email
 	for i, level := range t.Chain() {
@@ -312,7 +337,9 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	}
 	var changed change
 	for i, s := range ch.sets {
-		if !different[i] {
+		// If the person can't read the field, a record that stays as it is would
+		// tell them that they guessed its value.
+		if !different[i] && p.Field(s.field, tables.Read) {
 			continue
 		}
 		if !p.Field(s.field, tables.Write) {
@@ -325,6 +352,9 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 	}
 	if len(changed.sets) == 0 && len(ch.entries) == 0 {
 		return nil
+	}
+	if err := reachable(ctx, tx, c, changed, p); err != nil {
+		return err
 	}
 	for i, level := range t.Chain() {
 		args, sets := []any{id}, []string{}
@@ -344,6 +374,12 @@ func update(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 		}
 	}
 	for _, s := range changed.sets {
+		if s.field.Name == "name" && s.field.Owner().Name == "sys_user_role" {
+			// The rules that every server keeps in memory name the role.
+			if _, err := tx.Exec(ctx, "UPDATE tables_revision SET revision = revision + 1"); err != nil {
+				return err
+			}
+		}
 		if s.field.Name == "active" && s.field.Owner().Name == "sys_user" && *s.value == "false" {
 			// For good: the person signs in anew if the account becomes active again.
 			if err := auth.SignOut(ctx, tx, id); err != nil {
@@ -396,7 +432,7 @@ func remove(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, 
 			if f.Type != tables.Reference || c.Table(f.Table).Chain()[0] != top {
 				continue
 			}
-			if other.Link() {
+			if f.Joins() {
 				if _, err := tx.Exec(ctx, "DELETE FROM "+other.SQL()+" WHERE "+f.Column()+" = $1::uuid", id); err != nil {
 					return err
 				}

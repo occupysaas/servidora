@@ -44,8 +44,10 @@ func (t *Table) Protected() bool {
 	return slices.Contains([]string{"sys_user", "sys_user_group", "sys_user_role", "sys_user_has_role", "sys_group_has_role", "sys_user_grmember"}, t.Name)
 }
 
-// Link says whether t only joins two records, and nothing is left without either.
-func (t *Table) Link() bool { return t.link }
+// Joins says whether f is one of the two references that a record of its table
+// joins, so that nothing is left of the record without it. References that
+// people add to such a table are like any other.
+func (f *Field) Joins() bool { return f.owner.link && f.storage != "" }
 
 func readRules(ctx context.Context, tx pgx.Tx, byID map[int]*Table) error {
 	rows, err := tx.Query(ctx, `SELECT a.table_id, a.action, coalesce(f.name, ''), coalesce(r.name, ''), coalesce(replace(r.id::text, '-', ''), ''), a.condition

@@ -136,22 +136,23 @@ func (b *builder) permit(t *tables.Table, alias, action string) string {
 // fits is true if the record under the name alias fits any of the conditions,
 // which are about fields of t.
 func (b *builder) fits(t *tables.Table, alias string, conditions []string) string {
-	rule := newBuilder(b.catalog, t, access.System)
-	rule.me, rule.strict, rule.names, rule.args, rule.base = b.me, true, b.names, b.args, b.name("r")
 	var any []string
 	for _, c := range conditions {
+		// Each on its own, as when it was saved: the limits hold for one condition.
+		rule := newBuilder(b.catalog, t, access.System)
+		rule.me, rule.strict, rule.names, rule.args, rule.base = b.me, true, b.names, b.args, b.name("r")
 		sql, err := rule.condition1(c)
 		if err != nil {
 			b.err = errors.Join(b.err, err)
 			continue
 		}
-		any = append(any, "("+sql+")")
+		b.args = rule.args
+		any = append(any, "EXISTS (SELECT"+rule.from()+" WHERE "+rule.base+".id = "+alias+".id AND ("+sql+"))")
 	}
-	b.args = rule.args
 	if len(any) == 0 {
 		return "FALSE"
 	}
-	return "EXISTS (SELECT" + rule.from() + " WHERE " + rule.base + ".id = " + alias + ".id AND (" + strings.Join(any, " OR ") + "))"
+	return "(" + strings.Join(any, " OR ") + ")"
 }
 
 // condition1 reads the whole condition of a rule, or fails.

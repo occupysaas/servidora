@@ -55,6 +55,11 @@ CREATE TABLE records.sys_user_grmember (
     UNIQUE (user_id, group_id)
 );
 
+-- For deleting a role or a group.
+CREATE INDEX sys_user_has_role_role_id ON records.sys_user_has_role (role_id);
+CREATE INDEX sys_group_has_role_role_id ON records.sys_group_has_role (role_id);
+CREATE INDEX sys_user_grmember_group_id ON records.sys_user_grmember (group_id);
+
 INSERT INTO fields (table_id, name, label, type, mandatory, max_length, target, storage)
 SELECT t.id, f.name, f.label, f.type, f.mandatory, f.length, target.id, f.storage
 FROM (VALUES

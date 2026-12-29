@@ -1,12 +1,15 @@
 package records
 
 import (
+	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/tables"
 )
 
@@ -151,6 +154,8 @@ func (b *builder) condition(c condition) (string, bool, error) {
 			}
 			if ok {
 				known = append(known, text)
+			} else if b.strict && v != "" {
+				return "", false, impossible(col, v)
 			}
 		}
 		list := b.arg(known) + "::text[]::" + cast(col.kind) + "[]"
@@ -219,6 +224,9 @@ func (b *builder) compare(col column, operator, value string) (string, bool, err
 	}
 	if !ok {
 		// No field of this type can have this value.
+		if b.strict {
+			return "", false, impossible(col, value)
+		}
 		if operator == "!=" {
 			return col.sql + " IS NOT NULL", true, nil
 		}
@@ -229,6 +237,12 @@ func (b *builder) compare(col column, operator, value string) (string, bool, err
 		return asNumber(col.sql) + " " + operator + " " + b.arg(text) + "::bigint", true, nil
 	}
 	return col.sql + " " + comparisons[operator] + " " + b.arg(text) + "::" + cast(col.kind), true, nil
+}
+
+// impossible refuses a value in a rule. "Is not" such a value would be true for
+// every record, and so allow more than was meant.
+func impossible(col column, value string) error {
+	return httpapi.Fail(http.StatusBadRequest, fmt.Sprintf("%q isn't a value for a field of the type %s.", value, col.kind))
 }
 
 // asNumber is a choice as a number, or NULL if it isn't one.

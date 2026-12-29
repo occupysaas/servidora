@@ -25,3 +25,4 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | T4 | Only administrators can change people, groups, their members and roles. Nobody can manage just their own group, or change their own name. | |
 | T4 | A role can't contain another, and a group can't be in another. | Give a group several roles. |
 | T4 | Rules can only allow. There are none that forbid something to someone who another rule allows it. | |
+| T4 | If no two records can have the same value, for example a number, a refused change tells that a record with this value exists, even to someone who can't read it. | |

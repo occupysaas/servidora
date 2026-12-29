@@ -115,7 +115,10 @@ func TestWriting(t *testing.T) {
 	mei.want(403, "PUT", nowPath+"job/"+id, `{"opened":""}`)
 	mei.want(400, "PATCH", nowPath+"job/"+id+"?sysparm_input_display_value=true", `{"caller":"Closed"}`)
 	mei.want(400, "PATCH", nowPath+"job/"+id+"?sysparm_input_display_value=true", `{"caller":"Nobody"}`)
-	_ = closed
+	// Nor does an answer tell that a record exists, or that a guess was right.
+	mei.want(400, "PATCH", nowPath+"job/"+id, `{"caller":"`+closed+`"}`)
+	mei.want(400, "POST", nowPath+"job", `{"number":"B","state":"1","cost":1,"caller":"`+closed+`"}`)
+	mei.want(200, "PATCH", nowPath+"job/"+id, `{"caller":""}`)
 
 	mei.want(403, "DELETE", nowPath+"job/"+id, "")
 	mei.want(200, "PATCH", nowPath+"job/"+id, `{"title":"Rubbish"}`)
@@ -190,6 +193,74 @@ func TestTaskRules(t *testing.T) {
 	ada.want(404, "GET", nowPath+"sys_user_grmember/"+member, "") // gone with the group
 }
 
+// Whether a change made a difference would tell someone who can write a field but
+// not read it what was in it.
+func TestWriteOnly(t *testing.T) {
+	t.Parallel()
+	s, ada := desk(t)
+	mei := s.signIn("mei@example.com")
+	ada.role("other")
+	ada.rules("job", `{"action":"read"},{"action":"write"},{"action":"read","field":"title","role":"other"}`)
+	id := ada.add("job", `{"number":"A","title":"Secret"}`)
+	for i, title := range []string{"Secret", "Guess", "Guess"} {
+		answer := mei.want(200, "PATCH", nowPath+"job/"+id, `{"title":"`+title+`"}`)
+		equal(t, title, answer.at("result", "sys_mod_count"), fmt.Sprint(i+1))
+		equal(t, "title", answer.at("result", "title"), nil)
+	}
+	mei.want(200, "PATCH", nowPath+"job/"+id, `{"number":"A"}`)
+	equal(t, "a field that they can read", mei.want(200, "GET", nowPath+"job/"+id, "").at("result", "sys_mod_count"), "3")
+}
+
+func TestLinks(t *testing.T) {
+	t.Parallel()
+	s := newSite(t)
+	ada := s.signIn("ada@example.com")
+	kai := s.addUser("kai@example.com", "Kai", false)
+	role := ada.role("helper", s.mei)
+
+	// A rule shows the new name of its role at once.
+	ada.rules("task", `{"action":"read","role":"helper"}`)
+	ada.want(200, "PATCH", nowPath+"sys_user_role/"+role, `{"name":"assistant"}`)
+	equal(t, "role", ada.want(200, "GET", tablesPath+"/task/rules", "").at("rules", 0, "role"), "assistant")
+	ada.rules("task", `{"action":"read","role":"assistant"}`)
+
+	// A membership goes away with its group or person, and not with a record that
+	// it points to besides.
+	group, other := ada.add("sys_user_group", `{"name":"Network"}`), ada.add("sys_user_group", `{"name":"Other"}`)
+	ada.want(201, "POST", tablesPath+"/sys_user_grmember/fields", `{"name":"asked_by","label":"Asked by","type":"reference","table":"sys_user_group"}`)
+	member := ada.add("sys_user_grmember", `{"user":"`+kai+`","group":"`+group+`","asked_by":"`+other+`"}`)
+	ada.want(204, "DELETE", nowPath+"sys_user_group/"+other, "")
+	equal(t, "asked by", ada.want(200, "GET", nowPath+"sys_user_grmember/"+member, "").at("result", "asked_by"), "")
+	ada.want(204, "DELETE", nowPath+"sys_user_group/"+group, "")
+	ada.want(404, "GET", nowPath+"sys_user_grmember/"+member, "")
+}
+
+// The limit for references to follow holds for each rule, not for all together.
+func TestManyRules(t *testing.T) {
+	t.Parallel()
+	s, ada := desk(t)
+	mei := s.signIn("mei@example.com")
+	for _, f := range []string{"a", "b", "c", "d", "e", "f"} {
+		ada.want(201, "POST", tablesPath+"/person/fields", `{"name":"boss_`+f+`","label":"X","type":"reference","table":"person"}`)
+	}
+	var rules []string
+	for _, a := range "abcdef" {
+		for _, b := range "abcdef" {
+			for _, c := range "ab" {
+				rules = append(rules, fmt.Sprintf(`{"action":"read","condition":"boss_%c.boss_%c.boss_%c.name=Top"}`, a, b, c))
+			}
+		}
+	}
+	ada.rules("person", strings.Join(rules, ","))
+	top := ada.add("person", `{"name":"Top"}`)
+	third := ada.add("person", `{"name":"Third","boss_b":"`+top+`"}`)
+	second := ada.add("person", `{"name":"Second","boss_f":"`+third+`"}`)
+	first := ada.add("person", `{"name":"First","boss_f":"`+second+`"}`)
+	list := mei.want(200, "GET", nowPath+"person", "")
+	equal(t, "people", list.header.Get("X-Total-Count"), "1")
+	equal(t, "person", list.at("result", 0, "sys_id"), first)
+}
+
 // Nobody gets more rights with the rights that they have.
 func TestNoEscalation(t *testing.T) {
 	t.Parallel()
@@ -243,6 +314,9 @@ func TestWrongRules(t *testing.T) {
 		`{"action":"read","condition":"state=1^ORopened_by.nothing=1"}`:        "condition",
 		`{"action":"read","condition":"state=1^NQ"}`:                           "condition",
 		`{"action":"read","condition":"State=1"}`:                              "condition",
+		`{"action":"read","condition":"opened_at!=soon"}`:                      "condition", // true for every task
+		`{"action":"read","condition":"opened_byNOT INada"}`:                   "condition",
+		`{"action":"read","condition":"active!=perhaps"}`:                      "condition",
 		`{"action":"read","condition":"^"}`:                                    "condition",
 		`{"action":"read","condition":"ORDERBYstate"}`:                         "condition",
 		`{"action":"read","condition":"stateDYNAMICx"}`:                        "condition",
