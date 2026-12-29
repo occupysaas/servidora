@@ -24,6 +24,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
+	"github.com/occupysaas/servidora/internal/problems"
 	"github.com/occupysaas/servidora/internal/records"
 	"github.com/occupysaas/servidora/internal/requests"
 	"github.com/occupysaas/servidora/internal/sla"
@@ -82,6 +83,7 @@ type parts struct {
 	answers   *approvals.Service
 	asked     *requests.Service
 	planned   *changes.Service
+	tracked   *problems.Service
 	targets   *sla.Service
 	workflows *flows.Service
 }
@@ -98,6 +100,7 @@ func connect(c Config) parts {
 	answers := &approvals.Service{Tables: catalog, Auth: accounts, Email: c.Email}
 	asked := &requests.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	planned := &changes.Service{Tables: catalog, Auth: accounts, Approvals: answers}
+	tracked := &problems.Service{Tables: catalog, Auth: accounts}
 	targets := &sla.Service{DB: c.DB, Tables: catalog, Auth: accounts, Now: c.Now}
 	workflows := &flows.Service{Tables: catalog, Auth: accounts, Approvals: answers}
 	answers.Settled = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, task string, approved bool, p access.Person) error {
@@ -121,7 +124,10 @@ func connect(c Config) parts {
 			if err := asked.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
 				return err
 			}
-			return planned.Changed(ctx, tx, c, id, fields, isNew, p)
+			if err := planned.Changed(ctx, tx, c, id, fields, isNew, p); err != nil {
+				return err
+			}
+			return tracked.Changed(ctx, tx, c, id, fields, isNew, p)
 		},
 		"sysapproval_approver": answers.Changed,
 		"task_sla":             targets.TaskSLAChanged,
@@ -138,7 +144,7 @@ func connect(c Config) parts {
 		}
 		return workflows.AfterChange(ctx, tx, c, t, id, isNew, p)
 	}
-	return parts{accounts, catalog, data, answers, asked, planned, targets, workflows}
+	return parts{accounts, catalog, data, answers, asked, planned, tracked, targets, workflows}
 }
 
 // Work goes on with waiting flows until ctx ends. Several servers can do it.
@@ -171,6 +177,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	in.planned.Routes(mux)
 	in.targets.Routes(mux)
 	in.workflows.Routes(mux)
+	in.tracked.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)

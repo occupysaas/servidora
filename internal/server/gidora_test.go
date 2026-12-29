@@ -472,8 +472,7 @@ func TestGidoraIssueLifecycleAndAccess(t *testing.T) {
 	ada.want(200, "GET", "/api/servidora/1/gidora/records/security_incident/"+secID+"/issues", "")
 	equal(t, "extends", fmt.Sprint(ada.want(200, "GET", "/api/servidora/1/records/incident/"+secID, "").at("extends")), "[task incident]")
 
-	// Problem table (when H2 adds it) works automatically.
-	ada.want(201, "POST", tablesPath, `{"name":"problem","label":"Problem","extends":"task","numberPrefix":"PRB"}`)
+	// Problems work like incidents.
 	probID := ada.want(201, "POST", nowPath+"problem", `{"short_description":"Memory leak in worker"}`).at("result", "sys_id").(string)
 	probBug := ada.want(201, "POST", "/api/servidora/1/gidora/records/problem/"+probID+"/issues", `{"projectKey":"ENG","issueType":"Bug","summary":"Fix worker leak"}`)
 	equal(t, "problem issue table", probBug.at("table"), "problem")

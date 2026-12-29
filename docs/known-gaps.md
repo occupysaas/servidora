@@ -84,3 +84,5 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | S3 | Contracts are out of scope; targets match tasks by encoded-query conditions on the task table family. | Filter on task fields such as priority, category, or assignment group. |
 | W1 | Flows have no scripting, and approval steps only work on tables that extend `task`. | Combine conditions, approvals, tasks, waits, and record updates, or extend `task` for tables that need approvals. |
 | W1 | Duration waits resume on the server's 5-second background tick rather than sub-second timers. | Use minute-granularity waits. |
+| H2 | Trend detection and automatic grouping of similar incidents into a problem are not built. | Agents link incidents to a problem by hand. |
+| H2 | Only agents see the known-error list by default. | Administrators can add a read rule on `problem` with `known_error=true`. |
