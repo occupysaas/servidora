@@ -42,10 +42,10 @@ def test_pysnow_crud_query_builder_and_display_values():
 
     # 4. Query using pysnow QueryBuilder + field projection + display values
     qb = pysnow.QueryBuilder().field("severity").equals("medium").AND().field("device.tag").equals("PYSNOW-DEV-01-V2")
-    client.parameters.display_value = True
-    client.parameters.exclude_reference_link = True
-    client.parameters.fields = ["sys_id", "number", "short_description", "device"]
-    client.parameters.limit = 5
+    outages.parameters.display_value = True
+    outages.parameters.exclude_reference_link = True
+    outages.parameters.fields = ["sys_id", "number", "short_description", "device"]
+    outages.parameters.limit = 5
 
     rows = outages.get(query=qb).all()
     assert len(rows) == 1
@@ -74,7 +74,7 @@ def test_pysnow_enforces_access_rules_for_non_admin():
 
         # Non-admin write to x_device must be refused (HTTP 403)
         with pytest.raises(ResponseError):
-            user_devs.create(payload={"tag": "PYSNOW-ACL-DENIED", "retired": False})
+            user_devs.create(payload={"tag": "PYSNOW-ACL-DENIED", "retired": False}).one()
     finally:
         admin_devs.delete(query={"sys_id": active_id})
         admin_devs.delete(query={"sys_id": retired_id})
