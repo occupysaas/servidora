@@ -38,3 +38,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | Q1 | An item is for everyone or for one role. | Give the role to groups. |
 | Q1 | Only administrators can add a question that points to records, because it needs the list of all tables. | |
 | Q1 | The catalog offers at most 200 categories to choose from, by name. | Search finds items of all of them. |
+| Q2 | The tasks of an item open one after the other, never at the same time. | Make further tasks by hand and choose the item in them. |
+| Q2 | Whoever asked can't change, cancel or comment on their request. | Ask an agent. S5 brings comments. |
+| Q2 | If the open task of an item is deleted, the next one doesn't open. Only administrators can delete tasks. | Close the item, or open it again. |
+| Q2 | If an administrator adds a field to one of the three tables that needs a value and has no default, nobody can send requests. | Give the field a default. |

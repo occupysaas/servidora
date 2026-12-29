@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { carry, start, wrong } from './answers'
+import { carry, start, toSend, wrong } from './answers'
 import type { Question } from './api'
 
 const ask = (type: Question['type'], more: Partial<Question> = {}): Question => ({ name: 'a', label: 'A', type, ...more })
@@ -20,4 +20,9 @@ it('keeps answers that still fit', () => {
   const before = [ask('text'), size('s', 'l'), { ...ask('reference', { table: 'sys_user' }), name: 'who' }]
   const answers = { a: 'Because', size: 'l', who: '1' }
   expect(carry(before, [ask('text', { label: 'Why?' }), size('s'), { ...ask('reference', { table: 'task' }), name: 'who' }, { ...ask('yes_no'), name: 'new' }], answers)).toEqual({ a: 'Because', size: '', who: '', new: 'false' })
+})
+
+it('sends times in UTC', () => {
+  const local = '2026-12-31T13:45'
+  expect(toSend([ask('date_time'), { ...ask('text'), name: 'b' }], { a: local, b: ' x ' })).toEqual({ a: new Date(local).toISOString().slice(0, 19).replace('T', ' '), b: 'x' })
 })

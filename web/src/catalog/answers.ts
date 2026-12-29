@@ -16,6 +16,10 @@ export function carry(before: readonly Question[], now: readonly Question[], ans
   return { ...start(now), ...Object.fromEntries(kept.map((q) => [q.name, answers[q.name] ?? ''])) }
 }
 
+/** Answers as the server takes them. Times are in UTC there. */
+export const toSend = (questions: readonly Question[], answers: Answers): Answers =>
+  Object.fromEntries(questions.map((q) => [q.name, q.type === 'date_time' ? toUTC(answers[q.name] ?? '') : (answers[q.name] ?? '').trim()]))
+
 /** Says what is wrong with an answer, as the key of a message with its values. */
 export function wrong(q: Question, answer = ''): [key: string, values?: Record<string, unknown>] | undefined {
   const value = answer.trim()
