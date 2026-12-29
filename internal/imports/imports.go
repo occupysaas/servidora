@@ -457,9 +457,15 @@ func (j *job) find(ctx context.Context, tx pgx.Tx, top *tables.Table, row []stri
 			return "", "", nil, err
 		}
 	}
-	if id == "" && len(joined) > 0 && complete {
-		if id, err = j.only(ctx, tx, joined, joinedValues); err != nil {
+	if len(joined) > 0 && complete {
+		other, err := j.only(ctx, tx, joined, joinedValues)
+		switch {
+		case err != nil:
 			return "", "", nil, err
+		case id == "":
+			id = other
+		case other != "" && other != id:
+			return "", "", nil, errDifferent
 		}
 	}
 	if id != "" && j.t != top {

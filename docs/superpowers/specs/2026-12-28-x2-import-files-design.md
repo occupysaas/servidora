@@ -53,10 +53,12 @@ back. It uses up numbers, as any record that isn't saved in the end does.
 
 ### Safety
 
+- The administration log says who imported how many records into which table. If
+  that can't be written after the rows are saved, the server's own log has it. An
+  error would make people import the same rows again.
 - Only administrators import. Files can't contain roles or approvals. They can
   put people into groups, which gives them the roles of the group.
-- Files are read in memory and never stored or logged. The administration log
-  says who imported how many records into which table.
+- Files are read in memory and never stored or logged.
 - There is no connection to a ServiceNow site (out of scope).
 
 ## Checks

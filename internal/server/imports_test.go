@@ -94,6 +94,14 @@ func TestImports(t *testing.T) {
 	equal(t, "members", counts(send("sys_user_grmember", "csv", members, mapping, match, false)), "3 0 0 []")
 	equal(t, "members again", counts(send("sys_user_grmember", "csv", members, mapping, match, false)), "0 3 0 []")
 
+	var deskID string
+	if err := s.db.QueryRow(t.Context(), `SELECT replace(m.id::text, '-', '') FROM records.sys_user_grmember m JOIN records.sys_user_group g ON g.id = m.group_id JOIN users u ON u.id = m.user_id
+		WHERE g.name = 'Desk' AND u.email = 'mei@example.com'`).Scan(&deskID); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "another membership", counts(send("sys_user_grmember", "csv", "sys_id,user,group\n"+deskID+",mei@example.com,Platform\n", mapping, []string{"sys_id", "user", "group"}, false)),
+		"0 0 1 [map[row:1 text:The columns that say which record it is belong to different records.]]")
+
 	// The first column counts, and what two columns say must fit together.
 	mapping = map[string]string{"title": "short_description", "note": "work_notes"}
 	equal(t, "note", counts(send("task", "csv", "sys_id,title,note\nt1,Changed,Hello\n", mapping, []string{"sys_id"}, false)), "0 1 0 []")
