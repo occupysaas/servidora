@@ -59,23 +59,29 @@ The top table says which table the record belongs to.
 
 Separate tables are out: comments, files, approvals and history all point at "any task".
 
-One wide table was fastest. It is out because of the column limit: H3 needs a large
-family of configuration item types, and people add and drop fields for years.
+One wide table is out because of the column limit: H3 needs a large family of
+configuration item types, and people add and drop fields for years. Joined tables have
+that limit too, but each table has its own. Only fields of the top table, which all share,
+use up the top table's. So those need care: T1 should warn well before the limit.
 
-Joined tables were slower, by a few milliseconds for a page of a list. The worst case
-was 2.7 ms against 0.4 ms for the newest 50 open incidents of a category. Counting
-incidents by a shared and an own field together took 57 ms against 21 ms. Both are fast
-enough for a page. **Look again if** T6 or P1 finds a common list that isn't. The way out
+Joined tables were slower than one wide table, by about 2 ms at most for a page of a list:
+2.2 ms against 0.4 ms for the newest 50 open incidents of a category. Counting incidents
+by a shared and an own field together took 44 ms against 15 ms. Both are fast enough for
+a page. The newest 50 of a table with a tenth of the family's records took 0.8 ms. That
+grows as a table's share shrinks, because the database looks through the others' records
+first. T3 can add a condition on the class, which has an index. **Look again if** T6 or P1 finds a common list that isn't. The way out
 is to keep a copy of the shared field in the table below, for the index.
 
 Rules that follow for T1 and T2:
 
-- **A field name is used once in a family.** A table can't add a name that a table above
-  or below it has. Tables beside each other can.
-- **Adding a field takes about 15 ms** at a million rows, empty or with a fixed default.
-- **Never add a field with a calculated default in one step.** That rewrote the table and
-  took 9 s. Add it empty, then fill it in batches.
-- **Build indexes concurrently,** outside the transaction that adds the field (0.4 s).
+- **A field name is used once from the top table down to any table.** A table can't add a
+  name that a table above or below it has. Tables beside each other can use the same name,
+  for different fields.
+- **Adding a field takes 5 to 15 ms** at a million rows, empty or with a fixed default.
+- **Never add a field with a default that differs for each row,** such as a new id, in one
+  step. That rewrote the table and took 4 to 9 s. Add it empty, then fill it in batches. A
+  default with one value for all rows, such as the current time, is fast.
+- **Build indexes concurrently,** outside the transaction that adds the field (0.2 to 0.4 s).
 - **Give up on a busy table after a second and try again.** While a report held the table
   for 3 s, saves waited 1 s at most, and the field arrived at the third try.
 - **A table's parent can't change later,** as T2 already says.

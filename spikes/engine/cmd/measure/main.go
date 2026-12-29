@@ -106,6 +106,8 @@ type query struct {
 
 func none(*rand.Rand) []any { return nil }
 
+// The joined queries don't filter on class, as the engine doesn't: the join
+// alone keeps incidents, and tables that extend incident.
 var queries = []query{
 	{"one incident by id",
 		"SELECT * FROM j_task JOIN j_incident USING(id) WHERE id=$1",
@@ -122,20 +124,24 @@ var queries = []query{
 		"SELECT * FROM s_task WHERE assigned_to=$1 AND state<6 ORDER BY opened_at DESC LIMIT 50",
 		func(r *rand.Rand) []any { return []any{r.IntN(users)} }},
 	{"incidents, newest 50",
-		"SELECT * FROM j_task JOIN j_incident USING(id) WHERE class='incident' ORDER BY opened_at DESC LIMIT 50",
+		"SELECT * FROM j_task JOIN j_incident USING(id) ORDER BY opened_at DESC LIMIT 50",
 		"SELECT * FROM w_task WHERE class='incident' ORDER BY opened_at DESC LIMIT 50",
 		"SELECT * FROM s_incident ORDER BY opened_at DESC LIMIT 50", none},
+	{"changes (a tenth of all tasks), newest 50",
+		"SELECT * FROM j_task JOIN j_change USING(id) ORDER BY opened_at DESC LIMIT 50",
+		"SELECT * FROM w_task WHERE class='change' ORDER BY opened_at DESC LIMIT 50",
+		"SELECT * FROM s_change ORDER BY opened_at DESC LIMIT 50", none},
 	{"incidents of a common category, open, newest 50",
-		"SELECT * FROM j_task JOIN j_incident USING(id) WHERE class='incident' AND incident_category=$1 AND state<6 ORDER BY opened_at DESC LIMIT 50",
+		"SELECT * FROM j_task JOIN j_incident USING(id) WHERE incident_category=$1 AND state<6 ORDER BY opened_at DESC LIMIT 50",
 		"SELECT * FROM w_task WHERE class='incident' AND incident_category=$1 AND state<6 ORDER BY opened_at DESC LIMIT 50",
 		"SELECT * FROM s_incident WHERE incident_category=$1 AND state<6 ORDER BY opened_at DESC LIMIT 50",
 		func(r *rand.Rand) []any { return []any{1 + r.IntN(16)} }},
 	{"incidents of a rare category, open, newest 50",
-		"SELECT * FROM j_task JOIN j_incident USING(id) WHERE class='incident' AND incident_category=0 AND state<6 ORDER BY opened_at DESC LIMIT 50",
+		"SELECT * FROM j_task JOIN j_incident USING(id) WHERE incident_category=0 AND state<6 ORDER BY opened_at DESC LIMIT 50",
 		"SELECT * FROM w_task WHERE class='incident' AND incident_category=0 AND state<6 ORDER BY opened_at DESC LIMIT 50",
 		"SELECT * FROM s_incident WHERE incident_category=0 AND state<6 ORDER BY opened_at DESC LIMIT 50", none},
 	{"count incidents by category and priority (20 runs)",
-		"SELECT count(*) FROM j_task JOIN j_incident USING(id) WHERE class='incident' AND incident_category=$1 AND priority=2",
+		"SELECT count(*) FROM j_task JOIN j_incident USING(id) WHERE incident_category=$1 AND priority=2",
 		"SELECT count(*) FROM w_task WHERE class='incident' AND incident_category=$1 AND priority=2",
 		"SELECT count(*) FROM s_incident WHERE incident_category=$1 AND priority=2",
 		func(r *rand.Rand) []any { return []any{1 + r.IntN(16)} }},
@@ -303,11 +309,12 @@ func main() {
 	one("joined: shared field, empty", "ALTER TABLE j_task ADD new1 text")
 	one("joined: shared field with a fixed default", "ALTER TABLE j_task ADD new2 int NOT NULL DEFAULT 5")
 	one("joined: field of incidents only", "ALTER TABLE j_incident ADD new1 text")
+	one("joined: shared field with a calculated default that is the same for all rows", "ALTER TABLE j_task ADD new4 timestamptz DEFAULT now()")
 	one("wide: any field", "ALTER TABLE w_task ADD new1 text")
 	one("separate: shared field, in three tables and the view", "ALTER TABLE s_incident ADD new1 text", "ALTER TABLE s_request ADD new1 text", "ALTER TABLE s_change ADD new1 text",
 		"CREATE OR REPLACE VIEW s_task AS SELECT id,'incident'::text AS class,"+sharedNames+",new1 FROM s_incident UNION ALL SELECT id,'request',"+sharedNames+",new1 FROM s_request UNION ALL SELECT id,'change',"+sharedNames+",new1 FROM s_change")
 	fmt.Printf("| joined: index on a shared field, built concurrently | %s |\n", ms(exec("CREATE INDEX CONCURRENTLY ON j_task(new2)")))
-	fmt.Printf("| joined: a default that must be calculated, which rewrites the table | %s |\n", ms(exec("ALTER TABLE j_task ADD new3 uuid DEFAULT gen_random_uuid()")))
+	fmt.Printf("| joined: a default calculated for each row, which rewrites the table | %s |\n", ms(exec("ALTER TABLE j_task ADD new3 uuid DEFAULT gen_random_uuid()")))
 	fmt.Printf("| joined: limit the length of a text field, for new values | %s |\n", ms(exec("ALTER TABLE j_task ADD CONSTRAINT l CHECK(length(new1)<=80) NOT VALID")))
 
 	// Four people keep saving while a field is added, first alone and then
