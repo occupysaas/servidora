@@ -47,9 +47,9 @@ func (s *Service) Routes(site *http.ServeMux) {
 	})
 	mux.HandleFunc(tablePath+"{table}", wrongMethod)
 	mux.HandleFunc(tablePath+"{table}/{id}", wrongMethod)
-	mux.HandleFunc("/", s.handle(func(http.ResponseWriter, *http.Request, auth.User) error {
-		return httpapi.Fail(http.StatusNotFound, "There is nothing at this address.")
-	}))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		refuse(w, r, httpapi.Fail(http.StatusNotFound, "There is nothing at this address."))
+	})
 	site.HandleFunc(apiPath+"/", func(w http.ResponseWriter, r *http.Request) {
 		sent := asked{path: r.URL.Path}
 		u := *r.URL
@@ -100,22 +100,26 @@ func (s *Service) handle(h func(http.ResponseWriter, *http.Request, auth.User) e
 			}
 			return h(w, r, user)
 		}()
-		if err == nil {
-			return
+		if err != nil {
+			refuse(w, r, err)
 		}
-		known := httpapi.Known(r, err)
-		if known.Status == http.StatusUnauthorized && r.Header.Get("Sec-Fetch-Site") == "" {
-			// Some programs send the password only when asked. A browser would
-			// show its own window, so it isn't asked.
-			w.Header().Set("WWW-Authenticate", `Basic realm="Servidora", charset="UTF-8"`)
-		}
-		detail := []string{}
-		for _, name := range slices.Sorted(maps.Keys(known.Fields)) {
-			detail = append(detail, name+": "+known.Fields[name])
-		}
-		httpapi.JSON(w, known.Status, map[string]any{
-			"error": map[string]string{"message": known.Message, "detail": strings.Join(detail, " ")}, "status": "failure"})
 	}
+}
+
+// refuse answers with an error in the form that programs expect.
+func refuse(w http.ResponseWriter, r *http.Request, err error) {
+	known := httpapi.Known(r, err)
+	if known.Status == http.StatusUnauthorized && r.Header.Get("Sec-Fetch-Site") == "" {
+		// Some programs send the password only when asked. A browser would
+		// show its own window, so it isn't asked.
+		w.Header().Set("WWW-Authenticate", `Basic realm="Servidora", charset="UTF-8"`)
+	}
+	detail := []string{}
+	for _, name := range slices.Sorted(maps.Keys(known.Fields)) {
+		detail = append(detail, name+": "+known.Fields[name])
+	}
+	httpapi.JSON(w, known.Status, map[string]any{
+		"error": map[string]string{"message": known.Message, "detail": strings.Join(detail, " ")}, "status": "failure"})
 }
 
 func (s *Service) table(r *http.Request) (*tables.Catalog, *tables.Table, error) {
