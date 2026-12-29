@@ -107,6 +107,12 @@ func (s *Sender) SignIn() string {
 // Server is the host and port of the SMTP server.
 func (s *Sender) Server() string { return s.config.Addr }
 
+// Address is the bare email address in From.
+func (s *Sender) Address() string { return s.from.Address }
+
+// Host is this site's hostname, used for Message-IDs and loop headers.
+func (s *Sender) Host() string { return s.host }
+
 // From is who the emails are from.
 func (s *Sender) From() string {
 	if s.from.Name == "" {
@@ -117,6 +123,11 @@ func (s *Sender) From() string {
 
 // Send returns when the server has taken the message or something went wrong.
 func (s *Sender) Send(ctx context.Context, m Message) error {
+	to, err := validateAddress(m.To)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrRefused, err)
+	}
+	m.To = to
 	data, err := s.build(m, time.Now())
 	if err != nil {
 		return err

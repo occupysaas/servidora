@@ -35,6 +35,9 @@ const (
 	FlowCreated            = "flow_created"
 	FlowChanged            = "flow_changed"
 	FlowDeleted            = "flow_deleted"
+	EmailSettingsChanged   = "email_settings_changed"
+	EmailTemplateChanged   = "email_template_changed"
+	EmailTokenChanged      = "email_token_changed"
 	Imported               = "imported"       // a part of a file
 	RecordCreated          = "record_created" // these two only where records decide who can do what
 	RecordChanged          = "record_changed"

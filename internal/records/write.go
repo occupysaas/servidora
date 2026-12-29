@@ -630,8 +630,10 @@ func erase(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, i
 			classes = append(classes, other.ID)
 		}
 	}
-	if _, err := tx.Exec(ctx, "DELETE FROM record_attachments WHERE record_id = ANY($1::text[]::uuid[]) AND table_id = ANY($2)", ids, classes); err != nil {
-		return err
+	for _, table := range []string{"record_attachments", "email_watermarks"} {
+		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[]) AND table_id = ANY($2)", ids, classes); err != nil {
+			return err
+		}
 	}
 	for _, table := range []string{"journal_entries", "record_history"} {
 		if _, err := tx.Exec(ctx, "DELETE FROM "+table+" WHERE record_id = ANY($1::text[]::uuid[])", ids); err != nil {

@@ -30,6 +30,7 @@ export const navigation = [
   { path: '/flows', meta: { title: 'flows.title', administrator: true }, component: () => import('./flows/FlowsPage.vue') },
   { path: '/imports', meta: { title: 'imports.title', administrator: true }, component: () => import('./imports/ImportPage.vue') },
   { path: '/gidora', meta: { title: 'gidora.title', administrator: true }, component: () => import('./gidora/GidoraSettingsPage.vue') },
+  { path: '/email', meta: { title: 'emailAdmin.title', administrator: true }, component: () => import('./email/EmailPage.vue') },
   { path: '/log', meta: { title: 'log.title', administrator: true }, component: () => import('./pages/LogPage.vue') },
 ]
 

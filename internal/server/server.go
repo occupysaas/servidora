@@ -25,6 +25,7 @@ import (
 	"github.com/occupysaas/servidora/internal/history"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/imports"
+	"github.com/occupysaas/servidora/internal/inbound"
 	"github.com/occupysaas/servidora/internal/journal"
 	"github.com/occupysaas/servidora/internal/portal"
 	"github.com/occupysaas/servidora/internal/problems"
@@ -39,6 +40,8 @@ import (
 type Config struct {
 	// Email says whether emails can be sent.
 	Email bool
+	// SMTPFrom is the address that emails come from, and SMTPServer sends them.
+	SMTPFrom, SMTPServer string
 	// App holds the built web app, with index.html at its root.
 	App fs.FS
 	DB  *pgxpool.Pool
@@ -97,6 +100,7 @@ type parts struct {
 	tracked   *problems.Service
 	targets   *sla.Service
 	workflows *flows.Service
+	emails    *inbound.Service
 }
 
 // connect makes them and tells each what the others need to know.
@@ -143,24 +147,33 @@ func connect(c Config) parts {
 		"sysapproval_approver": answers.Changed,
 		"task_sla":             targets.TaskSLAChanged,
 	}}
+	emails := &inbound.Service{DB: c.DB, Tables: catalog, Auth: accounts, Records: data, SiteURL: c.URL, SMTPFrom: c.SMTPFrom, SMTPServer: c.SMTPServer}
 	workflows.Records = data
 	answers.FlowSettled = workflows.Settled
 	catalog.Gone = workflows.Gone
-	catalog.After = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, _ []string, isNew bool, who any) error {
+	catalog.After = func(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.Table, id string, fields []string, isNew bool, who any) error {
 		p := who.(access.Person)
 		if t.Chain()[0].Name == "task" {
 			if err := targets.Evaluate(ctx, tx, c, id, p); err != nil {
 				return err
 			}
 		}
+		if err := emails.After(ctx, tx, c, t, id, fields, isNew, p); err != nil {
+			return err
+		}
 		return workflows.AfterChange(ctx, tx, c, t, id, isNew, p)
 	}
-	return parts{accounts, catalog, data, answers, asked, planned, tracked, targets, workflows}
+	return parts{accounts, catalog, data, answers, asked, planned, tracked, targets, workflows, emails}
 }
 
 // Work goes on with waiting flows until ctx ends. Several servers can do it.
 func Work(ctx context.Context, c Config) {
 	connect(c).workflows.Run(ctx)
+}
+
+// Ingest takes a message that came by email, like the web address for it.
+func Ingest(ctx context.Context, c Config, raw []byte) (inbound.Result, error) {
+	return connect(c).emails.Ingest(ctx, raw)
 }
 
 func routes(c Config) (*http.ServeMux, error) {
@@ -192,6 +205,7 @@ func routes(c Config) (*http.ServeMux, error) {
 	in.targets.Routes(mux)
 	in.workflows.Routes(mux)
 	in.tracked.Routes(mux)
+	in.emails.Routes(mux)
 	history.Routes(mux, accounts, c.DB)
 	(&cmdb.Service{DB: c.DB, Tables: catalog, Auth: accounts}).Routes(mux)
 	(&imports.Service{Tables: catalog, Auth: accounts, Records: data}).Routes(mux)

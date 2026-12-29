@@ -92,3 +92,7 @@ What doesn't work yet and isn't an item on the [roadmap](paths/README.md) by its
 | X1 | The Import Set API runs synchronously directly into a table without staging transform maps or scripts, and `insertMultiple` accepts at most 1,000 rows per request. | Split larger feeds into chunks, or use file imports (X2) for custom column mapping. |
 | X1 | The Service Catalog API exposes one default catalog without pricing, delivery times, or scripted record producers. | |
 | X1 | Batch API (`/api/now/v1/batch`) and Scripted REST APIs are not implemented. | Call the Table, Attachment, Aggregate, Import Set, and Service Catalog endpoints directly. |
+| S4 | Servidora ingests email via its HTTP webhook (`/api/servidora/1/email/inbound`) or CLI pipe (`servidora ingest-email`) rather than polling an IMAP/POP3 mailbox directly. | Forward mail from your MTA, fetchmail, or cloud email worker with the rotated bearer token or pipe into `servidora ingest-email`. |
+| S4 | Exchange Online leaves its own name out of `Authentication-Results`, so Servidora can't trust that header. | Let a mail server of your own, with OpenDMARC for example, check messages and hand them over. |
+| S4 | The log of incoming and outgoing email grows without a limit. | |
+| S4 | Outbound notifications render in English because user accounts do not store a preferred language yet. | Templates can be edited into your organization's language on the Email page. |

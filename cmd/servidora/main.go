@@ -25,6 +25,7 @@ import (
 	"github.com/occupysaas/servidora/internal/approvals"
 	"github.com/occupysaas/servidora/internal/auth"
 	"github.com/occupysaas/servidora/internal/gidora"
+	"github.com/occupysaas/servidora/internal/inbound"
 	"github.com/occupysaas/servidora/internal/mail"
 	"github.com/occupysaas/servidora/internal/portal"
 	"github.com/occupysaas/servidora/internal/server"
@@ -46,6 +47,7 @@ const usage = `Usage:
                                                  -no-password is for single sign-on only
   servidora set-password -email ADDRESS          replace a password, and sign the person out everywhere
   servidora test-email -to ADDRESS               send a message, to check the settings for email
+  servidora ingest-email                         read one raw email from stdin and process it
   servidora version                              print the version
   servidora help                                 print this text
 
@@ -97,6 +99,8 @@ func main() {
 		err = setPassword(ctx, args[1:], os.Stdin, os.Stdout)
 	case args[0] == "test-email":
 		err = testEmail(ctx, args[1:], os.Stdout)
+	case args[0] == "ingest-email":
+		err = ingestEmail(ctx, args[1:], os.Stdin, os.Stdout)
 	case args[0] == "version":
 		fmt.Println(version)
 	case args[0] == "help":
@@ -256,6 +260,9 @@ func run(ctx context.Context, ready func(address string)) error {
 	}
 	defer db.Close()
 	config := server.Config{App: web.Dist(), DB: db, URL: site, OIDC: oidc, Proxies: networks, GidoraNetworks: gidoraNetworks, Email: emails != nil, Sophidora: wiki, Portal: branding}
+	if emails != nil {
+		config.SMTPFrom, config.SMTPServer = emails.Address(), emails.Server()
+	}
 	handler, err := server.New(config)
 	if err != nil {
 		return err
@@ -281,6 +288,7 @@ func run(ctx context.Context, ready func(address string)) error {
 	work.Go(func() { server.Work(working, config) })
 	if emails != nil {
 		work.Go(func() { approvals.Deliver(working, db, emails, site) })
+		work.Go(func() { inbound.Deliver(working, db, emails, site) })
 	}
 	work.Go(func() { (&sla.Service{DB: db, Tables: &tables.Service{DB: db}}).Run(working) })
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
@@ -395,6 +403,43 @@ func testEmail(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	_, err = fmt.Fprintln(out, "The mail server took the message.")
+	return err
+}
+
+func ingestEmail(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	flags := flag.NewFlagSet("ingest-email", flag.ContinueOnError)
+	if err := parse(flags, args); err != nil {
+		return err
+	}
+	site, err := siteURL()
+	if err != nil {
+		return err
+	}
+	emails, err := sender(site)
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, inbound.MaxRawEmailBytes+1))
+	if err != nil {
+		return fmt.Errorf("read email: %w", err)
+	}
+	if len(raw) > inbound.MaxRawEmailBytes {
+		return errors.New("email message exceeds maximum allowed size")
+	}
+	db, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	config := server.Config{DB: db, URL: site, Email: emails != nil}
+	if emails != nil {
+		config.SMTPFrom, config.SMTPServer = emails.Address(), emails.Server()
+	}
+	res, err := server.Ingest(ctx, config, raw)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(out, "%s %s\n", res.Action, strings.TrimSpace(res.Number+" "+res.Reason))
 	return err
 }
 

@@ -11081,6 +11081,325 @@
           }
         }
       }
+    },
+    "/api/servidora/1/email/settings": {
+      "get": {
+        "summary": "Read email settings and outbound SMTP status",
+        "description": "Administrator only.",
+        "responses": {
+          "200": {
+            "description": "Email settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "put": {
+        "summary": "Update email settings",
+        "description": "Administrator only. Recorded in admin_log as email_settings_changed.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated email settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/servidora/1/email/token": {
+      "post": {
+        "summary": "Generate or rotate the inbound email webhook bearer token",
+        "description": "Administrator only. Returns the raw token once; only its SHA-256 hash is stored.",
+        "responses": {
+          "201": {
+            "description": "New inbound token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "token"
+                  ],
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Revoke the inbound email webhook bearer token",
+        "description": "Administrator only.",
+        "responses": {
+          "204": {
+            "description": "Token revoked"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/servidora/1/email/templates": {
+      "get": {
+        "summary": "List notification email templates",
+        "description": "Administrator only.",
+        "responses": {
+          "200": {
+            "description": "Notification templates and supported placeholders",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailTemplateList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/servidora/1/email/templates/{event}": {
+      "put": {
+        "summary": "Update a notification email template",
+        "description": "Administrator only. Recorded in admin_log as email_template_changed.",
+        "parameters": [
+          {
+            "name": "event",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "incident_created",
+                "incident_commented",
+                "incident_assigned",
+                "incident_resolved",
+                "task_commented"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailTemplateUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailTemplate"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/servidora/1/email/log": {
+      "get": {
+        "summary": "List inbound or outbound email activity",
+        "description": "Administrator only. Cursor-paginated newest first.",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "inbound",
+                "outbound"
+              ],
+              "default": "inbound"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Email activity page",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "entries",
+                    "more",
+                    "kind"
+                  ],
+                  "properties": {
+                    "entries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "more": {
+                      "type": "boolean"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "inbound",
+                        "outbound"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/servidora/1/email/inbound": {
+      "post": {
+        "summary": "Ingest a raw RFC 5322 email",
+        "description": "Accepts message/rfc822 or JSON {\"raw\":\"...\"}. Authenticated by an administrator or the inbound bearer token (servidora_in_*). Suppresses automatic mail and loops without sending replies.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "message/rfc822": {
+              "schema": {
+                "type": "string"
+              }
+            },
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "raw"
+                ],
+                "properties": {
+                  "raw": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Email processed (comment added, ignored, or rejected)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboundResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "New incident created from email",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InboundResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "413": {
+            "description": "Email exceeds 25 MiB limit"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -15203,6 +15522,208 @@
                 }
               }
             }
+          }
+        }
+      },
+      "EmailSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "replyTo",
+          "unknownSender",
+          "allowedDomains",
+          "verifiedBy",
+          "notifyOnCreate",
+          "notifyOnComment",
+          "notifyOnAssign",
+          "notifyOnResolve"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "replyTo": {
+            "type": "string"
+          },
+          "unknownSender": {
+            "type": "string",
+            "enum": [
+              "reject",
+              "create_user",
+              "guest_incident"
+            ]
+          },
+          "allowedDomains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "verifiedBy": {
+            "type": "string",
+            "description": "The name that the mail server which checks senders gives itself in the Authentication-Results header (RFC 8601). Without it, no message is accepted."
+          },
+          "notifyOnCreate": {
+            "type": "boolean"
+          },
+          "notifyOnComment": {
+            "type": "boolean"
+          },
+          "notifyOnAssign": {
+            "type": "boolean"
+          },
+          "notifyOnResolve": {
+            "type": "boolean"
+          }
+        }
+      },
+      "EmailSettingsResponse": {
+        "type": "object",
+        "required": [
+          "settings",
+          "hasInboundToken",
+          "smtpConfigured",
+          "smtpFrom",
+          "smtpServer"
+        ],
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/EmailSettings"
+          },
+          "hasInboundToken": {
+            "type": "boolean"
+          },
+          "smtpConfigured": {
+            "type": "boolean"
+          },
+          "smtpFrom": {
+            "type": "string"
+          },
+          "smtpServer": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailTemplateUpdate": {
+        "type": "object",
+        "required": [
+          "name",
+          "enabled",
+          "subject",
+          "body"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailTemplate": {
+        "type": "object",
+        "required": [
+          "event",
+          "name",
+          "enabled",
+          "subject",
+          "body",
+          "updatedAt",
+          "updatedBy"
+        ],
+        "properties": {
+          "event": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedBy": {
+            "type": "string"
+          }
+        }
+      },
+      "EmailTemplateList": {
+        "type": "object",
+        "required": [
+          "templates",
+          "placeholders"
+        ],
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmailTemplate"
+            }
+          },
+          "placeholders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "InboundResult": {
+        "type": "object",
+        "required": [
+          "action",
+          "attachments"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "created_incident",
+              "added_comment",
+              "ignored_auto",
+              "ignored_loop",
+              "ignored_duplicate",
+              "ignored_disabled",
+              "rejected_unverified",
+              "rejected_unknown_sender",
+              "rejected_inactive_sender",
+              "rejected_access",
+              "rejected_invalid"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recordId": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "integer"
+          },
+          "skippedAttachments": {
+            "type": "integer"
           }
         }
       }

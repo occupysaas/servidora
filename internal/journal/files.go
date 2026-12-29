@@ -2,6 +2,7 @@ package journal
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"github.com/occupysaas/servidora/internal/access"
 	"github.com/occupysaas/servidora/internal/httpapi"
 	"github.com/occupysaas/servidora/internal/records"
+	"github.com/occupysaas/servidora/internal/tables"
 )
 
 const (
@@ -195,6 +197,60 @@ func looksActiveMarkup(data []byte) bool {
 		}
 	}
 	return false
+}
+
+// File is a file that may be stored.
+type File struct {
+	Name, Type, SHA256 string
+	Data               []byte
+}
+
+// ValidateAttachment checks the name, the size and what a file really is.
+func ValidateAttachment(rawName string, data []byte) (File, error) {
+	name, err := validateFileName(rawName)
+	if err != nil {
+		return File{}, err
+	}
+	if len(data) == 0 {
+		return File{}, httpapi.Invalid(map[string]string{"file": "The file is empty."})
+	}
+	if len(data) > MaxFileBytes {
+		return File{}, httpapi.Fail(http.StatusRequestEntityTooLarge, fmt.Sprintf("Files can be at most %d MB.", MaxFileBytes>>20))
+	}
+	kind, err := detectSafeMIME(name, data)
+	if err != nil {
+		return File{}, err
+	}
+	sum := sha256.Sum256(data)
+	return File{Name: name, Type: kind, SHA256: hex.EncodeToString(sum[:]), Data: data}, nil
+}
+
+// SaveAttachment stores a file that was checked, if the record of class own has
+// room for it. Whether p may attach it is up to the caller.
+func SaveAttachment(ctx context.Context, tx pgx.Tx, own *tables.Table, id string, file File, internal bool, p access.Person) (Attachment, error) {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('record_attachments' || $1, 0))", id); err != nil {
+		return Attachment{}, err
+	}
+	var count int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid AND table_id = $2", id, own.ID).Scan(&count); err != nil {
+		return Attachment{}, err
+	}
+	if count >= MaxFilesPerRecord {
+		return Attachment{}, httpapi.Fail(http.StatusConflict, fmt.Sprintf("A record can have at most %d files. Delete one first.", MaxFilesPerRecord))
+	}
+	saved := Attachment{FileName: file.Name, ContentType: file.Type, Size: int64(len(file.Data)), SHA256: file.SHA256,
+		Internal: internal, By: p.Email, ByName: p.Name, CanDelete: true}
+	if saved.ByName == "" {
+		saved.ByName = p.Email
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO record_attachments (record_id, table_id, file_name, content_type, size_bytes, sha256, internal, created_by, uploader_id)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, nullif($9, '')::uuid)
+		RETURNING replace(id::text, '-', ''), created_at`,
+		id, own.ID, file.Name, file.Type, saved.Size, file.SHA256, internal, p.Email, p.ID).Scan(&saved.ID, &saved.At); err != nil {
+		return Attachment{}, err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO record_attachment_data (attachment_id, content) VALUES ($1::uuid, $2)", saved.ID, file.Data)
+	return saved, err
 }
 
 // DetectSafeMIME sniffs the file bytes and validates them against blocked
@@ -393,19 +449,10 @@ func (s *Service) uploadFile(w http.ResponseWriter, r *http.Request, p access.Pe
 	if !gotFile {
 		return httpapi.Invalid(map[string]string{"file": "Choose a file to attach."})
 	}
-	fileName, err := validateFileName(rawName)
+	file, err := ValidateAttachment(rawName, data)
 	if err != nil {
 		return err
 	}
-	if len(data) == 0 {
-		return httpapi.Invalid(map[string]string{"file": "The file is empty."})
-	}
-	contentType, err := detectSafeMIME(fileName, data)
-	if err != nil {
-		return err
-	}
-	sum := sha256.Sum256(data)
-	digest := hex.EncodeToString(sum[:])
 
 	var created Attachment
 	err = records.Writing(ctx, s.DB, func(tx pgx.Tx) error {
@@ -426,37 +473,7 @@ func (s *Service) uploadFile(w http.ResponseWriter, r *http.Request, p access.Pe
 				return httpapi.Fail(http.StatusForbidden, "You can't attach files to this record.")
 			}
 		}
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('record_attachments' || $1, 0))", id); err != nil {
-			return err
-		}
-		var count int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM record_attachments WHERE record_id = $1::uuid AND table_id = $2", id, own.ID).Scan(&count); err != nil {
-			return err
-		}
-		if count >= MaxFilesPerRecord {
-			return httpapi.Fail(http.StatusConflict, fmt.Sprintf("A record can have at most %d files. Delete one first.", MaxFilesPerRecord))
-		}
-
-		created = Attachment{
-			FileName:    fileName,
-			ContentType: contentType,
-			Size:        int64(len(data)),
-			SHA256:      digest,
-			Internal:    internal,
-			By:          p.Email,
-			ByName:      p.Name,
-			CanDelete:   true,
-		}
-		if created.ByName == "" {
-			created.ByName = p.Email
-		}
-		if err := tx.QueryRow(ctx, `INSERT INTO record_attachments (record_id, table_id, file_name, content_type, size_bytes, sha256, internal, created_by, uploader_id)
-			VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, nullif($9, '')::uuid)
-			RETURNING replace(id::text, '-', ''), created_at`,
-			id, own.ID, fileName, contentType, int64(len(data)), digest, internal, p.Email, p.ID).Scan(&created.ID, &created.At); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO record_attachment_data (attachment_id, content) VALUES ($1::uuid, $2)`, created.ID, data); err != nil {
+		if created, err = SaveAttachment(ctx, tx, own, id, file, internal, p); err != nil {
 			return err
 		}
 		return bumpRecord(ctx, tx, own, id, p.Email)

@@ -145,6 +145,12 @@ func resolveRecord(ctx context.Context, tx pgx.Tx, c *tables.Catalog, t *tables.
 	return own, nil
 }
 
+// CanPostToField reports whether p may append an entry to journal field f on a
+// readable record of class own.
+func CanPostToField(own *tables.Table, f *tables.Field, writable bool, p access.Person) bool {
+	return canPostToField(own, f, writable, p)
+}
+
 // canPostToField reports whether p may append an entry to journal field f on a
 // readable record of class own.
 func canPostToField(own *tables.Table, f *tables.Field, writable bool, p access.Person) bool {
